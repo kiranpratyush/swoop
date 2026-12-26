@@ -1,44 +1,92 @@
 # swoop
 
-A low-latency, voice-first computer-use agent for Hyprland, inspired by OpenAI's Skydive. Talk, and it clicks, types, codes and fills in forms. Talk again to redirect it, or say "stop". It runs on your signed-in Claude Code CLI, so no API key is needed.
+Talk to your computer and it does the work: it clicks, types, fills in forms, codes and answers. Talk again to change its mind, or say "stop". A small, fast, voice-first computer-use agent for **Linux** (Hyprland) and **Windows**, in one Go binary, on the Claude or Copilot subscription you already have. Inspired by OpenAI's Skydive, and not affiliated with OpenAI, Anthropic or GitHub.
 
-    ./setup-voice.sh        # once: on-device speech models, about 1.3 GB
-    ./setup-vscode.sh       # once: the VS Code bridge, for coding by voice
+> [!WARNING]
+> **Not production ready.** This is an experiment. It moves your real mouse and types on your real keyboard, with everything you are signed in to, and it makes mistakes. Watch it while it works, and do not leave it alone with anything you cannot undo. See [Safety and privacy](#safety-and-privacy) and [Limits](#limits).
+
+DEMO
+
+## Install
+
+You need [Go](https://go.dev/dl/) 1.27 or newer, about 2.5 GB of disk and 2 GB of free memory for the speech models, and one of:
+
+- [Claude Code](https://claude.com/claude-code), signed in (run `claude` once). This is the default.
+- [GitHub Copilot CLI](https://github.com/github/copilot-cli), signed in. See [Models and cost](#models-and-cost).
+- An Anthropic API key, with `-via api`.
+
+### Linux
+
+Hyprland is what it is built for, and [Omarchy](https://omarchy.org) gets the most out of it. Other wlroots compositors such as sway show and control the screen, but not windows and workspaces. GNOME, KDE and X11 do not work.
+
+    # Arch, Omarchy
+    sudo pacman -S --needed go gcc pkgconf libxkbcommon libpulse wtype
+    # Debian, Ubuntu
+    sudo apt install gcc pkg-config libxkbcommon-dev pulseaudio-utils wtype
+
+    git clone https://github.com/kiranpratyush/swoop && cd swoop
     go build -o swoop .
-    ./swoop                 # listen, act, answer in a panel at the side; typing works too
-    ./swoop --dry-run       # the same, but only prints the actions
-    ./swoop -brain=off      # the fast model alone, without a planner alongside
-    ./swoop stop            # bind to a key: halt
-    ./swoop mute            # bind to a key: microphone on/off
-    ./swoop mics            # microphones and their levels; add a name to choose one
+    ./swoop setup           # once: speech models (1 GB), and the VS Code bridge
+    ./swoop
 
-For web pages, switch on remote debugging once at `brave://inspect/#remote-debugging` (or `chrome://`), and click Allow when the browser asks. While it is on, other programs on your computer can ask for the same access. Without it, swoop falls back to looking at the screen.
+Keys worth binding, for example in `~/.config/hypr/hyprland.conf`:
 
-`-via api` uses the Claude API directly instead of the CLI (`ANTHROPIC_API_KEY` or `ant auth login`).
+    bind = SUPER, F9,  exec, /path/to/swoop stop
+    bind = SUPER, F10, exec, /path/to/swoop mute
+    bind = SUPER, F11, exec, /path/to/swoop type
+
+### Windows
+
+Windows 10 (2004) or newer, 64-bit. The easy way is the build that GitHub makes from every change: open the latest green run of [the windows workflow](https://github.com/kiranpratyush/swoop/actions/workflows/windows.yml), download `swoop-windows` (you must be signed in to GitHub), unpack it and, in that folder:
+
+    .\swoop.exe setup       # once: speech models (1 GB), and the VS Code bridge
+    .\swoop.exe
+
+It is not signed, so SmartScreen asks first. To build it yourself you also need a C compiler on the `PATH`, such as [MinGW-w64](https://www.mingw-w64.org), and the DLLs of the speech library beside the program. The [workflow](.github/workflows/windows.yml) shows the four lines that do it.
+
+The Windows part is tested on GitHub's Windows machine, not yet in daily use. What differs: it cannot tell a laptop's own screen from others, go to a desktop by number or see what is playing, and Windows does not let it touch programs that run as administrator.
+
+### Both
+
+**Web pages:** switch on remote debugging once at `brave://inspect/#remote-debugging` (or `chrome://`, `edge://`), and click Allow when the browser asks. swoop then reads pages and fills in forms directly. While it is on, other programs on your computer can ask for the same access. Without it, swoop looks at the screen.
+
+## Use
+
+| | |
+| --- | --- |
+| `swoop` | listen, act, and answer in a panel at the side |
+| `swoop "TASK"` | do one thing and exit |
+| `swoop type` | type to it in the panel; the keyboard button there does the same |
+| `swoop mute` | microphone off and on; the microphone button does the same |
+| `swoop stop` | halt; so do "stop", moving the mouse and Ctrl+C |
+| `swoop mics [NAME]` | show microphones and levels, or choose one |
+| `swoop usage` | what your requests cost |
+| `swoop config` | the settings file |
+| `swoop -dry-run` | print actions without doing them |
+
+Things to say:
+
+- "Find me a nonstop flight from Berlin to Lisbon on the twelfth of March." While it works: "Actually, make that the fifteenth."
+- "Which three stories on this page have the most comments?"
+- "Fill in this form with the details from the other window."
+- "Go through all pages of this list and save name, price and link to a file."
+- "Tell me when the build is done."
+- "Move Spotify to the laptop screen", "volume to forty", "workspace three".
 
 ## How it works
 
     microphone -> stop-word spotter --------------------------> halt
-               -> streaming recogniser -> second recogniser --> fixed phrase? done in milliseconds
-                                                              \-> hands (Haiku) act at once
-                                                              \-> planner (Sonnet) thinks alongside
+               -> streaming recogniser -> second recogniser --> known command? done in milliseconds
+    typed line ----------------------------------------------\\-> hands (Haiku) act at once
+                                                              \\-> planner (Sonnet) thinks alongside, if needed
     side panel <- reply                 what changed, as text or a screenshot <- actions
 
-- **As little model as possible.** Each request stops at the first step that can handle it:
-  1. fixed phrases, spoken code, and apps called by name: no model, milliseconds;
-  2. *habits*: a request that a model carried out twice in the same way, with steps that are safe to repeat, is replayed without one. Say "no" or "undo" right after and it is forgotten. They are in `~/.local/state/swoop/habits.json`;
-  3. Haiku alone, for direct commands. It can ask for advice while it works;
-  4. Haiku, with a second Haiku that decides alongside whether the planner is needed. For most requests it is not, which makes them about three times cheaper;
-  5. Haiku with Sonnet beside it, for what needs judgement. Haiku starts at once and never waits. Sonnet either steps aside, gives a one-line hint, answers outright (which cancels Haiku), or plans the work and checks the result;
-  6. Opus, only when the planner's own advice did not help or a result was sent back twice.
-- **Filler is ignored.** "Okay" and "wow" neither start work nor interrupt it, unless swoop just asked a question.
-- **Apps over pixels.** VS Code and the browser describe themselves in text and take exact commands, so no screenshot is sent. Windows, workspaces and monitors go through Hyprland's socket, media players through MPRIS, and system settings through an allowlisted part of the `omarchy` command, which the models can search. They are also told the time, volume, brightness, battery, theme, what is playing, and which windows are minimised, hidden or on another workspace. Everything else is mouse, keyboard and screenshots.
-- **Speech stays local.** A streaming model shows words as you speak. A second one hears each sentence again, primed with the names in the open file or page. Where they disagree, Claude gets both versions.
-- **Fixed phrases skip the model**: "go to line forty two", "delete lines ten to fifteen", "undo", "save", "run it", "workspace three", "move Spotify to the laptop screen", "close the terminal", "volume to forty", "next song", "scroll down" and then "more". See `internal/grammar`.
-- **Jobs that go on.** "Keep playing until it ends", "tell me when the build is done", "go through the list". Between steps no model runs: swoop compares the screen a few times a second and wakes Haiku when something changes, less and less often if there turns out to be nothing to do. You can talk to it meanwhile: the goal and wishes like "don't ask me" are kept for the whole job, "check now" makes it look at once and more often from then on, and a misheard phrase does not end it. "Stop" does, and "continue" within a quarter of an hour takes it up again. Moving the mouse only pauses such a job: it goes on once the mouse has been still for five seconds. It ends by itself after two hours (`max-job = 5h`) or when 95% of your Claude plan's 5-hour limit is used.
-- **Mute.** Click the microphone on the panel, or bind `swoop mute` to a key. While muted it cannot hear "stop" either; the mouse, Ctrl+C and `swoop stop` still work.
-- **Shared context.** What swoop does without a model is passed on with the next request, so "undo that" means something. "No, that doesn't look good" is tied to the last request and its result. After an interruption the model is told what was already carried out.
-- **Unfinished sentences get more time.** A known command ends after 0.4 s of silence, any other sentence after 0.8 s (`patience = 1s` in the settings if you are still cut off), and one that breaks off, like "can you open my", after 2 s.
+- **As little model as possible.** Simple commands ("undo", "save", "scroll down"), spoken code and apps called by name take milliseconds and no model. What they do not recognise goes to a model, so they save time and decide nothing. A request that a model carried out twice in the same way, with steps that are safe to repeat, is replayed without one.
+- **The fast model never waits.** Haiku acts from the first moment, and its actions run while it is still writing. A second Haiku decides alongside whether the planner is worth asking. For most requests it is not. If it is, Sonnet gives a hint, takes over, or checks the result. Opus is asked only when they are stuck.
+- **Apps over pixels.** VS Code and the browser describe themselves in text and take exact commands, so no screenshot is sent. Windows and monitors go through the system. Everything else is mouse, keyboard and screenshots.
+- **The agent decides, tools are plain.** Tools are small and know no site, language or job. To gather a long list, for example, the model picks one entry, `keep` collects all that look like it, with their links, and `{{kept}}` puts them where they belong, without the model copying a line.
+- **Jobs that go on.** "Tell me when the build is done", "keep playing until it ends". Between steps no model runs: swoop compares the screen and wakes the model when something changes. You can talk to it meanwhile. Moving the mouse only pauses such a job, "stop" ends it, and "continue" takes it up again. It ends by itself after two hours (`max-job = 5h`) or at 95% of your Claude plan's 5-hour limit.
+- **Speech stays on your machine.** A streaming model shows words as you speak, and a second one hears each sentence again, primed with names from the open file or page.
 
 ## Coding by voice
 
@@ -59,7 +107,7 @@ With VS Code focused you can dictate code ("public static void main"), navigate 
 
 ## Models and cost
 
-`./swoop config` creates `~/.config/swoop/config` and shows it:
+`swoop config` creates the settings file (`~/.config/swoop/config`, on Windows `%APPDATA%\swoop\config`) and shows it:
 
 | Setting | Default | Role |
 | --- | --- | --- |
@@ -70,25 +118,28 @@ With VS Code focused you can dictate code ("public static void main"), navigate 
 
 With `planner = gemini-helium-low`, Helium plans through Google's `agy` CLI and its plan. It cannot see, so Haiku describes the screen to it in words. In our tests it was as accurate as Sonnet, but slower. The screen's text and your recent requests then go to Google, and `agy` keeps its conversations under `~/.gemini`. It runs in an empty folder with its commands, files, web and browser denied. It cannot be the executor.
 
+**Copilot:** `executor = copilot` (or `copilot/MODEL`) runs on your GitHub Copilot subscription instead of Claude; the other three can be set the same way. swoop gives it only its own tools. In three live trials two went well and one was refused by Copilot's service. swoop signs it in with your `gh` login when there is one.
+
 Every other flag works there too, and flags on the command line win. Any of the four can be `deepseek/deepseek-flash` (needs `DEEPSEEK_API_KEY`) or `openrouter/MODEL` (needs `OPENROUTER_API_KEY`); your screen is then sent to that provider. These two routes are only tested against a fake server so far.
 
-`./swoop usage` shows what your requests cost at list prices and how much of your Claude plan is used, and of `agy`'s if that is the planner.
+`swoop usage` shows what your requests cost at list prices and how much of your Claude plan is used, and of `agy`'s if that is the planner.
 
-To compare models: `SWOOP_LIVE=1 SWOOP_MINDS="claude-haiku-5-5 claude-sonnet-5-6" go test ./internal/agent -run 'LiveMinds|LiveAim|LiveChoose' -v`. `opencode/MODEL` goes through the OpenCode CLI, `gemini…` through agy, and `jev` (LiveChoose only) needs `TYPESAFE_API_KEY`.
+To compare models: `SWOOP_LIVE=1 SWOOP_MINDS="claude-haiku-5-5 claude-sonnet-5-6" go test ./internal/model -run 'LiveMinds|LiveAim|LiveChoose' -v`. `opencode/MODEL` goes through the OpenCode CLI, `gemini…` through agy, and `jev` (LiveChoose only) needs `TYPESAFE_API_KEY`.
 
-## Layout
+## Layers
 
-| Package | Role |
-| --- | --- |
-| `internal/loop` | how models, desktop and user take turns; knows no specific model, app or system |
-| `internal/agent` | the models (`Hands`, `Mind`) and the desktop (`World`) behind it |
-| `internal/apps` | programs driven through their own interface: `code`, `browser` |
-| `internal/ui` | the panel and pointer; a new system needs one new `Screen` |
-| `internal/voice`, `speech`, `grammar` | hearing, and commands that need no model |
-| `internal/wl`, `screen`, `input`, `hypr` | Wayland and Hyprland, in pure Go |
-| `vscode` | the bridge extension |
+Each knows only the one below it through an interface, so the loop can be put on top of something else, and a new system needs nothing above `platform`.
 
-`swoop bench` measures the local part; `-trace FILE` logs every turn.
+| Layer | Packages | Knows |
+| --- | --- | --- |
+| Agent loop | `internal/loop` | how models, tools and the user take turns; no model, app or system |
+| Models | `internal/model` | Claude CLI, Copilot CLI, API, agy |
+| Tools | `internal/tool`, `internal/desktop`, `internal/apps/{browser,code}` | what an agent can do |
+| Platform | `internal/platform`, and under it `linux` and `windows` | screens, input, windows, panel, sound |
+| Hearing | `internal/voice`, `speech`, `grammar` | speech, and commands that need no model |
+| Panel | `internal/ui` | what the panel and pointer look like, on any system |
+
+`internal/sim` is a desktop made of text, for measuring how well a model does as told without a screen. `swoop bench` measures the local part, and `-trace FILE` logs every turn.
 
 ## Safety and privacy
 
@@ -108,9 +159,11 @@ What leaves the machine: your words as text, and what is on show, to Claude, and
 
 - English only. The microphone is open while swoop runs, so use `swoop mute` around other conversations.
 - A lone "stop" is caught about 9 times in 10, "okay, stop" 12 in 12. For certainty, move the mouse.
-- Outside VS Code and the browser it is vision only, and turn-based, so it cannot follow moving targets.
-- Rotated and 10-bit outputs are unsupported. Text outside the US layout needs `wtype`.
+- It does not always do as told: in our 36 text-only trials with many conditions, Haiku met all of them in 34 to 36, depending on the version.
+- Outside VS Code and the browser it goes by sight, and in turns, so it cannot follow moving targets.
+- On Linux, rotated and 10-bit outputs are unsupported.
+- It has been used daily by one person, on one machine.
 
 ## Tests
 
-`go test ./...` runs the real binary against a scripted model server in headless sway, VS Code and Brave in throwaway profiles, so it never touches your session. `SWOOP_LIVE=1` adds tests against your real Claude CLI, which use a little of your plan.
+`go test ./...` runs the real binary against a scripted model server in headless sway, VS Code and Brave in throwaway profiles, so it never touches your session. `SWOOP_LIVE=1` adds tests against your real Claude CLI, which use a little of your plan. [Linux](.github/workflows/linux.yml) and [Windows](.github/workflows/windows.yml) are tested on GitHub with every change, Windows on a real desktop. The demo is recorded by `TestFilm…` in `internal/e2e`.

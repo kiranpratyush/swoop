@@ -1,7 +1,6 @@
 package browser
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -73,8 +72,9 @@ func open(t *testing.T) (*Browser, string) {
 		args = append([]string{"--no-sandbox"}, args...)
 	}
 	c := exec.Command(bin, args...)
-	var said bytes.Buffer
-	c.Stderr = &said
+	said, _ := os.Create(filepath.Join(t.TempDir(), "said"))
+	defer said.Close()
+	c.Stderr = said
 	c.Env = append(os.Environ(), "HOME="+dir)
 	if err := proc.Tether(c); err != nil {
 		t.Fatal(err)
@@ -83,7 +83,7 @@ func open(t *testing.T) (*Browser, string) {
 	t.Setenv("SWOOP_BROWSER", dir)
 	b := New()
 	t.Cleanup(b.Close)
-	for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(60 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		if _, err := os.Stat(filepath.Join(dir, "DevToolsActivePort")); err == nil {
 			b.Warm()
 			if strings.Contains(b.Describe(context.Background(), apps.Window{Class: "brave-browser"}), "Application") {
@@ -91,7 +91,8 @@ func open(t *testing.T) (*Browser, string) {
 			}
 		}
 	}
-	t.Fatalf("the browser did not come up: %.2000s", said.String())
+	log, _ := os.ReadFile(said.Name())
+	t.Fatalf("the browser did not come up: %.2000s", log)
 	return nil, ""
 }
 
