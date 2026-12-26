@@ -3,6 +3,7 @@ package studio
 import (
 	"image"
 	"image/color"
+	"math"
 	"testing"
 	"time"
 )
@@ -98,5 +99,26 @@ func TestPart(t *testing.T) {
 		if _, err := p.Part(b[0], b[1], b[2], b[3]); err == nil {
 			t.Errorf("%v is no part", b)
 		}
+	}
+}
+
+// A pen that trails behind the pointer, as on many whiteboards, still gets to the corners.
+func TestFirm(t *testing.T) {
+	l := []Pt{{0, 0}, {60, 0}, {60, 8}, {0, 8}, {0, 60}}
+	far := func(l []Pt, c Pt) float64 {
+		pen, d := l[0], math.Inf(1)
+		for _, p := range l {
+			pen = Pt{pen.X + (p.X-pen.X)*0.575, pen.Y + (p.Y-pen.Y)*0.575}
+			d = min(d, dist(pen, c))
+		}
+		return d
+	}
+	for _, c := range l[1:] {
+		if a, b := far(l, c), far(Firm(l), c); b > 2.5 || a < b {
+			t.Errorf("%v is missed by %.1f, and was by %.1f", c, b, a)
+		}
+	}
+	if s := []Pt{{0, 0}, {20, 2}, {40, 6}}; len(Firm(s)) > 6 {
+		t.Errorf("a smooth line gets %d points", len(Firm(s)))
 	}
 }

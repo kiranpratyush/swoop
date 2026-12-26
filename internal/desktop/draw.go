@@ -49,6 +49,7 @@ func (d *Desktop) workshop() []tool.Tool {
 		Region, Part, Crop []int
 		SVG, Picture       string
 	}
+	small := map[string]bool{} // pictures that were said to be too small
 	return append(s.Tools(), tool.New("draw", "Draw by hand with the mouse in the program that is open.", `
 - draw moves the mouse along lines, with the button held, in any program one can draw in: Paint, a whiteboard, a drawing game. If something with an empty canvas is open, draw there and start nothing else. region is where, inside the canvas on the latest screenshot; use most of the canvas, as more detail fits. There are two ways:
   picture: an id from pictures; it is drawn as an artist would who looks at it, contours first, then details. For anything that exists, such as a person, an animal, a building or a product, this comes out far better than your own svg, so begin with pictures, unless a simple or cartoon drawing is wanted. Ask for the thing itself ("horse"), not for an outline of it, and take the photo that shows all of it, large and sharp, before a calm background. What is small on the canvas can have no detail, so fill it with what matters: crop is the part of the picture to draw, in percent, with a little space around the subject. For a portrait take head and shoulders. Leave crop out if the whole scene is wanted. Afterwards part, with the same picture, region and crop, looks closer at the places that make it what it is, and puts in fine lines and shades. Name up to six in one call, each tightly but with a little space around it: first the main one, such as the face, then the small ones in it, each eye by itself, the mouth; or the dial of a watch and its hands, or the middle of a flower. This makes the likeness, so do it once for every picture that has such places.
@@ -79,6 +80,10 @@ func (d *Desktop) workshop() []tool.Tool {
 					if p, err = p.Part(a.Crop[0], a.Crop[1], a.Crop[2], a.Crop[3]); err != nil {
 						return tool.Result{}, err
 					}
+				}
+				if b := p.All().Bounds(); min(b.Dx(), b.Dy()) < least && !small[a.Picture] {
+					small[a.Picture] = true
+					return tool.Result{}, fmt.Errorf("nothing was drawn: what is to be drawn is only %dx%d pixels in this picture, too few for details such as eyes. Look for a larger picture with pictures, or open a large one in the browser and take it with from: \"page\". If there is none, draw this one again, and it will be drawn", b.Dx(), b.Dy())
 				}
 				lines, like = p.Trace(w, h, tracing), studio.Small(p.All())
 				from = " They are from the picture " + strconv.Quote(p.Title) + ", which is shown here."
@@ -115,6 +120,7 @@ func (d *Desktop) workshop() []tool.Tool {
 const (
 	tracing = 22 * time.Second // at most, for the outlines of a picture
 	closer  = 16 * time.Second // at most, for all the parts that it looks closer at in one call
+	least   = 400              // pixels that a picture, or the crop of it, needs for fine details
 	stride  = 60.0             // the longest way in one step, so that it stays a movement
 )
 
@@ -152,7 +158,7 @@ func (d *Desktop) stroke(ctx context.Context, lines [][]studio.Pt, x0, y0 int) (
 		if len(l) == 1 { // a dot
 			l = append(l, studio.Pt{X: at.X + 1, Y: at.Y})
 		}
-		for _, p := range l[1:] {
+		for _, p := range studio.Firm(l)[1:] {
 			n := 1 + int(max(p.X-at.X, at.X-p.X, p.Y-at.Y, at.Y-p.Y)/stride)
 			for k := 1; k <= n; k++ {
 				t := float64(k) / float64(n)

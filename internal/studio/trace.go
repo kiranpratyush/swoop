@@ -461,7 +461,7 @@ func offCentre(q Pt, w, h int) float64 {
 }
 
 // takes is how long a line keeps the mouse.
-func takes(l []Pt) time.Duration { return time.Duration(len(l))*Pace + 3*Frame/2 }
+func takes(l []Pt) time.Duration { return time.Duration(len(Firm(l)))*Pace + 3*Frame/2 }
 
 // even brings out what is there in the dark and in the light parts alike.
 func (t *toneMap) even() *toneMap {

@@ -536,6 +536,31 @@ const Frame = 17 * time.Millisecond
 // long enough for each to be seen.
 const Pace = Frame
 
+// Firm adds points shortly before sharp corners and the end of a line. Many programs, above
+// all whiteboards, smooth what is drawn by hand: their pen trails behind the pointer, and
+// with few points it never gets to a corner, so that hatching turns into loose zigzags.
+func Firm(l []Pt) []Pt {
+	const near = 2.5 // so close that what the pen lacks is not seen
+	out := make([]Pt, 0, len(l)+len(l)/2)
+	for i, p := range l {
+		if i > 0 && (i == len(l)-1 || bends(l[i-1], p, l[i+1])) {
+			a := l[i-1]
+			for d, all := dist(a, p), dist(a, p); d > near; {
+				d *= 0.4
+				out = append(out, Pt{p.X + (a.X-p.X)*d/all, p.Y + (a.Y-p.Y)*d/all})
+			}
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// bends says whether a line turns by more than 45 degrees at b.
+func bends(a, b, c Pt) bool {
+	x, y, u, v := b.X-a.X, b.Y-a.Y, c.X-b.X, c.Y-b.Y
+	return x*u+y*v < 0.7*math.Hypot(x, y)*math.Hypot(u, v)
+}
+
 // tone is how light each spot is, from 0 to 1.
 type toneMap struct {
 	w, h int
