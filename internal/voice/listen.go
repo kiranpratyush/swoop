@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"swoop/internal/dirs"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -29,10 +30,7 @@ const (
 
 // ModelDir is where models live.
 func ModelDir() string {
-	if d := os.Getenv("XDG_DATA_HOME"); d != "" {
-		return filepath.Join(d, "swoop", "models")
-	}
-	return filepath.Join(os.Getenv("HOME"), ".local", "share", "swoop", "models")
+	return filepath.Join(dirs.Data(), "swoop", "models")
 }
 
 type Kind int
@@ -382,6 +380,9 @@ func isStop(s string) bool {
 	}
 	return false
 }
+
+// OnlyStop reports whether a typed line says to stop, and no more.
+func OnlyStop(s string) bool { return isStop(s) && isOnlyStop(s) }
 
 // isOnlyStop reports whether nothing but the stop word was said. A single leftover word
 // is the stop word misheard.

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"swoop/internal/apps"
+	"swoop/internal/dirs"
 )
 
 type Code struct {
@@ -32,7 +33,7 @@ type conn struct {
 }
 
 func New() *Code {
-	return &Code{Dir: filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "swoop-code"), conns: map[string]*conn{}}
+	return &Code{Dir: filepath.Join(dirs.Private(), "swoop-code"), conns: map[string]*conn{}}
 }
 
 func (*Code) Name() string { return "code" }
@@ -88,7 +89,7 @@ type response struct {
 func (c *Code) call(ctx context.Context, sock string, req map[string]any) (*response, error) {
 	x := c.conns[sock]
 	if x == nil {
-		n, err := net.DialTimeout("unix", sock, 200*time.Millisecond)
+		n, err := dial(sock, 200*time.Millisecond)
 		if err != nil {
 			os.Remove(sock) // left by an editor that did not exit cleanly
 			return nil, err

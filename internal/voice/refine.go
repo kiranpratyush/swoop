@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"swoop/internal/proc"
+	"swoop/internal/dirs"
 
 	sherpa "github.com/k2-fsa/sherpa-onnx-go/sherpa_onnx"
 )
@@ -62,7 +62,7 @@ func (f *Refiner) load(words []string) (*sherpa.OfflineRecognizer, error) {
 		},
 		DecodingMethod: "modified_beam_search", MaxActivePaths: 4, HotwordsScore: hintScore,
 	}
-	h, err := os.CreateTemp(proc.Private(), "swoop-words-")
+	h, err := os.CreateTemp(dirs.Private(), "swoop-words-")
 	if err != nil {
 		return nil, err
 	}

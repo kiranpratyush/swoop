@@ -1,3 +1,5 @@
+//go:build linux
+
 package e2e
 
 import (
@@ -259,5 +261,48 @@ func TestMuteButton(t *testing.T) {
 	w.until("a click through the panel", func() bool { return len(w.events("press")) == 1 })
 	if n := strings.Count(out.String(), "microphone "); n != 2 {
 		t.Errorf("toggled %d times", n)
+	}
+}
+
+// The panel can be typed into: it takes the keyboard, swoop's own typing waits meanwhile,
+// and what was typed is a request like any other.
+func TestTypeInPanel(t *testing.T) {
+	keyboard := reply{calls: []call{{name: "left_click", input: fmt.Sprintf(`{"coordinate":[%d,%d]}`, (1920-14-9-18)*2/3, (14+9+18)*2/3)}}}
+	w := setup(t, keyboard, reply{text: "opened"},
+		reply{calls: []call{{name: "left_click", input: entry}, {name: "type", input: `{"text":"from swoop"}`}, {name: "left_click", input: submit}}}, reply{text: "written"}, reply{text: "all right"})
+	out, in := w.session("-via", "api", "-brain=off", "-voice=false")
+	w.until("the start", func() bool { return strings.Contains(out.String(), "swoop: ") })
+	io.WriteString(in, "press that little thing\n")
+	w.until("the reply", func() bool { return strings.Contains(out.String(), "done in") })
+	time.Sleep(300 * time.Millisecond)
+	press := func(args ...string) {
+		c := exec.Command("wtype", args...)
+		c.Env = w.env
+		if b, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("wtype: %v %s", err, b)
+		}
+	}
+	press("fill it én")
+	io.WriteString(in, "put your name into the field over there\n") // while the line is still being typed
+	w.until("the model's turn", func() bool { return len(w.requests()) == 3 })
+	time.Sleep(700 * time.Millisecond)
+	if s := out.String(); strings.Contains(s, "written") {
+		t.Errorf("swoop typed while the user did:\n%s", s)
+	}
+	press("-k", "BackSpace", "-k", "Escape")
+	w.until("swoop's typing", func() bool { return strings.Contains(out.String(), "written") })
+	if s := w.events("submit"); len(s) != 1 || s[0]["text"] != "from swoop" {
+		t.Errorf("the field got %v", s)
+	}
+	c := exec.Command(bin, "type") // what was typed before is still there
+	c.Env = w.env
+	if b, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, b)
+	}
+	time.Sleep(300 * time.Millisecond)
+	press("!", "-k", "Return")
+	w.until("the answer", func() bool { return strings.Contains(out.String(), "all right") })
+	if !strings.Contains(out.String(), "> fill it é!  (typed)") {
+		t.Error(out.String())
 	}
 }

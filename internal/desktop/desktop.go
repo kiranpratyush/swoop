@@ -46,6 +46,8 @@ type Desktop struct {
 	// the pointer goes, as fractions of the monitor. Neither may block.
 	OnAction func(what string)
 	OnPoint  func(monitor string, x, y float64, click bool)
+	// Wait, if set, returns when the user does not have the keyboard for themselves.
+	Wait func(ctx context.Context) error
 
 	cx, cy int // pointer, in the screenshot
 
@@ -60,6 +62,7 @@ type Desktop struct {
 
 	mu      sync.Mutex // guards what others read and write while actions run
 	views   map[string]*view
+	told    tool.Told
 	heard   []string
 	state   string // see system
 	stateAt time.Time
@@ -177,6 +180,7 @@ func (d *Desktop) Enter() {
 		d.followFocus()
 	}
 	d.ignore(d.cx, d.cy)
+	d.told = nil
 }
 
 var (
@@ -243,10 +247,8 @@ func (d *Desktop) Observe(ctx context.Context, acted, look bool) (*tool.Seen, er
 }
 
 func (d *Desktop) finish(o *tool.Seen, words string, acted bool) {
-	o.Note = words + d.scene()
-	if advice := d.Viewing(loop.View{JPEG: o.JPEG, Note: o.Note}, acted, o.Changed); advice != "" {
-		o.Note = "Planner: " + advice + "\n\n" + o.Note
-	}
+	o.Note = d.told.News(words, d.system(), d.windows())
+	o.Note = d.Viewing(loop.View{JPEG: o.JPEG, Note: words + d.scene()}, acted, o.Changed) + o.Note
 }
 
 // Focused is the window with focus, or nothing where the platform cannot say.
@@ -360,7 +362,30 @@ func (d *Desktop) Do(ctx context.Context, name string, raw json.RawMessage) (too
 	if d.cfg.DryRun && name != "zoom" && name != "cursor_position" {
 		return tool.Result{Text: "OK (dry run, not performed)"}, nil
 	}
-	return t.Do(ctx, raw)
+	if d.Wait != nil {
+		if err := d.Wait(ctx); err != nil {
+			return tool.Result{}, err
+		}
+	}
+	return t.Do(ctx, d.expand(raw))
+}
+
+// kept stands for what an app has remembered for the model, which need not repeat it.
+const kept = "{{kept}}"
+
+func (d *Desktop) expand(raw json.RawMessage) json.RawMessage {
+	if !strings.Contains(string(raw), kept) {
+		return raw
+	}
+	for _, a := range d.apps {
+		if h, ok := a.(interface{ Kept() string }); ok {
+			if s := h.Kept(); s != "" {
+				b, _ := json.Marshal(s)
+				return json.RawMessage(strings.ReplaceAll(string(raw), kept, string(b[1:len(b)-1])))
+			}
+		}
+	}
+	return raw
 }
 
 // appTool offers a program with an interface of its own as a tool.

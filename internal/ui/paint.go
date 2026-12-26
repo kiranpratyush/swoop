@@ -1,14 +1,11 @@
 package ui
 
 import (
-	"bufio"
 	"image"
 	"image/color"
 	xdraw "image/draw"
 	"math"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -33,20 +30,29 @@ type painter struct {
 	pointer            []*image.RGBA // at rest, then the frames of a click
 }
 
-func newPainter() *painter {
-	p := &painter{small: basicfont.Face7x13, body: basicfont.Face7x13, title: basicfont.Face7x13,
-		back: rgb("#1c1d2e"), text: rgb("#eeedf3"), dim: rgb("#9a9cb5"), accent: rgb("#e0ab94"), good: rgb("#9db59a"), bad: rgb("#cc7f88")}
-	p.theme()
-	for _, f := range []struct {
-		pattern string
-		size    float64
-		to      *font.Face
-	}{{"sans", 13.5, &p.small}, {"sans", 17, &p.body}, {"sans:bold", 16, &p.title}} {
-		out, err := exec.Command("fc-match", "-f", "%{file}", f.pattern).Output()
-		if err != nil {
-			continue
+// Look is how the user's desktop looks. What is empty keeps its default; colours are
+// written as #rrggbb.
+type Look struct {
+	Font, Bold        string // files
+	Back, Text, Dim   string
+	Accent, Good, Bad string
+}
+
+func newPainter(k Look) *painter {
+	or := func(hex, other string) color.RGBA {
+		if len(hex) == 7 {
+			return rgb(hex)
 		}
-		b, _ := os.ReadFile(string(out))
+		return rgb(other)
+	}
+	p := &painter{small: basicfont.Face7x13, body: basicfont.Face7x13, title: basicfont.Face7x13,
+		back: or(k.Back, "#1c1d2e"), text: or(k.Text, "#eeedf3"), dim: or(k.Dim, "#9a9cb5"), accent: or(k.Accent, "#e0ab94"), good: or(k.Good, "#9db59a"), bad: or(k.Bad, "#cc7f88")}
+	for _, f := range []struct {
+		file string
+		size float64
+		to   *font.Face
+	}{{k.Font, 13.5, &p.small}, {k.Font, 17, &p.body}, {k.Bold, 16, &p.title}} {
+		b, _ := os.ReadFile(f.file)
 		if parsed, err := opentype.Parse(b); err == nil {
 			if x, err := opentype.NewFace(parsed, &opentype.FaceOptions{Size: f.size, DPI: 72, Hinting: font.HintingFull}); err == nil {
 				*f.to = x
@@ -56,31 +62,6 @@ func newPainter() *painter {
 	p.vivid = vivid(p.accent)
 	p.pointer = p.pointers()
 	return p
-}
-
-// theme takes the desktop's colours where it has them (Omarchy).
-func (p *painter) theme() {
-	name, err := exec.Command("omarchy", "theme", "current").Output()
-	if err != nil {
-		return
-	}
-	dir, err := exec.Command("omarchy", "theme", "dir", strings.TrimSpace(string(name))).Output()
-	if err != nil {
-		return
-	}
-	f, err := os.Open(filepath.Join(strings.TrimSpace(string(dir)), "colors.toml"))
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	slots := map[string]*color.RGBA{"background": &p.back, "foreground": &p.text, "dark_foreground": &p.dim, "accent": &p.accent, "green": &p.good, "red": &p.bad}
-	for s := bufio.NewScanner(f); s.Scan(); {
-		k, v, _ := strings.Cut(s.Text(), "=")
-		v = strings.Trim(strings.TrimSpace(v), `"`)
-		if c := slots[strings.TrimSpace(k)]; c != nil && len(v) == 7 {
-			*c = rgb(v)
-		}
-	}
 }
 
 func rgb(hex string) color.RGBA {
@@ -98,6 +79,8 @@ type line struct {
 func (p *painter) panel(s state) *image.RGBA {
 	label, tone, hint := "Listening", p.good, ""
 	switch {
+	case s.typing:
+		label, tone, hint = "Type", p.accent, "Enter sends, Esc closes"
 	case s.mode == Working:
 		label, tone, hint = "Working", p.accent, "Say \u201cstop\u201d or move the mouse to take over"
 	case s.muted:
@@ -141,12 +124,17 @@ func (p *painter) panel(s state) *image.RGBA {
 	w, h := panelWidth, 2*pad+head-6
 	if len(ls) == 0 {
 		w = pad + 2*orb + 12 + font.MeasureString(p.title, label).Ceil() + pad + 4
-		if s.mic {
-			w += 2*orb + 8
+		for _, on := range []bool{s.mic, s.keys} {
+			if on {
+				w += micSize
+			}
 		}
 	}
 	for _, l := range ls {
 		h += l.gap + lineHeight(l.face)
+	}
+	if s.typing {
+		h += p.fieldHeight(s.field) + 8
 	}
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	r := float32(min(radius, h/2))
@@ -156,6 +144,10 @@ func (p *painter) panel(s state) *image.RGBA {
 	p.orb(img, float32(pad+orb-2), float32(y+orb), orb, tone, s)
 	write(img, p.title, label, pad+2*orb+8, y+orb+p.title.Metrics().Ascent.Ceil()/2-2, p.text)
 	y += head
+	if s.typing {
+		p.field(img, s.field, y+8)
+		y += p.fieldHeight(s.field) + 8
+	}
 	for _, l := range ls {
 		y += l.gap + lineHeight(l.face)
 		write(img, l.face, l.text, pad, y-descent(l.face), l.col)
@@ -200,6 +192,29 @@ func (p *painter) mic(off bool) *image.RGBA {
 		slash(1.9, ground)
 		slash(0.8, ink)
 	}
+	return img
+}
+
+// keys is the button that opens the line to type in: a keyboard, lit while it is open.
+func (p *painter) keys(on bool) *image.RGBA {
+	img := image.NewRGBA(image.Rect(0, 0, micSize, micSize))
+	const c = float32(micSize / 2)
+	ground, ink := mix(p.back, p.text, 0.14), p.text
+	if on {
+		ground, ink = p.accent, p.back
+	}
+	fill(img, func(z *vector.Rasterizer) { rounded(z, 0, 0, micSize, micSize, micSize/2) }, p.back)
+	fill(img, circle(c, c, 14), ground)
+	bar := func(x0, y0, x1, y1, r float32, col color.RGBA) {
+		fill(img, func(z *vector.Rasterizer) { rounded(z, c+x0, c+y0, c+x1, c+y1, r) }, col)
+	}
+	bar(-8.5, -5.5, 8.5, 5.5, 2, ink)
+	for y := range 2 {
+		for x := range 5 {
+			bar(-6.9+float32(x)*3, -3.7+float32(y)*3, -5.1+float32(x)*3, -1.9+float32(y)*3, 0.4, ground)
+		}
+	}
+	bar(-3.6, 2.2, 3.6, 3.7, 0.5, ground)
 	return img
 }
 

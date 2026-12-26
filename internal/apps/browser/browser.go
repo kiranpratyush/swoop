@@ -31,6 +31,7 @@ type Browser struct {
 	sessions map[string]string
 	tab      string // current target
 	words    []string
+	kept     []entry
 	bare     bool // a private value is readable on screen
 
 	emu     sync.Mutex // guards what events write
@@ -46,7 +47,8 @@ func (*Browser) Name() string { return "browser" }
 func (*Browser) Hint() string {
 	return `
 - browser works in the current tab directly. When a browser has focus you get an outline of the page instead of a screenshot, with a [ref] number for everything you can use; call for a screenshot only if looks matter or the outline lacks something. Prefer it over mouse and keys on web pages.
-  op is one of: fill (fields: [{"ref": 3, "value": "Ada"}, ...]: give every field you can in one go; for a select the option's text, for checkboxes true or false, dates as 2026-12-31), click (ref), press (key: Enter, Tab, Escape, ArrowDown...), goto (url), back, forward, reload, scroll (to: down, up, top, bottom, or text to find), read (the whole page's text), tabs (list), tab (query: switch to the tab with this in its title), new_tab (url), close_tab (the current one, or the one that query names), close_others (all but the current one, or the one query names: use it to close many at once), dialog (value: accept or dismiss).
+  op is one of: fill (fields: [{"ref": 3, "value": "Ada"}, ...]: give every field you can in one go; for a select the option's text, for checkboxes true or false, dates as 2026-12-31), click (ref), press (key: Enter, Tab, Escape, ArrowDown...), goto (url), back, forward, reload, scroll (to: down, up, top, bottom, or text to find), read (the whole page's text), keep (ref: remembers the entry that this ref is in and all entries beside it that are built alike, with their links; to: "one" keeps it alone), forget (what was kept), tabs (list), tab (query: switch to the tab with this in its title), new_tab (url), close_tab (the current one, or the one that query names), close_others (all but the current one, or the one query names: use it to close many at once), dialog (value: accept or dismiss).
+  The outline leaves out where links lead; keep has it. Whatever you have kept, write {{kept}} in the text of any action (a file you create, a mail, a command) and all of it is put there, numbered: never copy entries by hand. How to reach more of them is up to you: scroll, press what the page offers, go to the next page, change the search; then keep again, which adds only what is new. Several such rounds fit into one turn.
   Forms: map what the user said to the labels, fill everything at once, then check the outline for INVALID or required fields still empty. Fields that suggest choices as you type show them in the next outline; click the right one. Never invent personal details: fill what you know and ask for the rest. Fields marked private (passwords, cards, codes) are for the user: leave them, and say so. Do not submit unless told to.`
 }
 
@@ -433,7 +435,7 @@ func (b *Browser) Do(ctx context.Context, raw json.RawMessage) (string, error) {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "", errors.New("the page does not respond")
 	}
-	if err == nil && a.Op != "read" && b.dialog(s) == "" {
+	if err == nil && a.Op != "read" && a.Op != "keep" && b.dialog(s) == "" {
 		b.settle(ctx, s)
 	}
 	return text, err
@@ -610,6 +612,11 @@ func (b *Browser) do(ctx context.Context, s string, a input) (string, error) {
 		var r string
 		err := b.page(ctx, s, "swoop.read()", &r)
 		return r, err
+	case "keep":
+		return b.keep(ctx, s, a)
+	case "forget":
+		b.kept = nil
+		return "forgotten", nil
 	case "dialog":
 		b.emu.Lock()
 		delete(b.dialogs, s)

@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"swoop/internal/dirs"
 )
 
 func tether(c *exec.Cmd) error {
@@ -23,12 +25,10 @@ func kill(c *exec.Cmd) {
 	}
 }
 
-func private() string { return os.Getenv("XDG_RUNTIME_DIR") }
-
-func pidFile() string { return filepath.Join(private(), "swoop.pid") }
+func pidFile() string { return filepath.Join(dirs.Private(), "swoop.pid") }
 
 // signals that carry the words; an interrupt from the terminal means stop as well.
-var signals = map[string]syscall.Signal{Stop: syscall.SIGINT, Mute: syscall.SIGUSR1}
+var signals = map[string]syscall.Signal{Stop: syscall.SIGINT, Mute: syscall.SIGUSR1, Type: syscall.SIGUSR2}
 
 func tell(word string) error {
 	b, err := os.ReadFile(pidFile())
@@ -52,12 +52,15 @@ func listen(heard func(string)) (func(), error) {
 		return nil, err
 	}
 	c := make(chan os.Signal, 4)
-	signal.Notify(c, syscall.SIGINT, syscall.SIGTERM, syscall.SIGUSR1)
+	signal.Notify(c, syscall.SIGINT, syscall.SIGTERM, syscall.SIGUSR1, syscall.SIGUSR2)
 	go func() {
 		for s := range c {
-			if s == syscall.SIGUSR1 {
+			switch s {
+			case syscall.SIGUSR1:
 				heard(Mute)
-			} else {
+			case syscall.SIGUSR2:
+				heard(Type)
+			default:
 				heard(Stop)
 			}
 		}

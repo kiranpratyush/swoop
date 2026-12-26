@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,8 +12,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"swoop/internal/speech"
 )
 
 // ErrTurns ends a run that took very many turns. The job may still be going well.
@@ -34,72 +33,33 @@ func Ongoing(reply string) (wait time.Duration, note string, ok bool) {
 	return time.Duration(n) * time.Second, strings.Join(strings.Fields(m[2]), " "), true
 }
 
-// lasting finds the words of a job that goes on.
-var lasting = regexp.MustCompile(`(?i)\b(keep (on )?\w+ing|keep (an eye|at it|going|trying|track)|carry on|continue|until|till|whenever|when(ever)? (it|he|she|they|someone|the|a|an|my)\b.* (finish\w*|done|comes?|arrives?|repl\w+|answers?|ends?|appears?|changes?|says?|ready)|` +
-	`(each|every) (time|minute|hour|few|\d+)|monitor (the|this|that|my|it|for)|watch (for|the|this|that|it|my)|wait (for|until|till)|play (the|this|a|with|against|it)?.*\b(game|others?|round|match)|one by one|go through (all|every|each|the|my))\b`)
-
-const reminder = "\n(This may be a job that goes on. If so, do not end it with an ordinary reply while there is more to come: reply ONGOING <seconds>: <where it stands>, and you are woken when the screen changes. Reply DONE: <result> when all of it is finished or the user calls it off.)"
-
 // Resumed begins every message that carries on a job. Such a message says all there is to
 // know, so the conversation before it can go.
 const Resumed = "(Still on the same job"
 
-var (
-	// nudge finds words that only ask to get on with it.
-	nudge = regexp.MustCompile(`^(?:(?:check|look|continue|resume|proceed|retry|carry on|go on|go ahead|keep going|keep at it|keep trying|try|do)(?: (?:it|that|again|once more|now|one more time|doing it|trying|checking))*|again|now|come on|next one)$`)
-	// openEnded finds a job that only the user ends.
-	openEnded = regexp.MustCompile(`(?i)\b(until|till|unless) (i|we) (say|tell|ask|stop|come|am|call|want)\b|\b(don.t|do not|never) stop\b|\bnon.?stop\b`)
-	// rule finds a wish about the whole job rather than about the next step.
-	rule = regexp.MustCompile(`(?i)\b(don.t|do not|never|always|only|every|each|until|till|unless|instead of|from now on|without|make sure|must|prefer)\b`)
-)
-
-// remark finds a judgement on what was just done.
-var remark = regexp.MustCompile(`^(?:no+ )*(?:(?:it|that|this|they|these|those|you)(?: \w+)? )?(?:(?:does ?n.t|do ?n.t|does not|do not|is ?n.t|is not|not|did ?n.t|did not) (?:\w+ )?(?:look|sound|seem|right|good|nice|correct|like|great|properly|what)|(?:is |was |looks |sounds )?(?:wrong|bad|ugly|terrible|awful|boring)\b|(?:make|do|draw|write|try|say) (?:it|that|this|them|a) ?\w* ?(?:better|properly|nicer|good|again|differently|shorter|longer|simpler|bigger|smaller|funnier)\b|(?:better|properly|nicer|shorter|longer|simpler|bigger|smaller|funnier)\b)`)
-
-const remarkMark = "\n(This is about what you did last, "
-
-func isRemark(said string) bool {
-	first, _, _ := strings.Cut(said, "\n")
-	return remark.MatchString(speech.Clean(first))
-}
-
-func isNudge(said string) bool {
-	first, _, _ := strings.Cut(said, "\n")
-	return nudge.MatchString(speech.Clean(first))
-}
-
 // job is what has to survive for as long as it takes, whatever happens to a conversation.
+// It is kept as it was said: what any of it means is for the hands to judge.
 type job struct {
 	goal  string
-	rules []string // what the user added that holds throughout
-	said  []string // their other remarks, the latest few
+	said  []string // what the user said since, the latest
 	notes []string // where it stood, the latest few
+	prior string   // the job before this one, in case the user means that
 	asked string   // a question of the hands that is still open
-	open  bool     // only the user ends it
-	goes  bool     // it is known to go on
+	goes  bool     // the hands have said that it goes on
+
+	unfinished bool // it was given up for now
 
 	began, ended time.Time
 }
 
 func newJob(task string) *job {
-	first, _, _ := strings.Cut(task, "\n")
-	return &job{goal: clip(task, 1200), goes: lasting.MatchString(first), open: openEnded.MatchString(first), began: time.Now()}
+	return &job{goal: clip(task, 1200), began: time.Now()}
 }
 
 // hear files what the user says while the job runs.
 func (j *job) hear(s string) {
-	first, _, _ := strings.Cut(s, "\n")
 	j.asked = ""
-	j.goes = j.goes || lasting.MatchString(first)
-	j.open = j.open || openEnded.MatchString(first)
-	if isNudge(s) {
-		return
-	}
-	if s = clip(strings.Join(strings.Fields(s), " "), 250); rule.MatchString(first) {
-		j.rules = keepLast(j.rules, s, 8)
-	} else {
-		j.said = keepLast(j.said, s, 5)
-	}
+	j.said = keepLast(j.said, clip(strings.Join(strings.Fields(s), " "), 250), 15)
 }
 
 func keepLast(l []string, s string, n int) []string {
@@ -117,9 +77,11 @@ func (j *job) String() string {
 			b.WriteString("\n" + title + "\n- " + strings.Join(l, "\n- "))
 		}
 	}
-	list("What the user added, which holds throughout:", j.rules)
-	list("Their latest remarks, some perhaps misheard:", j.said)
+	list("What the user said since, oldest first, some of it perhaps misheard:", j.said)
 	list("Your notes so far, oldest first:", j.notes)
+	if j.prior != "" {
+		b.WriteString("\n" + j.prior)
+	}
 	return b.String()
 }
 
@@ -130,6 +92,10 @@ type Watcher interface {
 	Watch(ctx context.Context, earliest, latest time.Duration) (changed bool, err error)
 	Begin()
 	Progress() (turns, still int)
+	// Overheard passes on what the user says without interrupting: the hands learn of it
+	// with whatever they see next. Unheard takes back what did not get that far.
+	Overheard(string)
+	Unheard() []string
 }
 
 // Long keeps other hands at a job for as long as it takes: games, watching for something,
@@ -146,7 +112,6 @@ type Long struct {
 
 	stretches int
 	last      *job // the one before, if it went on
-	before    struct{ task, reply string }
 	asking    atomic.Bool
 
 	mu     sync.Mutex
@@ -184,7 +149,7 @@ const (
 	maxStretches = 5 // in a row that ran out of turns without the hands saying where they are
 	maxWait      = time.Minute
 	minWait      = 2 * time.Second
-	reopen       = 15 * time.Minute // for how long "continue" means the last job
+	reopen       = 15 * time.Minute // for how long the last job may still be meant
 	answerIn     = 20 * time.Second // to a question, before going on without an answer
 )
 
@@ -192,40 +157,24 @@ var retry = []time.Duration{3 * time.Second, 15 * time.Second, 45 * time.Second}
 
 func (l *Long) Run(ctx context.Context, task string, steer <-chan string) (reply string, err error) {
 	j := newJob(task)
-	aside := l.takeAsides()
-	if l.last != nil && isNudge(task) && time.Since(l.last.ended) < reopen {
-		j = l.last
-		j.began = time.Now()
-		task = j.next("The user says: "+clip(task, 100)+". So it was not finished, or there is more to do now.") + aside
-	} else {
-		if isRemark(task) && l.before.task != "" {
-			task += fmt.Sprintf(remarkMark+"for %q; you reported %q. Change that result now so that it is clearly better, without asking.)", l.before.task, l.before.reply)
-		}
-		if task += aside; j.goes {
-			task += reminder
-		}
+	if l.last != nil && time.Since(l.last.ended) < reopen {
+		j.prior = clip(fmt.Sprintf("(Your last job stopped %s ago before it was finished. If the user means that one, take it up where you left it; otherwise it is over. %s)", ago(time.Since(l.last.ended)), l.last), 3000)
+		task += "\n" + j.prior
 	}
+	task += l.takeAsides()
 	l.last, l.stretches = nil, 0
 	defer func() {
-		if err == nil && reply != "-" {
-			first, _, _ := strings.Cut(j.goal, "\n")
-			if !isRemark(first) || l.before.task == "" { // a second remark is still about the first request
-				l.before.task = clip(first, 300)
-			}
-			l.before.reply = clip(reply, 300)
-		}
-		if j.goes { // also after "stop" or an error: "continue" picks it up again
+		if err != nil || j.unfinished {
 			j.ended = time.Now()
 			l.last = j
 		}
 	}()
-	quiet, failed, breathless, nudged, unanswered := 0, 0, 0, 0, 0
-	spoken := false // the user said something just before this stretch
+	quiet, failed, breathless, unanswered := 0, 0, 0, 0
 	for {
 		l.stretches++
 		l.World.Begin()
 		l.asking.Store(false)
-		reply, heard, poked, err := l.stretch(ctx, task, steer, func() bool { return j.goes })
+		reply, heard, err := l.stretch(ctx, task, steer, j.goes)
 		for _, s := range heard {
 			j.hear(s)
 		}
@@ -237,7 +186,8 @@ func (l *Long) Run(ctx context.Context, task string, steer <-chan string) (reply
 		yield := err != nil && j.goes && l.Taken(err)
 		turns, still := l.World.Progress()
 		reply = strings.TrimSpace(reply)
-		question := err == nil && !more && strings.HasSuffix(reply, "?")
+		question := err == nil && !more && asks(reply)
+		unheard := l.World.Unheard()
 		if turns > 0 || len(heard) > 0 {
 			unanswered = 0
 		}
@@ -255,6 +205,7 @@ func (l *Long) Run(ctx context.Context, task string, steer <-chan string) (reply
 			return "", err
 		case more:
 			failed, breathless = 0, 0
+		case len(unheard) > 0: // said just as they finished
 		case !j.goes:
 			return reply, nil
 		case reply == "-": // that was not meant for us, so carry on
@@ -263,16 +214,17 @@ func (l *Long) Run(ctx context.Context, task string, steer <-chan string) (reply
 			unanswered++
 			j.asked, note, wait = clip(reply, 300), reply, answerIn
 			l.asking.Store(true)
-		case j.open && len(heard) == 0 && !spoken && !question: // they said that they would say when
-			note, wait = reply, 30*time.Second
 		default:
+			j.unfinished = question
 			return reply, nil
 		}
 		if time.Since(j.began) > l.Max {
+			j.unfinished = true
 			return "I stopped after " + ago(l.Max) + ". So far: " + note + " Say continue to go on.", nil
 		}
 		if l.Spent != nil {
 			if err := l.Spent(); err != nil {
+				j.unfinished = true
 				return fmt.Sprintf("I paused: %v. So far: %s", err, note), nil
 			}
 		}
@@ -283,20 +235,14 @@ func (l *Long) Run(ctx context.Context, task string, steer <-chan string) (reply
 			l.Tell(note)
 		}
 		// Looking without finding anything to do costs as much as working. The more often
-		// that happens, the longer until the next look. Being told to look means that it
-		// has been too long, for the rest of the job.
-		if quiet++; turns > 0 || poked {
+		// that happens, the longer until the next look.
+		if quiet++; turns > 0 || len(heard) > 0 {
 			quiet = 0
 		}
-		if poked {
-			nudged++
-		}
 		happened := ""
-		spoken = false
-		if wait > 0 && (!poked || yield) {
-			if more {
-				wait = max(min(wait, 2*minWait), wait>>min(nudged, 3))
-			}
+		if len(unheard) > 0 && !yield {
+			happened = j.told(unheard...)
+		} else if wait > 0 {
 			earliest := min(maxWait, max(wait/3, min(wait, minWait)), minWait<<min(quiet, 5))
 			if yield || question {
 				earliest = wait
@@ -308,19 +254,10 @@ func (l *Long) Run(ctx context.Context, task string, steer <-chan string) (reply
 				return "", err
 			}
 			switch {
-			case said != "" && isNudge(said) && j.asked == "":
-				nudged++
-				quiet, j.asked = 0, ""
-				happened = "The user wants you to look again now."
 			case said != "":
-				asked := j.asked
+				happened = j.told(said)
 				j.hear(said)
-				quiet, unanswered, spoken = 0, 0, true
-				happened = fmt.Sprintf("The user now says: %s\n", said)
-				if asked != "" {
-					happened += fmt.Sprintf("You had asked them: %q. ", asked)
-				}
-				happened += "Do what they say, as part of the job or beside it, and then go on with the job unless they call it off. If it makes no sense here, it was misheard or not meant for you: ignore it."
+				quiet, unanswered = 0, 0
 			case changed:
 				happened = fmt.Sprintf("The screen changed after %s.", ago(time.Since(t0)))
 			default:
@@ -335,10 +272,19 @@ func (l *Long) Run(ctx context.Context, task string, steer <-chan string) (reply
 	}
 }
 
+// told is how the hands learn what the user said while they were not at work.
+func (j *job) told(said ...string) string {
+	s := "The user now says: " + strings.Join(said, "\nand: ") + "\n"
+	if j.asked != "" {
+		s += fmt.Sprintf("You had asked them: %q. ", j.asked)
+	}
+	return s + "Judge what they mean by it: something to do for the job or beside it, a wish for the rest of the job, a push to look sooner and more often, or the end of the job. If it makes no sense here, it was misheard or not meant for you: ignore it."
+}
+
 // next is the message that sends the hands back to work.
 func (j *job) next(happened string) string {
 	return Resumed + ", " + ago(time.Since(j.began)) + " in.)\n" + j.String() + "\n\n" + strings.TrimSpace(happened) +
-		"\nThe user may have used the computer meanwhile, so make sure you are in the right window. Carry on by yourself, and end with ONGOING <seconds>: <where it stands>, or with DONE: <result> when all of it is finished, cannot go on, or the user called it off."
+		"\nThe user may have used the computer meanwhile, so make sure you are in the right window. Carry on by yourself, and end with ONGOING <seconds>: <where it stands>, or with DONE: <result> when all of it is finished, cannot go on, or the user called it off. If only the user can end it, only they do."
 }
 
 func ago(d time.Duration) string {
@@ -348,9 +294,9 @@ func ago(d time.Duration) string {
 	return fmt.Sprintf("%.0f minutes", d.Minutes())
 }
 
-// stretch lets the hands work once, noting what the user says to them meanwhile. Being told
-// to get on with it does not disturb them in the middle of doing so.
-func (l *Long) stretch(ctx context.Context, task string, steer <-chan string, goes func() bool) (reply string, heard []string, poked bool, err error) {
+// stretch lets the hands work once, noting what the user says to them meanwhile. During a
+// job that goes on, that need not disturb them in the middle of a step.
+func (l *Long) stretch(ctx context.Context, task string, steer <-chan string, goes bool) (reply string, heard []string, err error) {
 	type outcome struct {
 		reply string
 		err   error
@@ -371,11 +317,11 @@ func (l *Long) stretch(ctx context.Context, task string, steer <-chan string, go
 					steer = nil
 					continue
 				}
-				if goes() && isNudge(s) {
-					poked = true
+				heard = append(heard, s)
+				if goes {
+					l.World.Overheard(s)
 					continue
 				}
-				heard = append(heard, s)
 				select {
 				case inner <- s:
 				default:
@@ -383,7 +329,7 @@ func (l *Long) stretch(ctx context.Context, task string, steer <-chan string, go
 			}
 		}
 		if o.err != nil || len(inner) == 0 {
-			return o.reply, heard, poked, o.err
+			return o.reply, heard, o.err
 		}
 		task = Redirected(<-inner) // said just as they finished
 	}
@@ -421,45 +367,44 @@ func (l *Long) pause(parent context.Context, earliest, latest time.Duration, ste
 	}
 }
 
-// Steady wraps the hands themselves, below any planner, and catches a job that they drop
-// while it goes on. They are told how to say so, but a small model forgets.
+// asks reports a reply that waits for an answer.
+func asks(reply string) bool {
+	r := []rune(strings.TrimSpace(reply))
+	return len(r) > 0 && strings.ContainsRune("?？؟", r[len(r)-1])
+}
+
+// Steady wraps the hands themselves, below any planner, and has them check their own work
+// once where something is easily dropped: in a request of many words, or a job that has
+// been going on. What is missing, and whether it goes on, is theirs to find.
 type Steady struct{ Hands }
 
-var (
-	pending  = regexp.MustCompile(`(?i)\b(waiting (for|until|till)|(hold|holding|wait) (off|on|until|till)|watching (for|until)|standing by|keep(ing)? (watching|checking|waiting|an eye)|i.?ll (wait|watch|keep|continue|press|click|check|carry|go on|guess|try|look)|haven.t (pressed|clicked)|not (pressing|clicking) (it )?yet|until (it|the)\b.*\b(changes|says|appears))`)
-	finished = regexp.MustCompile(`(?i)\b((is|are) (over|finished|complete|completed)|say (so|the word|when)|tell me)\b`)
-	promised = regexp.MustCompile(`(?i)\bi.?ll keep (watching|checking|looking|trying|monitoring|going|an eye)`)
-	isDone   = regexp.MustCompile(`(?s)^\W*DONE\b\W*(.*)$`)
-)
+// manyWords is the length from which a request is likely to have several parts.
+const manyWords = 25
+
+var isDone = regexp.MustCompile(`(?s)^\W*DONE\b\W*(.*)$`)
 
 func (s Steady) Run(ctx context.Context, task string, steer <-chan string) (string, error) {
 	reply, err := s.Hands.Run(ctx, task, steer)
-	first, _, _ := strings.Cut(task, "\n")
-	settled := func() bool { // nothing to add to what they said
-		if m := isDone.FindStringSubmatch(reply); m != nil {
-			if reply = m[1]; reply == "" {
-				reply = "Done."
-			}
-			return true
-		}
-		return reply == "-" || isOngoing(reply) || strings.HasSuffix(strings.TrimSpace(reply), "?")
+	if err != nil {
+		return "", err
 	}
-	if err != nil || settled() {
-		return reply, err
+	said, _, _ := strings.Cut(task, "\n")
+	again := strings.HasPrefix(task, Resumed)
+	if strings.TrimSpace(reply) == "-" || isOngoing(reply) || asks(reply) || again && isDone.MatchString(reply) || !again && len(strings.Fields(said)) < manyWords {
+		return result(reply), nil
 	}
-	if !strings.HasPrefix(task, Resumed) && !lasting.MatchString(first) {
-		if promised.MatchString(reply) && !finished.MatchString(reply) {
-			return "ONGOING 15: " + reply, nil
-		}
-		return reply, nil
+	what := "The request was: " + clip(said, 1200)
+	if again {
+		what = "It is about the job described above."
 	}
-	if pending.MatchString(reply) && !finished.MatchString(reply) {
-		return "ONGOING 10: " + reply, nil
+	reply, err = s.Hands.Run(ctx, "(Check, from swoop itself. "+what+"\nCompare it, part by part, with what you have done. If something is missing or wrong, do it now. When all of it is done, reply DONE: <your last reply to the user, corrected if need be>. If there will be more to do later, or only the user can end it, reply ONGOING <seconds>: <where it stands>.)", steer)
+	return result(reply), err
+}
+
+// result strips the keyword from a reply that says that all is done.
+func result(reply string) string {
+	if m := isDone.FindStringSubmatch(reply); m != nil {
+		return cmp.Or(m[1], "Done.")
 	}
-	before := reply
-	reply, err = s.Hands.Run(ctx, "(Check, from swoop itself: is every part of that job finished, or called off by the user? Then reply DONE: <your last reply>. If not, carry on, or reply ONGOING <seconds>: <where it stands>.)", steer)
-	if err == nil && !settled() {
-		return before, nil
-	}
-	return reply, err
+	return reply
 }

@@ -11,11 +11,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
 	"swoop/internal/apps"
+	"swoop/internal/proc"
 )
 
 const form = `<!doctype html><title>Apply</title><h1>Application</h1>
@@ -69,11 +69,10 @@ func open(t *testing.T) (*Browser, string) {
 	dir := t.TempDir()
 	c := exec.Command(bin, "--headless=new", "--remote-debugging-port=0", "--user-data-dir="+dir, "--no-first-run", "--disable-gpu", "--window-size=1200,800", srv.URL)
 	c.Env = append(os.Environ(), "HOME="+dir)
-	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
-	if err := c.Start(); err != nil {
+	if err := proc.Tether(c); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { syscall.Kill(-c.Process.Pid, syscall.SIGKILL); c.Wait(); time.Sleep(100 * time.Millisecond) })
+	t.Cleanup(func() { proc.Kill(c); c.Wait(); time.Sleep(100 * time.Millisecond) })
 	t.Setenv("SWOOP_BROWSER", dir)
 	b := New()
 	t.Cleanup(b.Close)

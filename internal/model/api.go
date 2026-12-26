@@ -105,12 +105,13 @@ func (a *Agent) once(ctx context.Context, task string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	content := []anthropic.ContentBlockParamUnion{anthropic.NewTextBlock(task)}
-	if obs.Note != "" {
-		content = append(content, anthropic.NewTextBlock(obs.Note))
+	texts, jpeg := message("", task, obs)
+	var content []anthropic.ContentBlockParamUnion
+	if jpeg != nil {
+		content = append(content, anthropic.NewImageBlockBase64("image/jpeg", base64.StdEncoding.EncodeToString(jpeg)))
 	}
-	if obs.JPEG != nil {
-		content = append(content, anthropic.NewImageBlockBase64("image/jpeg", base64.StdEncoding.EncodeToString(obs.JPEG)))
+	for _, t := range texts {
+		content = append(content, anthropic.NewTextBlock(t))
 	}
 	if a.size > tooLong && strings.HasPrefix(task, loop.Resumed) {
 		a.msgs = nil
@@ -137,12 +138,7 @@ func (a *Agent) once(ctx context.Context, task string) (string, error) {
 		}
 		turn.Settle, turn.Encode = ms(obs.Settle), ms(obs.Encode)
 		last := results[len(results)-1]
-		if !obs.Changed {
-			last.Content = append(last.Content, textPart("Nothing visibly changed."))
-		}
-		if obs.Note != "" {
-			last.Content = append(last.Content, textPart(obs.Note))
-		}
+		last.Content = append(last.Content, textPart(result(0, 0, obs, nothing(obs))+reminder(n, task)))
 		if obs.JPEG != nil {
 			last.Content = append(last.Content, imagePart(obs.JPEG))
 		}
@@ -313,6 +309,13 @@ func (a *Agent) repair(msg *anthropic.Message, results []*anthropic.ToolResultBl
 	}
 	a.msgs = append(a.msgs, anthropic.NewAssistantMessage(kept...),
 		anthropic.NewUserMessage(append(blocks(results), anthropic.NewTextBlock(note))...))
+}
+
+func nothing(o *tool.Seen) []string {
+	if o.Changed {
+		return nil
+	}
+	return []string{"Nothing visibly changed."}
 }
 
 func (c Config) report(t Turn) {

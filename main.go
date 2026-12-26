@@ -44,6 +44,7 @@ const usage = `swoop: a low-latency computer-use agent
   swoop [flags] "task"     run one task and exit
   swoop stop               halt a running swoop (bind this to a key)
   swoop mute               turn its microphone off or on (bind this too)
+  swoop type               open the line to type in, on the panel (and this)
   swoop mics [NAME]        show microphones and levels, or choose one
   swoop usage              what your requests cost, and how much of your plan is used
   swoop voice              list the recordings made with -record, and where they are
@@ -104,6 +105,8 @@ func run() error {
 		return proc.Tell(proc.Stop)
 	case "mute":
 		return proc.Tell(proc.Mute)
+	case "type":
+		return proc.Tell(proc.Type)
 	case "mics":
 		return mics(flag.Arg(1))
 	case "voice":
@@ -180,6 +183,11 @@ func run() error {
 				p.Draft = s.ui.Doing
 			}
 			web.Ask = s.ui.Doing
+			s.ui.Typable(func(line string) {
+				fmt.Fprintf(os.Stderr, "\r\033[K> %s  (typed)\n", line)
+				s.in <- typed(line)
+			})
+			desk.Wait = s.ui.Typed
 		}
 	}
 	go web.Warm()
@@ -413,6 +421,10 @@ func (s *session) listen(source string, pause, patience time.Duration, muted, sp
 
 // told acts on "swoop stop", "swoop mute" and the like. It must not block.
 func (s *session) told(word string) {
+	if word == proc.Type {
+		s.ui.Type()
+		return
+	}
 	c := s.stop
 	if word == proc.Mute {
 		c = s.mute
@@ -860,11 +872,19 @@ func (s *session) work(first event) error {
 	return nil
 }
 
+// typed is a line that was written rather than said.
+func typed(line string) event {
+	if voice.OnlyStop(line) {
+		return event{stop: true}
+	}
+	return event{text: line}
+}
+
 func readLines(r io.Reader, out chan<- event) {
 	s := bufio.NewScanner(r)
 	for s.Scan() {
 		if line := strings.TrimSpace(s.Text()); line != "" {
-			out <- event{text: line}
+			out <- typed(line)
 		}
 	}
 	out <- event{eof: true}

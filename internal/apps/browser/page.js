@@ -215,5 +215,22 @@ globalThis.swoop ||= (() => {
     return "scrolled";
   }
   const read = () => (document.querySelector("main,article") || document.body).innerText.replace(/\n{3,}/g, "\n\n").slice(0, 12000);
-  return { outline, prepare, verify, where, quiet, scroll, read };
+
+  // entries returns the entry an element belongs to, and those beside it that are built the
+  // same way: the largest thing around the element that has others of its kind next to it.
+  const links = (el) => [...(el.matches("a[href]") ? [el] : []), ...el.querySelectorAll("a[href]")].filter((a) => /^https?:/.test(a.href));
+  function entries(id, alike) {
+    let el = get(id), all = [el];
+    for (let x = el; x.parentElement && x !== document.body; x = x.parentElement) {
+      const kin = [...x.parentElement.children].filter((y) => y.localName === x.localName);
+      if (kin.length > all.length) { el = x; all = kin; }
+      if (kin.length > 2) break;
+    }
+    const words = (x) => (x.innerText || "").trim().length;
+    return (alike ? all : [el]).map((x) => ({
+      link: links(x).sort((p, q) => words(q) - words(p))[0]?.href || "",
+      text: [...new Set((x.innerText || "").split("\n").map((t) => squash(t, 200)).filter(Boolean))].slice(0, 10),
+    })).filter((x) => x.text.length);
+  }
+  return { outline, prepare, verify, where, quiet, scroll, read, entries };
 })();

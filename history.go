@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"swoop/internal/dirs"
 	"swoop/internal/model"
 )
 
@@ -30,11 +31,7 @@ type entry struct {
 type history struct{ path string }
 
 func openHistory() *history {
-	dir := os.Getenv("XDG_STATE_HOME")
-	if dir == "" {
-		dir = filepath.Join(os.Getenv("HOME"), ".local/state")
-	}
-	return &history{filepath.Join(dir, "swoop", "history.jsonl")}
+	return &history{filepath.Join(dirs.State(), "swoop", "history.jsonl")}
 }
 
 func (h *history) add(e entry) {

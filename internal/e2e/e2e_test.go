@@ -1,3 +1,5 @@
+//go:build linux
+
 // Package e2e drives the real swoop binary against a scripted model server and a real
 // GTK window, each test in its own headless sway, away from the user's session.
 package e2e

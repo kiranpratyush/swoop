@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -66,6 +67,7 @@ type Conn struct {
 	handlers map[uint32]handler
 	nextID   uint32
 	freeIDs  []uint32
+	fds      []int // that came with events, in order
 
 	Globals  map[string]Global
 	Outputs  []*Output
@@ -268,16 +270,41 @@ func (c *Conn) fail(err error) {
 	}
 }
 
+// TakeFD returns the file that belongs to the event being handled. The caller closes it.
+func (c *Conn) TakeFD() (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.fds) == 0 {
+		return 0, errors.New("the event came without its file")
+	}
+	fd := c.fds[0]
+	c.fds = c.fds[1:]
+	return fd, nil
+}
+
 func (c *Conn) readLoop() {
+	oob := make([]byte, 1024)
 	buf := make([]byte, 0, 1<<16)
 	tmp := make([]byte, 1<<15)
 	for {
-		n, err := c.sock.Read(tmp)
+		n, extra, _, _, err := c.sock.ReadMsgUnix(tmp, oob)
+		if err == nil && n == 0 {
+			err = io.EOF
+		}
 		if err != nil {
 			c.fail(fmt.Errorf("wayland connection closed: %w", err))
 			return
 		}
 		buf = append(buf, tmp[:n]...)
+		if msgs, err := syscall.ParseSocketControlMessage(oob[:extra]); err == nil {
+			for _, m := range msgs {
+				if fds, err := syscall.ParseUnixRights(&m); err == nil {
+					c.mu.Lock()
+					c.fds = append(c.fds, fds...)
+					c.mu.Unlock()
+				}
+			}
+		}
 		off := 0
 		for len(buf)-off >= 8 {
 			id := binary.NativeEndian.Uint32(buf[off:])

@@ -80,12 +80,12 @@ func (p *cliProc) send(v any) error {
 
 func (p *cliProc) say(jpeg []byte, texts ...string) error {
 	var content []map[string]any
-	for _, t := range texts {
-		content = append(content, map[string]any{"type": "text", "text": t})
-	}
 	if jpeg != nil {
 		content = append(content, map[string]any{"type": "image", "source": map[string]any{
 			"type": "base64", "media_type": "image/jpeg", "data": base64.StdEncoding.EncodeToString(jpeg)}})
+	}
+	for _, t := range texts {
+		content = append(content, map[string]any{"type": "text", "text": t})
 	}
 	return p.send(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": content}})
 }

@@ -5,24 +5,23 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
 	"strings"
 	"time"
 )
 
 // PlannerPrompt sets up the Mind behind a Pair.
-const PlannerPrompt = `You are the judgement behind a voice-controlled assistant on the user's real Linux desktop. A fast model, "the hands", has already started on what the user said. The hands are quick and precise at single steps but take words literally and stop early. You never act yourself: you work out what the user is really after and make sure they get it.
+const PlannerPrompt = `You are the judgement behind a voice-controlled assistant on the user's real desktop. A fast model, "the hands", has already started on what the user said. The hands are quick and precise at single steps but take words literally and stop early. You never act yourself: you work out what the user is really after and make sure they get it.
 
 Each message comes with the current screen and starts with one of these words.
 
 NEW: the user just said something. Reply in exactly one of these forms:
 SIMPLE
-  A plain command whose literal reading is all there is to it ("open Spotify", "scroll down", "type hello", "pause"). Most are. So is dictated code, and any editor command that says what it wants: open, go to, rename, save, "public static void main". The hands know the editor and repair misheard words themselves. Reply with that one word and nothing else.
+  A plain command whose literal reading is all there is to it ("open Spotify", "scroll down", "type hello", "pause"). Most are. So is dictated code, and any editor command that says what it wants: open, go to, rename, save, "public static void main". The hands know the editor and repair misheard words themselves. So is any remark about what the hands did last ("no", "make it better", "again"): they know best what that was. Reply with that one word and nothing else.
 HINT: <one sentence the hands need>
   A short job whose result the hands can see for themselves, but where a literal reading would go wrong: what "this" or "it" refers to, a misheard word, which window or monitor is meant, the direct route. Nobody checks the result afterwards.
 ANSWER: <what to tell the user>
   Never to ask what they meant: the hands know the conversation better, so that is SIMPLE.
-  Nothing needs doing and nothing is left to check: the screen, the conversation or stable knowledge settles it. If you would have to add "I haven't checked whether", and the hands could check, it is a PLAN.
+  Nothing needs doing and nothing is left to check: the screen, the conversation or stable knowledge settles it. If any part of the answer is a guess, not shown, or not confirmed, and the hands could check it, it is a PLAN: they look it up, and the alternatives if it falls through.
 PLAN: <what the user really wants and how you will know it is done, one sentence>. Then up to 4 short steps.
   Work that takes judgement: comparing, researching, several dependent steps, or a result worth checking. You will be asked to check it. Add what the hands would miss: what "it" or "this" refers to, constraints that are implied (dates, budget, their earlier choices), what must be compared or checked before answering, and the most direct route.
 
@@ -46,7 +45,7 @@ Rules:
 - What the user sees is a small popup: at most 35 words, plain text, no markdown. Lead with the answer or result and the facts that matter, say what you could not confirm, and add one useful next step only if there is an obvious one.
 - In VS Code and in web pages the hands work through the program itself, by line number, symbol name and form field. Say what to achieve there, never which keys to press.
 - The hands can stay at a job for hours: a game, watching for something, a long list. They look again by themselves whenever the screen changes. If the user wants something that goes on, plan it so, and do not call it finished after one round.
-- The hands can open URLs, launch and focus apps, click, type, scroll and press keys; move, resize, float, fullscreen and close windows across monitors and workspaces; and run Omarchy commands for volume, brightness, theme, network, power profile, reminders and the like; and play, pause or skip whatever is playing without touching its window. The System line says what is playing and how things are set. The screenshot shows one monitor; they can look at another.`
+- The hands can open URLs, launch and focus apps, click, type, scroll and press keys; move, resize, maximize and close windows across monitors; set volume and brightness and what else the system lets them set; and play, pause or skip whatever is playing without touching its window. The Background line says what is playing and how things are set. The screenshot shows one monitor; they can look at another.`
 
 const (
 	maxFollowUps = 4
@@ -130,12 +129,6 @@ type thought struct {
 	err  error
 }
 
-// unchecked finds the admission that an answer is a guess: "I haven't checked whether",
-// "seats aren't shown", "I can check that".
-var unchecked = regexp.MustCompile(`(?i)\b(haven.t|have not|not yet|didn.t|did not|without|not) (been )?(check|confirm|verif|look)\w*` +
-	`|(n.t|\bnot|\bnever) (yet |currently )?(shown|listed|visible|displayed|given|stated|confirmed)\b` +
-	`|\bI (can|could|will|.ll)( also)? (check|look|find out|open|verify)\b|\bI.ll (check|look|find out|open|verify)\b`)
-
 func parseThought(s string) (kind, text string) {
 	s = strings.TrimSpace(s)
 	for _, k := range []string{"SIMPLE", "HINT", "ANSWER", "PLAN", "DONE", "NEXT", "ONGOING"} {
@@ -145,8 +138,6 @@ func parseThought(s string) (kind, text string) {
 	}
 	return "", s
 }
-
-func firstLine(s string) string { s, _, _ = strings.Cut(strings.TrimSpace(s), "\n"); return s }
 
 func clip(s string, n int) string {
 	if r := []rune(s); len(r) > n {
@@ -245,7 +236,7 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 			return q
 		}
 		seats := []seat{{mind, who, catchUp(mind)}}
-		if new, ok := strings.CutPrefix(q, "NEW:"); ok && p.Triage != nil && mind == p.mind && !hard(firstLine(new)) {
+		if strings.HasPrefix(q, "NEW:") && p.Triage != nil && mind == p.mind {
 			seats = append([]seat{{p.Triage, "triage", catchUp(p.Triage)}}, seats...)
 		}
 		c, stop := context.WithTimeout(ctx, mindPatience)
@@ -262,13 +253,10 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 					t.by = append(t.by, x.mind)
 					fmt.Fprintf(p.log, "  %s (%.1fs): %s\n", x.who, time.Since(t0).Seconds(), clip(strings.Join(strings.Fields(s), " "), 400))
 				}
-				if t.kind == "ANSWER" && strings.HasPrefix(q, "NEW:") && unchecked.MatchString(t.text) {
-					t.kind, t.text = "PLAN", "Do not answer yet. This is only a first guess, so look up what it says is unchecked, and the alternatives if it falls through: "+t.text
-				}
 				if x.mind == p.Triage && t.kind == "HINT" {
 					t.kind, t.text = "SIMPLE", "" // it knows no more than the hands do
 				}
-				if x.mind == p.Triage && t.kind == "ANSWER" && strings.HasSuffix(t.text, "?") {
+				if x.mind == p.Triage && t.kind == "ANSWER" && asks(t.text) {
 					t.kind, t.text = "SIMPLE", "" // nor is it the one to ask what was meant
 				}
 				if i == len(seats)-1 || err == nil && (t.kind == "SIMPLE" || t.kind == "ANSWER") || c.Err() != nil {
@@ -291,10 +279,9 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 	// user said, without the second recogniser's version.
 	question := "NEW: " + task
 	again := strings.HasPrefix(task, Resumed)
-	long := again || strings.Contains(task, reminder)
 	if first, _, _ := strings.Cut(task, "\n"); again {
 		question, job = "", planned // the thinking was done at the start; the result is still checked
-	} else if Plain(first) || strings.Contains(task, remarkMark) { // the hands know best what they did last
+	} else if Plain(first) {
 		question, job = "", simple
 	}
 	consulted := make(chan struct{}, 64)
@@ -352,7 +339,7 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 				did = "\n(Of the work you were in the middle of, this has been carried out, so do not do it twice:\n" + p.world.Journal() + ")"
 			}
 			p.world.Begin()
-			if question = "NEW: the user interrupted, changing or adding to the last request: " + s; long {
+			if question = "NEW: the user interrupted, changing or adding to the last request: " + s; again {
 				question, job = "", planned // a remark within a job, which the hands know best
 			}
 			if working {
@@ -392,7 +379,7 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 				return "", true, o.err
 			case strings.TrimSpace(o.reply) == "-":
 				return o.reply, true, nil
-			case isOngoing(o.reply), long && strings.HasSuffix(strings.TrimSpace(o.reply), "?"): // nothing to check yet
+			case isOngoing(o.reply), again && asks(o.reply): // nothing to check yet
 				return o.reply, true, nil
 			case question != "": // finished before we could even ask
 				think(question, p.world.LastView(), false)

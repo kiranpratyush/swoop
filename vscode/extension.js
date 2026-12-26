@@ -5,6 +5,7 @@ const vscode = require("vscode");
 const fs = require("fs");
 const net = require("net");
 const path = require("path");
+const crypto = require("crypto");
 const { execFile } = require("child_process");
 const { dictate, continues, ended } = require("./dictate.js");
 
@@ -22,7 +23,7 @@ function editor() {
 }
 
 // Files that hold credentials are never read out, only named.
-const secretFile = (p) => /(^|\/)(\.env(\..*)?|\.netrc|\.npmrc|\.pypirc|id_(rsa|dsa|ecdsa|ed25519)|credentials(\.json)?|secrets?\.(json|ya?ml|toml))$|\.(pem|key|p12|pfx|jks|keystore|kdbx)$/i.test(p) && !/\.(example|sample|template)$/i.test(p);
+const secretFile = (p) => /(^|[\\/])(\.env(\..*)?|\.netrc|\.npmrc|\.pypirc|id_(rsa|dsa|ecdsa|ed25519)|credentials(\.json)?|secrets?\.(json|ya?ml|toml))$|\.(pem|key|p12|pfx|jks|keystore|kdbx)$/i.test(p) && !/\.(example|sample|template)$/i.test(p);
 
 function numbered(doc, from, to) {
   const out = [];
@@ -500,14 +501,17 @@ function serve(sock) {
 }
 
 exports.activate = (ctx) => {
-  const base = process.env.XDG_RUNTIME_DIR;
+  const windows = process.platform === "win32";
+  const base = windows ? process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "swoop", "run") : process.env.XDG_RUNTIME_DIR;
   if (!base) return;
   const dir = path.join(base, "swoop-code"); // the runtime directory is private to this user
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = path.join(dir, `${process.pid}.sock`);
   fs.rmSync(file, { force: true });
   if (vscode.window.state.focused) lastFocus = Date.now();
-  const server = net.createServer(serve).listen(file, () => fs.chmodSync(file, 0o600));
+  // Windows has pipes instead of socket files; the file then says which one.
+  const at = windows ? `\\\\.\\pipe\\swoop-code-${crypto.randomUUID()}` : file;
+  const server = net.createServer(serve).listen(at, () => windows ? fs.writeFileSync(file, at) : fs.chmodSync(file, 0o600));
   server.on("error", (e) => console.error("swoop bridge:", e));
   ctx.subscriptions.push(
     vscode.window.onDidChangeWindowState((s) => { if (s.focused) lastFocus = Date.now(); }),

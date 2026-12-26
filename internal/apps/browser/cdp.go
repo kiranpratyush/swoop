@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"swoop/internal/dirs"
 	"sync"
 
 	"github.com/coder/websocket"
@@ -47,13 +48,9 @@ func portFiles() []string {
 	if f := os.Getenv("SWOOP_BROWSER"); f != "" {
 		return []string{filepath.Join(f, "DevToolsActivePort")}
 	}
-	conf := os.Getenv("XDG_CONFIG_HOME")
-	if conf == "" {
-		conf = filepath.Join(os.Getenv("HOME"), ".config")
-	}
 	var out []string
-	for _, d := range []string{"BraveSoftware/Brave-Browser", "google-chrome", "chromium", "microsoft-edge"} {
-		out = append(out, filepath.Join(conf, d, "DevToolsActivePort"))
+	for _, d := range dirs.Browsers() {
+		out = append(out, filepath.Join(d, "DevToolsActivePort"))
 	}
 	return out
 }

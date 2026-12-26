@@ -6,12 +6,20 @@ import (
 	xdraw "image/draw"
 	"image/png"
 	"os"
+	"os/exec"
 	"testing"
 )
 
 // TestLooks draws every state. With SWOOP_LOOKS=file.png it keeps the picture.
 func TestLooks(t *testing.T) {
-	p := newPainter()
+	var look Look
+	if out, err := exec.Command("fc-match", "-f", "%{file}", "sans").Output(); err == nil {
+		look.Font = string(out)
+	}
+	if out, err := exec.Command("fc-match", "-f", "%{file}", "sans:bold").Output(); err == nil {
+		look.Bold = string(out)
+	}
+	p := newPainter(look)
 	const w, h = 1100, 640
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	xdraw.Draw(img, image.Rect(0, 0, w/2, h), image.NewUniform(color.RGBA{240, 240, 238, 255}), image.Point{}, xdraw.Src)
@@ -24,19 +32,21 @@ func TestLooks(t *testing.T) {
 	put(p.glow(Left, w, h, 1), 0, GlowWidth)
 	put(p.glow(Right, w, h, 1), w-GlowWidth, GlowWidth)
 	for i, s := range []state{
-		{mode: Listening}, {mode: Hearing, heard: "Move this to my other monitor and make it"}, {muted: true},
+		{mode: Listening, keys: true}, {mode: Hearing, heard: "Move this to my other monitor and make it"}, {muted: true},
 		{mode: Working, heard: "Search for flight tickets from Bangalore to Bhubaneswar on the twenty second of February", doing: "opening google.com/travel/flights"},
 		{mode: Listening, heard: "What song is playing?", reply: "\u201cAjib Dastan Hai Yeh\u201d by Lata Mangeshkar, on Spotify. Want it on your main monitor?"},
-		{mode: Listening, reply: "Claude did not answer. Say it again.", failed: true},
+		{typing: true, field: field{"Look for backend jobs in Bangalore, keep the ones that use Go, and wri", 70}},
 	} {
-		s.mic = i != 0
+		s.mic, s.keys = i != 0, true
 		panel := p.panel(s)
 		x, y := 40+(i/3)*560, 36+(i%3)*[]int{110, 190}[i/3]
 		put(panel, x, y)
 		if s.mic {
 			put(p.mic(s.muted), x+panel.Bounds().Dx()-micInset-micSize, y+micInset)
+			put(p.keys(s.typing), x+panel.Bounds().Dx()-micInset-2*micSize, y+micInset)
 		}
 	}
+	p.panel(state{reply: "Claude did not answer. Say it again.", failed: true})
 	for i, f := range p.pointer {
 		put(f, 60+i*90, 480)
 		put(f, 600+i*90, 540)

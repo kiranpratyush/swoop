@@ -14,8 +14,8 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 
+	"swoop/internal/dirs"
 	"swoop/internal/loop"
-	"swoop/internal/proc"
 )
 
 type cliMind struct {
@@ -35,7 +35,7 @@ func NewCLIMind(model, effort, prompt string) (loop.Mind, error) {
 	if _, err := exec.LookPath("claude"); err != nil {
 		return nil, errors.New("the claude CLI is not installed")
 	}
-	dir, err := os.MkdirTemp(proc.Private(), "swoop-")
+	dir, err := os.MkdirTemp(dirs.Private(), "swoop-")
 	if err != nil {
 		return nil, err
 	}

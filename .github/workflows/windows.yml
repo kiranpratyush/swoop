@@ -1,0 +1,35 @@
+# Tries the Windows platform on a real Windows desktop and builds swoop.exe. Everything
+# else is tested on Linux, on the developer's machine.
+name: windows
+on:
+  workflow_dispatch:
+  push:
+    paths: ["internal/platform/windows/**", "**_windows.go", ".github/workflows/windows.yml"]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - name: Desktop
+        run: go test ./internal/platform/... ./internal/proc -count=1 -v
+      - name: The rest
+        if: always()
+        run: go test ./internal/loop ./internal/sim ./internal/tool ./internal/model ./internal/desktop ./internal/screen ./internal/keys ./internal/ui ./internal/grammar ./internal/speech
+      - name: Build
+        if: always()
+        shell: bash
+        run: |
+          mkdir out
+          go build -o out/swoop.exe .
+          cp "$(go list -m -f '{{.Dir}}' github.com/k2-fsa/sherpa-onnx-go-windows)"/lib/x86_64-pc-windows-gnu/*.dll out/
+          for d in libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll; do f=$(which $d 2>/dev/null) && cp "$f" out/ || true; done
+          cd out && ./swoop.exe bench && ./swoop.exe shot see.jpg && ls -l && ./swoop.exe mics || true
+          test -s see.jpg
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: swoop-windows, path: out, retention-days: 14 }

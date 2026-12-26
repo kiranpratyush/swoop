@@ -162,7 +162,7 @@ func (d *Desktop) makeTools() []tool.Tool {
 	if ops := d.sys.Ops(); len(ops) > 0 {
 		add(tool.New("window", "Move, resize, float, fullscreen or close a window.", `
 - window manages a window without the mouse. op is `+strings.Join(explain(ops), ", ")+`. For to_monitor, to also takes "laptop" and "external". id defaults to the focused window. Only close a window if the user asked.
-- The System and window lines are read from the system itself just now: trust them over the screenshot, and over what was said earlier. The same app can have several windows; if it matters which one the user means, take the one that makes their sentence true (told to move it to the laptop, it is one that is not there yet) and mention the other.`,
+- The Background and window lines are read from the system itself just now: trust them over the screenshot, and over what was said earlier. During a request you get them again only when they change. The same app can have several windows; if it matters which one the user means, take the one that makes their sentence true (told to move it to the laptop, it is one that is not there yet) and mention the other.`,
 			d.window, tool.Str("op", "what to do"), tool.Str("to?", "the target"), tool.Str("id?", "id from the window list")))
 		add(tool.New("workspace", "Switch workspace.", `
 - workspace switches workspace (to: number, next, previous, back). monitor moves your view, pointer and focus to another monitor (to: its name, or "other"). Your screenshots show one monitor at a time.`,

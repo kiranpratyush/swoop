@@ -4,8 +4,6 @@ package linux
 
 import (
 	"bufio"
-	"errors"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -74,14 +72,6 @@ func entryName(path string) (name string, ok bool) {
 
 // launch starts an installed entry. It never reaches a shell or carries arguments.
 func launch(id string) error { return start("gtk-launch", id) }
-
-func openURL(raw string) error {
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-		return errors.New("open_url needs a full http or https address")
-	}
-	return start("xdg-open", u.String())
-}
 
 // start runs an opener without waiting: some only return once the app closes.
 func start(name string, args ...string) error {

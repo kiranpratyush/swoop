@@ -17,6 +17,7 @@ import (
 type Diary struct {
 	mu      sync.Mutex
 	advice  string
+	heard   []string // what the user said meanwhile
 	last    loop.View
 	log     []string
 	turns   int
@@ -99,7 +100,8 @@ func (j *Diary) Did(name string, input json.RawMessage, err error) {
 	j.script = append(j.script, Step{name, append(json.RawMessage(nil), input...)})
 }
 
-// Viewing records what the model is about to see and hands over any advice waiting for it.
+// Viewing records what the model is about to see and hands over the words waiting for it:
+// the planner's advice, and what the user said.
 func (j *Diary) Viewing(full loop.View, acted, changed bool) string {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -115,9 +117,31 @@ func (j *Diary) Viewing(full loop.View, acted, changed bool) string {
 	case j.viewed <- struct{}{}:
 	default:
 	}
-	advice := j.advice
-	j.advice = ""
-	return advice
+	var words string
+	if j.advice != "" {
+		words = "Planner: " + j.advice + "\n\n"
+	}
+	if len(j.heard) > 0 {
+		words += "The user says meanwhile: " + strings.Join(j.heard, "\nand: ") + "\n(Take it into account, or ignore it if it was misheard or not meant for you; then go on with the job unless they call it off.)\n\n"
+	}
+	j.advice, j.heard = "", nil
+	return words
+}
+
+// Overheard leaves the user's words for the model's next look.
+func (j *Diary) Overheard(s string) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.heard = append(j.heard, s)
+}
+
+// Unheard takes back those that no look came for.
+func (j *Diary) Unheard() []string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	l := j.heard
+	j.heard = nil
+	return l
 }
 
 func (j *Diary) Advise(s string) {

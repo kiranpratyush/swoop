@@ -26,9 +26,14 @@ type wayland struct {
 
 	mu        sync.Mutex
 	mice      bool // there is a mouse
+	keys      bool // and a keyboard
 	following bool // and we hear of it
-	clicked   func()
-	button    *layer
+	clicked   func(ui.Button)
+	buttons   [ui.Buttons]*layer
+
+	keyboard bool // we have asked for it
+	typed    func(ui.Stroke)
+	gone     chan struct{} // closed when the keyboard is no longer ours
 }
 
 // Namespace identifies swoop's surfaces to the compositor.
@@ -50,10 +55,11 @@ func newPanel() (ui.Screen, error) {
 	w.region = c.NewID(nil)
 	c.Send(w.comp, 1, nil, w.region)
 	w.shapes, _ = c.Bind("wp_cursor_shape_manager_v1", 1, nil)
-	w.seat, err = c.Bind("wl_seat", 1, func(e *wl.Event) {
+	w.seat, err = c.Bind("wl_seat", 4, func(e *wl.Event) {
 		if e.Op == 0 {
 			w.mu.Lock()
-			w.mice = e.Uint()&1 != 0
+			has := e.Uint()
+			w.mice, w.keys = has&1 != 0, has&2 != 0
 			w.mu.Unlock()
 		}
 	})
@@ -80,7 +86,7 @@ func (w *wayland) follow() {
 	}
 }
 
-func (w *wayland) Clicked(f func()) {
+func (w *wayland) Clicked(f func(ui.Button)) {
 	w.mu.Lock()
 	w.clicked = f
 	w.mu.Unlock()
@@ -88,25 +94,30 @@ func (w *wayland) Clicked(f func()) {
 
 // mouse follows the user's pointer, which only ever tells us of itself over the button.
 func (w *wayland) mouse() func(*wl.Event) {
-	over := false
+	over := ui.Button(-1)
 	return func(e *wl.Event) {
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		switch e.Op {
 		case 0: // enter
 			serial, surface := e.Uint(), e.Uint()
-			over = w.button != nil && surface == w.button.surface
+			over = -1
+			for b, l := range w.buttons {
+				if l != nil && l.surface == surface {
+					over = ui.Button(b)
+				}
+			}
 			if w.shape != 0 {
 				const hand = 4
 				w.c.Send(w.shape, 1, nil, serial, hand)
 			}
 		case 1:
-			over = false
+			over = -1
 		case 3: // button
 			_, _, which, down := e.Uint(), e.Uint(), e.Uint(), e.Uint()
 			const leftButton = 0x110
-			if over && which == leftButton && down == 1 && w.clicked != nil {
-				w.clicked()
+			if over >= 0 && which == leftButton && down == 1 && w.clicked != nil {
+				w.clicked(over)
 			}
 		}
 	}
@@ -134,12 +145,12 @@ func (w *wayland) Panel(monitor string, img *image.RGBA) error {
 	return w.panel.show(img, margin, margin, 0, 0)
 }
 
-func (w *wayland) Button(monitor string, img *image.RGBA, across, down int) error {
+func (w *wayland) Button(b ui.Button, monitor string, img *image.RGBA, across, down int) error {
 	if img != nil {
 		w.follow()
 	}
 	w.mu.Lock()
-	l := w.button
+	l := w.buttons[b]
 	w.mu.Unlock()
 	if img == nil || l == nil {
 		l = l.remove()
@@ -152,7 +163,7 @@ func (w *wayland) Button(monitor string, img *image.RGBA, across, down int) erro
 		w.c.Send(l.surface, 5, nil, 0) // no region of its own: all of it takes clicks
 	}
 	w.mu.Lock()
-	w.button = l
+	w.buttons[b] = l
 	w.mu.Unlock()
 	if img == nil {
 		return nil

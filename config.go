@@ -9,14 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"swoop/internal/dirs"
 )
 
 func configPath() string {
-	dir := os.Getenv("XDG_CONFIG_HOME")
-	if dir == "" {
-		dir = filepath.Join(os.Getenv("HOME"), ".config")
-	}
-	return filepath.Join(dir, "swoop", "config")
+	return filepath.Join(dirs.Config(), "swoop", "config")
 }
 
 const starter = `# swoop settings, read at every start. Any flag of swoop works here (see swoop -h),
@@ -42,7 +40,7 @@ advisor = claude-opus-5-6
 # are cut off while thinking. Known commands such as "next song" do not wait for it.
 patience = 800ms
 
-# true keeps recordings of what you say in ~/.local/state/swoop/voice, on this machine
+# true keeps recordings of what you say on this machine
 # only: the last 500. They show which words are misheard. "swoop voice" lists them.
 record = false
 

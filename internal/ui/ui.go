@@ -4,6 +4,7 @@
 package ui
 
 import (
+	"context"
 	"image"
 	"math"
 	"strings"
@@ -16,11 +17,18 @@ type Screen interface {
 	// Panel shows img at the right-hand side of a monitor; nil removes it.
 	Panel(monitor string, img *image.RGBA) error
 	// Button shows img on top of the panel, inset from its top right corner; nil removes
-	// it. This alone takes clicks. It is apart from the panel because that changes size,
-	// which would pull the button from under the mouse.
-	Button(monitor string, img *image.RGBA, right, top int) error
+	// it. Buttons alone take clicks. They are apart from the panel because that changes
+	// size, which would pull them from under the mouse.
+	Button(which Button, monitor string, img *image.RGBA, right, top int) error
 	// Clicked sets who is told of those clicks. It must not block.
-	Clicked(func())
+	Clicked(func(Button))
+	// Keyboard gives the panel, which must be on show, all that the user types; nil hands
+	// the keyboard back to the window that had it, and has done so when it returns.
+	// Typed must not block.
+	Keyboard(typed func(Stroke)) error
+	Look() Look
+	// Clipboard is the text on it.
+	Clipboard() string
 	// Pointer shows img with its tip at (x, y), in fractions of the monitor; nil removes it.
 	Pointer(monitor string, img *image.RGBA, x, y float64) error
 	// Edge shows img along one side of a monitor; nil removes it.
@@ -29,6 +37,14 @@ type Screen interface {
 	Size(monitor string) (w, h int)
 	Close()
 }
+
+type Button int
+
+const (
+	Mic Button = iota
+	Keys
+	Buttons
+)
 
 type Side int
 
@@ -59,6 +75,11 @@ type UI struct {
 	wake  chan struct{}
 	quit  chan struct{}
 	done  chan struct{}
+
+	strokes chan Stroke
+	toggle  func()        // the microphone
+	send    func(string)  // what was typed
+	free    chan struct{} // closed while nobody is typing
 }
 
 type state struct {
@@ -72,15 +93,24 @@ type state struct {
 	failed  bool
 	until   time.Time // when the reply goes away
 
+	keys   bool // typing is possible
+	typing bool
+	field  field
+	sent   string // to be passed on once the keyboard is back where it was
+
 	x, y    float64 // pointer
 	pointer bool
 	clicks  int
 }
 
 func New(scr Screen, monitor string) *UI {
-	u := &UI{scr: scr, wake: make(chan struct{}, 1), quit: make(chan struct{}), done: make(chan struct{})}
+	u := &UI{scr: scr, wake: make(chan struct{}, 1), quit: make(chan struct{}), done: make(chan struct{}),
+		strokes: make(chan Stroke, 256), free: make(chan struct{})}
+	close(u.free)
+	scr.Clicked(u.clicked)
 	u.next.monitor = monitor
 	go u.loop()
+	go u.listen()
 	u.poke()
 	return u
 }
@@ -108,14 +138,125 @@ func (u *UI) Mute(on bool)        { u.change(func(s *state) { s.muted = on }) }
 // Mutable puts a microphone button on the panel; toggle is called when it is clicked.
 func (u *UI) Mutable(toggle func()) {
 	if u != nil {
-		u.scr.Clicked(toggle)
-		u.change(func(s *state) { s.mic = true })
+		u.change(func(s *state) { u.toggle, s.mic = toggle, true })
+	}
+}
+
+func (u *UI) clicked(b Button) {
+	if b == Keys {
+		u.Type()
+		return
+	}
+	u.mu.Lock()
+	f := u.toggle
+	u.mu.Unlock()
+	if f != nil {
+		f()
+	}
+}
+
+// Typable puts a keyboard button on the panel; send gets each line that is typed, once the
+// keyboard is back with the window that had it.
+func (u *UI) Typable(send func(string)) {
+	if u != nil {
+		u.change(func(s *state) { u.send, s.keys = send, true })
+	}
+}
+
+// Type opens the line to type in, or closes it. What was typed so far stays.
+func (u *UI) Type() {
+	u.change(func(s *state) {
+		if s.keys && s.sent == "" {
+			u.typing(s, !s.typing)
+		}
+	})
+}
+
+// typing must be called with the lock held.
+func (u *UI) typing(s *state, on bool) {
+	if on && !s.typing {
+		select {
+		case <-u.free:
+			u.free = make(chan struct{})
+		default: // the last time is just ending
+		}
+	}
+	s.typing = on
+}
+
+// Typed waits until the user has finished typing here, because until then keys that swoop
+// presses would end up between theirs.
+func (u *UI) Typed(ctx context.Context) error {
+	if u == nil {
+		return nil
+	}
+	u.mu.Lock()
+	free := u.free
+	u.mu.Unlock()
+	select {
+	case <-free:
+		return nil
+	default:
+	}
+	select {
+	case <-free:
+		return nil
+	case <-u.quit:
+		return nil
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	}
+}
+
+// forgotten is after how long without a key the line closes by itself.
+const forgotten = 45 * time.Second
+
+// listen edits the line.
+func (u *UI) listen() {
+	idle := time.NewTimer(time.Hour)
+	for {
+		select {
+		case <-u.quit:
+			return
+		case <-idle.C:
+			u.change(func(s *state) { u.typing(s, false) })
+		case k := <-u.strokes:
+			idle.Reset(forgotten)
+			clip := ""
+			if k.Ctrl && strings.EqualFold(k.Name, "v") {
+				clip = u.scr.Clipboard()
+			}
+			u.change(func(s *state) {
+				switch {
+				case !s.typing:
+				case k.Name == "Escape":
+					u.typing(s, false)
+				case k.Name == "Return" || k.Name == "KP_Enter":
+					s.sent, s.field = strings.TrimSpace(s.field.text), field{}
+					u.typing(s, false)
+				default:
+					s.field = s.field.press(k, func() string { return clip })
+				}
+			})
+		}
+	}
+}
+
+func (u *UI) stroke(k Stroke) {
+	select {
+	case u.strokes <- k:
+	default:
 	}
 }
 
 // Hearing shows words as they are recognised.
 func (u *UI) Hearing(text string) {
-	u.change(func(s *state) { s.mode, s.heard, s.reply = Hearing, text, "" })
+	u.change(func(s *state) {
+		s.mode, s.heard, s.reply = Hearing, text, ""
+		if s.field.text == "" { // they speak instead
+			u.typing(s, false)
+		}
+	})
 }
 
 // Working shows that a request is being carried out.
@@ -154,7 +295,7 @@ func (u *UI) Close() {
 
 func (u *UI) loop() {
 	defer close(u.done)
-	u.paint = newPainter() // reads fonts and colours, so not while anyone waits
+	u.paint = newPainter(u.scr.Look()) // reads fonts and colours, so not while anyone waits
 	var shown state
 	first, lit := true, false
 	x, y := 0.5, 0.5
@@ -176,7 +317,9 @@ func (u *UI) loop() {
 		u.mu.Unlock()
 		moved := s.monitor != shown.monitor
 		if moved && !first {
-			u.scr.Button(shown.monitor, nil, 0, 0)
+			for b := range Buttons {
+				u.scr.Button(b, shown.monitor, nil, 0, 0)
+			}
 			u.scr.Panel(shown.monitor, nil)
 			u.scr.Pointer(shown.monitor, nil, 0, 0)
 			if lit {
@@ -190,7 +333,25 @@ func (u *UI) loop() {
 			u.scr.Panel(s.monitor, u.paint.panel(s))
 		}
 		if s.mic && (!shown.mic || moved || s.muted != shown.muted) {
-			u.scr.Button(s.monitor, u.paint.mic(s.muted), micInset, micInset)
+			u.scr.Button(Mic, s.monitor, u.paint.mic(s.muted), micInset, micInset)
+		}
+		if s.keys && (!shown.keys || moved || s.typing != shown.typing || s.mic != shown.mic) {
+			right := micInset
+			if s.mic {
+				right += micSize
+			}
+			u.scr.Button(Keys, s.monitor, u.paint.keys(s.typing), right, micInset)
+		}
+		if s.typing && (!shown.typing || moved) {
+			if err := u.scr.Keyboard(u.stroke); err != nil {
+				u.change(func(s *state) { u.typing(s, false) })
+			}
+			u.stroke(Stroke{}) // starts the clock
+		} else if !s.typing {
+			if shown.typing {
+				u.scr.Keyboard(nil)
+			}
+			u.settle(s.sent)
 		}
 		if s.reply != "" {
 			expire.Reset(time.Until(s.until))
@@ -219,6 +380,24 @@ func (u *UI) loop() {
 			x, y = s.x, s.y
 		}
 		shown, first = s, false
+	}
+}
+
+// settle ends the typing, now that the keyboard is back where it was.
+func (u *UI) settle(sent string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.next.typing {
+		return // again already
+	}
+	select {
+	case <-u.free:
+	default:
+		close(u.free)
+	}
+	if sent != "" {
+		u.next.sent = ""
+		go u.send(sent)
 	}
 }
 

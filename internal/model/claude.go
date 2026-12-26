@@ -17,8 +17,8 @@ import (
 	"sync"
 	"time"
 
+	"swoop/internal/dirs"
 	"swoop/internal/loop"
-	"swoop/internal/proc"
 	"swoop/internal/tool"
 )
 
@@ -42,6 +42,7 @@ type ClaudeCLI struct {
 	acting  string    // the action that is running, if the wait is not for the model
 	asked   time.Time // when the model last got something to respond to
 	turn    int
+	task    string // what it is working on
 	ttft    float64
 	usage   cliUsage
 	recent  []string // the last requests and replies
@@ -86,7 +87,7 @@ func NewClaudeCLI(cfg Config, env tool.Env) (*ClaudeCLI, error) {
 	if _, err := exec.LookPath("claude"); err != nil {
 		return nil, errors.New("the claude CLI is not installed")
 	}
-	dir, err := os.MkdirTemp(proc.Private(), "swoop-")
+	dir, err := os.MkdirTemp(dirs.Private(), "swoop-")
 	if err != nil {
 		return nil, err
 	}
@@ -161,15 +162,10 @@ func (c *ClaudeCLI) once(parent context.Context, task string, steer <-chan strin
 	}
 	ctx, stop := context.WithCancelCause(parent)
 	defer stop(nil)
-	texts := []string{task}
 	c.mu.Lock()
-	if c.carry != "" {
-		texts, c.carry = []string{c.carry, task}, ""
-	}
+	texts, jpeg := message(c.carry, task, obs)
+	c.carry, c.task = "", task
 	c.mu.Unlock()
-	if obs.Note != "" {
-		texts = append(texts, obs.Note)
-	}
 	c.mu.Lock()
 	proc := c.proc
 	if proc == nil {
@@ -179,7 +175,7 @@ func (c *ClaudeCLI) once(parent context.Context, task string, steer <-chan strin
 	c.ctx, c.stop, c.batches, c.last = ctx, stop, map[string]*batch{}, nil
 	c.asked, c.turn, c.ttft = time.Now(), 0, 0
 	c.mu.Unlock()
-	if err := proc.say(obs.JPEG, texts...); err != nil {
+	if err := proc.say(jpeg, texts...); err != nil {
 		c.kill()
 		return "", "", fmt.Errorf("the claude CLI stopped listening: %w", err)
 	}
@@ -300,7 +296,7 @@ func (c *ClaudeCLI) remember(task, reply string) {
 	}
 	old := c.proc
 	c.proc, c.usage = nil, cliUsage{}
-	c.carry = "(Earlier in this conversation, for reference:\n" + strings.Join(c.recent, "\n") + ")"
+	c.carry = "Finished requests and your replies, only for when the new one refers to them:\n" + strings.Join(c.recent, "\n")
 	go old.kill()
 	go c.Warm(context.Background())
 }
@@ -437,13 +433,16 @@ func (c *ClaudeCLI) act(req context.Context, id string, actions []json.RawMessag
 	show := func(jpeg []byte) {
 		content = append(content, map[string]any{"type": "image", "mimeType": "image/jpeg", "data": base64.StdEncoding.EncodeToString(jpeg)})
 	}
+	var reports []string
+	done := 0
 	for i, r := range b.results {
 		if err := b.errs[i]; err != nil {
-			say(fmt.Sprintf("Action %d failed: %v. Later actions were not run.", i+1, err))
+			reports = append(reports, fmt.Sprintf("Action %d failed: %v. Later actions were not run.", i+1, err))
 			break
 		}
+		done++
 		if r.Text != "OK" {
-			say(fmt.Sprintf("Action %d: %s", i+1, r.Text))
+			reports = append(reports, fmt.Sprintf("Action %d: %s", i+1, r.Text))
 		}
 		if r.Image != nil {
 			say(fmt.Sprintf("Action %d, zoomed image:", i+1))
@@ -454,14 +453,12 @@ func (c *ClaudeCLI) act(req context.Context, id string, actions []json.RawMessag
 	if err != nil {
 		return nil, err
 	}
-	if len(actions) > 0 && !obs.Changed {
-		say("Nothing visibly changed.")
-	}
-	if obs.Note != "" {
-		say(obs.Note)
-	}
+	c.mu.Lock()
+	again := reminder(t.N, c.task)
+	c.mu.Unlock()
+	say(result(done, len(actions), obs, reports) + again)
 	if obs.JPEG != nil {
-		say("Current screen:")
+		say("\nCurrent screen:")
 		show(obs.JPEG)
 	}
 	t.Settle, t.Encode = ms(obs.Settle), ms(obs.Encode)

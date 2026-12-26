@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"swoop/internal/dirs"
 	"swoop/internal/loop"
 	"swoop/internal/proc"
 )
@@ -49,7 +50,7 @@ func NewAgyMind(model, prompt string) (loop.Mind, error) {
 	if _, err := exec.LookPath("agy"); err != nil {
 		return nil, fmt.Errorf("model %q needs Google's agy CLI", model)
 	}
-	dir, err := os.MkdirTemp(proc.Private(), "swoop-")
+	dir, err := os.MkdirTemp(dirs.Private(), "swoop-")
 	if err != nil {
 		return nil, err
 	}

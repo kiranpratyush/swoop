@@ -103,7 +103,7 @@ func (d *Desktop) system() string {
 		parts = append(parts, p)
 	}
 	if s = ""; len(parts) > 0 {
-		s = "System: " + strings.Join(append([]string{time.Now().Format("Monday 2 January 2006 15:04")}, parts...), "; ") + "."
+		s = "Background, which the user knows: " + strings.Join(append([]string{time.Now().Format("Monday 2 January 2006 15:04")}, parts...), "; ") + "."
 	}
 	d.mu.Lock()
 	d.state, d.stateAt = s, time.Now()
@@ -118,6 +118,7 @@ func (d *Desktop) stale() {
 }
 
 // scene is everything known about the desktop without looking at it.
+// The planner gets it whole each time, the hands only what is news to them.
 func (d *Desktop) scene() string { return strings.TrimSpace(d.system() + "\n" + d.windows()) }
 
 func (d *Desktop) focus(id string) (tool.Result, error) {
