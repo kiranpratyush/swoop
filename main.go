@@ -90,6 +90,7 @@ func run() error {
 	turns := flag.Int("max-turns", 40, "check in after this many model turns without a reply")
 	longest := flag.Duration("max-job", 2*time.Hour, "stop jobs that go on, such as watching for something, after this long")
 	trace := flag.String("trace", "", "append per-turn timings to this JSONL file")
+	beside := flag.String("cowork", askFirst, "with two screens, let swoop work on one while you use the other: a screen's name, ask, or off")
 	dry := flag.Bool("dry-run", false, "print actions without performing them")
 	takeover := flag.Bool("takeover", true, "stop when you move the mouse")
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage); flag.PrintDefaults() }
@@ -149,6 +150,11 @@ func run() error {
 		return err
 	}
 	defer desk.Close()
+	if *output == "" && (task == "" || *beside != askFirst) {
+		if err := share(desk, *beside, os.Stdin, os.Stderr); err != nil {
+			return err
+		}
+	}
 	acfg := model.Config{Context: *room, Model: *executor, MaxTurns: *turns, Effort: *effort, Log: os.Stderr}
 	if *trace != "" {
 		f, err := os.OpenFile(*trace, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
@@ -476,7 +482,7 @@ func (s *session) loop() error {
 				s.ui.Idle("", false)
 				continue
 			}
-			if s.quick(e) || s.dictate(e) || s.app(e) || s.visit(e) || s.habit(e) {
+			if s.cowork(e) || s.quick(e) || s.dictate(e) || s.app(e) || s.visit(e) || s.habit(e) {
 				if !s.dictating.Load() {
 					s.backend.Aside(e.text)
 				}
@@ -643,7 +649,7 @@ func (s *session) quick(e event) bool {
 			raw, _ := json.Marshal(c.Input)
 			if s.dry {
 				fmt.Fprintf(os.Stderr, "  %s %s (dry run)\n", c.Action, raw)
-			} else if _, err = s.desk.Do(ctx, c.Action, raw); err != nil {
+			} else if err = s.desk.Here(ctx, c.Action, raw); err != nil {
 				return false
 			}
 		}
@@ -667,6 +673,7 @@ func (s *session) habit(e event) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	s.desk.Heard(e.text)
+	defer s.desk.Yield(ctx)
 	for _, st := range steps {
 		st, ok := s.desk.Resolve(st)
 		if !ok {
@@ -689,6 +696,7 @@ func (s *session) instant(say, action string, raw json.RawMessage) bool {
 	t0 := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	defer s.desk.Yield(ctx)
 	if _, err := s.desk.Do(ctx, action, raw); err != nil {
 		return false
 	}
@@ -720,6 +728,10 @@ func (s *session) app(e event) bool {
 	do := func(action string, in map[string]any) bool {
 		in["action"] = action
 		raw, _ := json.Marshal(in)
+		if action != "launch_app" {
+			return s.desk.Here(ctx, action, raw) == nil
+		}
+		defer s.desk.Yield(ctx)
 		_, err := s.desk.Do(ctx, action, raw)
 		return err == nil
 	}
@@ -787,7 +799,7 @@ func (s *session) arrange(said string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	raw, _ := json.Marshal(in)
-	if _, err := s.desk.Do(ctx, "window", raw); err != nil {
+	if err := s.desk.Here(ctx, "window", raw); err != nil {
 		return false // it may be asking something, which the model can look at
 	}
 	s.ui.Idle("✓ "+said, false)

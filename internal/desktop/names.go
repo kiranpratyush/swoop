@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -162,10 +163,13 @@ func (d *Desktop) programs() string {
 	return "\n- Installed apps, by launch_app name: " + strings.Join(ids, ", ") + "."
 }
 
-func (d *Desktop) openURL(raw string) error {
+func (d *Desktop) openURL(ctx context.Context, raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
 		return errors.New("open_url needs a full http or https address")
+	}
+	if err := d.browse(ctx); err != nil {
+		return err
 	}
 	return d.sys.OpenURL(u.String())
 }

@@ -105,7 +105,7 @@ func (d *Desktop) makeTools() []tool.Tool {
 		return tool.OK, d.in.Scroll(n, a.Direction == "left" || a.Direction == "right", mods)
 	}, tool.Input{Name: "coordinate?", Schema: at.Schema}, tool.OneOf("scroll_direction", "", "up", "down", "left", "right"), tool.Int("scroll_amount", "wheel notches"), tool.Str("text?", "modifiers held meanwhile")))
 	add(tool.New("type", "Type text.", "", func(ctx context.Context, a key) (tool.Result, error) {
-		return tool.OK, d.in.Type(ctx, a.Text)
+		return tool.OK, d.typeOut(ctx, a.Text)
 	}, tool.Str("text", "the text")))
 	press := func(ctx context.Context, a key, hold time.Duration) (tool.Result, error) {
 		c, err := keys.ParseCombo(a.Text)
@@ -149,11 +149,13 @@ func (d *Desktop) makeTools() []tool.Tool {
 	}, tool.Str("id", "id from the window list")))
 	add(tool.New("launch_app", "Start an installed application by its name from the list of installed apps.", "", func(_ context.Context, a one) (tool.Result, error) {
 		d.opening = d.windows()
+		d.expect()
 		return tool.OK, d.launch(a.Name)
 	}, tool.Str("name", "name from the list of installed apps")))
-	add(tool.New("open_url", "Open an http or https address in the default browser. The fastest way to a website or a web search.", "", func(_ context.Context, a one) (tool.Result, error) {
+	add(tool.New("open_url", "Open an http or https address in the default browser. The fastest way to a website or a web search.", "", func(ctx context.Context, a one) (tool.Result, error) {
 		d.opening = d.windows()
-		return tool.OK, d.openURL(a.URL)
+		d.expect()
+		return tool.OK, d.openURL(ctx, a.URL)
 	}, tool.Str("url", "full https address, opened in the default browser")))
 
 	if ops := d.sys.Ops(); len(ops) > 0 {
@@ -170,7 +172,7 @@ func (d *Desktop) makeTools() []tool.Tool {
 			}, tool.Str("to", "the target")))
 		add(tool.New("monitor", "Look at and work on another monitor.", "", func(_ context.Context, a to) (tool.Result, error) {
 			m, err := d.monitor(a.To)
-			if err == nil {
+			if err == nil && d.co.on == "" {
 				err = d.sys.FocusMonitor(m.Name)
 			}
 			if err != nil {

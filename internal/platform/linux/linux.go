@@ -25,6 +25,7 @@ import (
 type Linux struct {
 	conn *wl.Conn
 	hypr *hypr.Client // nil on other compositors
+	rest *rest        // nil if the compositor does not tell
 }
 
 var _ platform.Platform = (*Linux)(nil)
@@ -34,7 +35,7 @@ func Open() (platform.Platform, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Linux{conn: conn, hypr: hypr.Connect()}, nil
+	return &Linux{conn: conn, hypr: hypr.Connect(), rest: watchRest(conn)}, nil
 }
 
 func (l *Linux) Close() { l.conn.Close() }

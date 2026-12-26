@@ -11,6 +11,13 @@ What swoop gives up for being small and fast, and what does not work yet.
 - Asking before sending, buying or deleting is an instruction to the model, not a lock.
 - Simple commands are recognised without a model. That covers common English phrases only; anything else goes to a model and takes a second or more.
 
+## Working side by side
+
+- You share one pointer and one keyboard. While you type without a pause swoop waits, and gives up on an action after 45 seconds. Only pages and VS Code, where it needs neither, go on meanwhile.
+- If you start to type in the very moment that swoop acts, a few characters can land in its window, or up to 24 of its own in yours.
+- A window that opens within 8 seconds of swoop launching something is taken for swoop's and moved to its screen.
+- It needs Windows or Hyprland, and a compositor that says when you are idle. Programs that keep to a single window, such as Spotify, stay on your screen if you have them open there.
+
 ## Hearing and obeying
 
 - English only. The microphone is open while swoop runs, so use `swoop mute` around other conversations.
