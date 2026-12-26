@@ -125,7 +125,7 @@ func TestLiveObedience(t *testing.T) {
 				defer func() { <-slots }()
 				var log bytes.Buffer
 				o := New()
-				hands, err := model.NewClaudeCLI(model.Config{Model: cmp.Or(os.Getenv("SWOOP_MODEL"), "claude-haiku-5-5"), MaxTurns: 40, Log: &log}, o)
+				hands, err := model.NewCLI(model.Config{Model: cmp.Or(os.Getenv("SWOOP_MODEL"), "claude-haiku-5-5"), MaxTurns: 40, Log: &log}, o)
 				if err != nil {
 					t.Fatal(err)
 				}

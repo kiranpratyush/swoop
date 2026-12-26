@@ -6,10 +6,12 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -23,7 +25,41 @@ type cliProc struct {
 	events chan cliEvent
 }
 
-func startCLI(dir, model, effort, prompt string, extra ...string) (*cliProc, error) {
+// process is a CLI that is kept warm and takes one message after another.
+type process interface {
+	say(jpeg []byte, texts ...string) error
+	interrupt() error // the current message still ends with a result
+	stream() <-chan cliEvent
+	kill()
+}
+
+// actor is where a CLI finds its one tool; nil for one that only thinks.
+type actor struct{ url, token string }
+
+// startCLI starts the CLI that a model needs.
+func startCLI(dir, model, effort, prompt string, act *actor) (process, error) {
+	if name, ok := Copilot(model); ok {
+		return startCopilot(dir, name, effort, prompt, act)
+	}
+	return startClaude(dir, model, effort, prompt, act)
+}
+
+func startClaude(dir, model, effort, prompt string, act *actor) (process, error) {
+	if _, err := exec.LookPath("claude"); err != nil {
+		return nil, errors.New("the claude CLI is not installed")
+	}
+	var extra []string
+	if act != nil {
+		// The token goes in a private file: command lines are visible to every process.
+		conf, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{"swoop": map[string]any{
+			"type": "http", "url": act.url, "headers": map[string]string{"Authorization": "Bearer " + act.token},
+		}}})
+		path := filepath.Join(dir, "mcp.json")
+		if err := os.WriteFile(path, conf, 0o600); err != nil {
+			return nil, err
+		}
+		extra = []string{"--mcp-config", path, "--allowedTools", toolName}
+	}
 	args := append([]string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--verbose",
 		"--model", model, "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence", "--system-prompt", prompt}, extra...)
 	env := append(os.Environ(), "CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING=1", "ENABLE_TOOL_SEARCH=false")
@@ -59,6 +95,8 @@ func startCLI(dir, model, effort, prompt string, extra ...string) (*cliProc, err
 	go read(raw, errs, p.events, model)
 	return p, nil
 }
+
+func (p *cliProc) stream() <-chan cliEvent { return p.events }
 
 func (p *cliProc) kill() {
 	proc.Kill(p.cmd)

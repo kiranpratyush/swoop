@@ -242,8 +242,8 @@ func open(via string, cfg model.Config, desk *desktop.Desktop, brain, triage, ex
 			return nil, err
 		}
 		if !elsewhere {
-			if via == "claude" {
-				return model.NewClaudeCLI(cfg, desk)
+			if _, copilot := model.Copilot(cfg.Model); copilot || via == "claude" {
+				return model.NewCLI(cfg, desk)
 			}
 			client = anthropic.NewClient()
 		}
@@ -264,7 +264,7 @@ func open(via string, cfg model.Config, desk *desktop.Desktop, brain, triage, ex
 			return nil, err
 		}
 		if !elsewhere {
-			if via == "claude" {
+			if _, copilot := model.Copilot(which); copilot || via == "claude" {
 				return model.NewCLIMind(name, "", prompt)
 			}
 			client = anthropic.NewClient()

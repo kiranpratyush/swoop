@@ -1,0 +1,33 @@
+# Everything that needs no model and no account: unit tests with the race detector, the
+# browser against a real Chrome, and swoop itself in a headless compositor.
+name: linux
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, layers]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: sudo apt-get update -q && sudo apt-get install -qy libxkbcommon-dev fontconfig fonts-dejavu-core
+      - name: Format
+        run: test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
+      - run: go vet ./...
+      - run: go test -race $(go list ./... | grep -v /e2e)
+      - run: node --test vscode/dictate.test.js
+  desktop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: sudo apt-get update -q && sudo apt-get install -qy libxkbcommon-dev fontconfig fonts-dejavu-core sway wtype python3-gi gir1.2-gtk-4.0
+      - run: go test ./internal/e2e -parallel 3

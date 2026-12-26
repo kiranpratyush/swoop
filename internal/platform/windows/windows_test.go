@@ -17,7 +17,6 @@ import (
 
 	"swoop/internal/keys"
 	"swoop/internal/platform"
-	"swoop/internal/proc"
 	"swoop/internal/ui"
 )
 
@@ -54,10 +53,10 @@ func start(t *testing.T) *target {
 	script, _ := filepath.Abs("testdata/app.ps1")
 	c := exec.Command("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, a.log+".out")
 	a.log += ".out"
-	if err := proc.Tether(c); err != nil {
+	if err := c.Start(); err != nil { // tethered commands get no window
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { proc.Kill(c); c.Wait() })
+	t.Cleanup(func() { c.Process.Kill(); c.Wait() })
 	a.hears("ready ")
 	fmt.Sscanf(a.said(), "ready %d %d", &a.origin.X, &a.origin.Y)
 	return a

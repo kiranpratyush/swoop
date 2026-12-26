@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,16 +24,13 @@ type cliMind struct {
 	cost atomic.Int64 // spent by the current process, in millionths of a dollar
 
 	mu     sync.Mutex
-	proc   *cliProc
+	proc   process
 	size   int64    // tokens in the conversation
 	recent []string // the last questions, in short, and answers
 	carry  bool     // the process does not know of them yet
 }
 
 func NewCLIMind(model, effort, prompt string) (loop.Mind, error) {
-	if _, err := exec.LookPath("claude"); err != nil {
-		return nil, errors.New("the claude CLI is not installed")
-	}
 	dir, err := os.MkdirTemp(dirs.Private(), "swoop-")
 	if err != nil {
 		return nil, err
@@ -47,11 +43,11 @@ func (m *cliMind) Warm(context.Context) error {
 	return err
 }
 
-func (m *cliMind) running() (*cliProc, error) {
+func (m *cliMind) running() (process, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.proc == nil {
-		p, err := startCLI(m.dir, m.model, m.effort, m.prompt)
+		p, err := startCLI(m.dir, m.model, m.effort, m.prompt, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -61,7 +57,7 @@ func (m *cliMind) running() (*cliProc, error) {
 }
 
 // drop discards a process that can no longer be trusted; the next question starts another.
-func (m *cliMind) drop(p *cliProc) {
+func (m *cliMind) drop(p process) {
 	m.mu.Lock()
 	mine := m.proc == p
 	if mine {
@@ -116,7 +112,7 @@ func (m *cliMind) Ask(ctx context.Context, question string, jpeg []byte) (string
 	go func() { // reads to the end even if nobody is waiting, so answers never shift by one
 		defer func() { <-m.turn }()
 		defer close(finished)
-		for e := range p.events {
+		for e := range p.stream() {
 			if u := e.Event.Usage; u.In+u.Create+u.Read > 0 {
 				m.mu.Lock()
 				m.size = u.In + u.Create + u.Read
@@ -140,7 +136,7 @@ func (m *cliMind) Ask(ctx context.Context, question string, jpeg []byte) (string
 				return
 			}
 		}
-		got <- answer{err: errors.New("the claude CLI exited")}
+		got <- answer{err: errors.New("the CLI exited")}
 	}()
 	select {
 	case a := <-got:

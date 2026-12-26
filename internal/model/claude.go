@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -22,10 +21,11 @@ import (
 	"swoop/internal/tool"
 )
 
-// ClaudeCLI works in an Env through the user's signed-in Claude Code CLI. One
+// CLI works in an Env through a CLI that the user is signed in to: Claude Code's, or
+// GitHub Copilot's. One
 // process stays alive for the whole session, with its own tools switched off: the only
 // thing it can do is call "act" on a token-protected MCP server inside this process.
-type ClaudeCLI struct {
+type CLI struct {
 	cfg   Config
 	env   tool.Env
 	dir   string
@@ -34,7 +34,7 @@ type ClaudeCLI struct {
 	url   string
 
 	mu      sync.Mutex // guards the fields below
-	proc    *cliProc
+	proc    process
 	ctx     context.Context // current run
 	stop    context.CancelCauseFunc
 	batches map[string]*batch
@@ -83,10 +83,7 @@ const cliHint = `
 - Your only tool is act. Give it the whole list of actions you can already predict; they run in order, as you write them. An empty list takes a screenshot.
 - Coordinates are pixels in the most recent full screenshot, never in a zoomed image.`
 
-func NewClaudeCLI(cfg Config, env tool.Env) (*ClaudeCLI, error) {
-	if _, err := exec.LookPath("claude"); err != nil {
-		return nil, errors.New("the claude CLI is not installed")
-	}
+func NewCLI(cfg Config, env tool.Env) (*CLI, error) {
 	dir, err := os.MkdirTemp(dirs.Private(), "swoop-")
 	if err != nil {
 		return nil, err
@@ -95,19 +92,19 @@ func NewClaudeCLI(cfg Config, env tool.Env) (*ClaudeCLI, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &ClaudeCLI{cfg: cfg, env: env, dir: dir, token: rand.Text(), url: "http://" + l.Addr().String() + "/mcp"}
+	c := &CLI{cfg: cfg, env: env, dir: dir, token: rand.Text(), url: "http://" + l.Addr().String() + "/mcp"}
 	c.srv = &http.Server{Handler: http.HandlerFunc(c.serve), ReadHeaderTimeout: 5 * time.Second}
 	go c.srv.Serve(l)
 	return c, nil
 }
 
-func (c *ClaudeCLI) Close() {
+func (c *CLI) Close() {
 	c.kill()
 	c.srv.Close()
 	os.RemoveAll(c.dir)
 }
 
-func (c *ClaudeCLI) kill() {
+func (c *CLI) kill() {
 	c.mu.Lock()
 	p := c.proc
 	c.proc = nil
@@ -118,27 +115,21 @@ func (c *ClaudeCLI) kill() {
 }
 
 // Warm starts the CLI, so its startup happens before the first instruction.
-func (c *ClaudeCLI) Warm(context.Context) error {
+func (c *CLI) Warm(context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.proc != nil {
 		return nil
 	}
-	// The token goes in a private file: command lines are visible to every process.
-	conf, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{"swoop": map[string]any{
-		"type": "http", "url": c.url, "headers": map[string]string{"Authorization": "Bearer " + c.token},
-	}}})
-	path := c.dir + "/mcp.json"
-	if err := os.WriteFile(path, conf, 0o600); err != nil {
+	p, err := startCLI(c.dir, c.cfg.Model, c.cfg.Effort, c.cfg.prompt(c.env)+cliHint, &actor{c.url, c.token})
+	if err != nil {
 		return err
 	}
-	p, err := startCLI(c.dir, c.cfg.Model, c.cfg.Effort, c.cfg.prompt(c.env)+cliHint,
-		"--mcp-config", path, "--allowedTools", toolName)
 	c.proc = p
-	return err
+	return nil
 }
 
-func (c *ClaudeCLI) Run(ctx context.Context, task string, steer <-chan string) (string, error) {
+func (c *CLI) Run(ctx context.Context, task string, steer <-chan string) (string, error) {
 	for {
 		reply, redirect, err := c.once(ctx, task, steer)
 		if err != nil || redirect == "" {
@@ -150,7 +141,7 @@ func (c *ClaudeCLI) Run(ctx context.Context, task string, steer <-chan string) (
 
 // once sends one message and follows it to its result. If new input arrives first, it
 // interrupts the model and returns that input: waiting for a natural pause would feel deaf.
-func (c *ClaudeCLI) once(parent context.Context, task string, steer <-chan string) (reply, redirect string, err error) {
+func (c *CLI) once(parent context.Context, task string, steer <-chan string) (reply, redirect string, err error) {
 	if err := c.Warm(parent); err != nil {
 		return "", "", err
 	}
@@ -170,14 +161,14 @@ func (c *ClaudeCLI) once(parent context.Context, task string, steer <-chan strin
 	proc := c.proc
 	if proc == nil {
 		c.mu.Unlock()
-		return "", "", errors.New("the claude CLI is not running")
+		return "", "", errors.New("the model's CLI is not running")
 	}
 	c.ctx, c.stop, c.batches, c.last = ctx, stop, map[string]*batch{}, nil
 	c.asked, c.turn, c.ttft = time.Now(), 0, 0
 	c.mu.Unlock()
 	if err := proc.say(jpeg, texts...); err != nil {
 		c.kill()
-		return "", "", fmt.Errorf("the claude CLI stopped listening: %w", err)
+		return "", "", fmt.Errorf("the model's CLI stopped listening: %w", err)
 	}
 
 	scans := map[int]*scanner{}
@@ -198,14 +189,14 @@ func (c *ClaudeCLI) once(parent context.Context, task string, steer <-chan strin
 			if acting != "" {
 				fmt.Fprintf(c.cfg.Log, "  still waiting for %s to finish (%.0fs); say or type something to interrupt\n", acting, waited.Seconds())
 			} else if waited >= patience {
-				fmt.Fprintf(c.cfg.Log, "  still waiting for Claude (%.0fs); say or type something to interrupt\n", waited.Seconds())
+				fmt.Fprintf(c.cfg.Log, "  still waiting for the model (%.0fs); say or type something to interrupt\n", waited.Seconds())
 			}
 			slow.Reset(patience)
-		case e, ok := <-proc.events:
+		case e, ok := <-proc.stream():
 			if !ok || e.err != nil {
 				c.kill()
 				if e.err == nil {
-					e.err = errors.New("the claude CLI exited")
+					e.err = errors.New("the model's CLI exited")
 				}
 				return "", "", e.err
 			}
@@ -223,7 +214,7 @@ func (c *ClaudeCLI) once(parent context.Context, task string, steer <-chan strin
 					}
 					return "", "", context.Cause(ctx)
 				case e.IsError:
-					return "", "", fmt.Errorf("claude: %s", clip(e.Result+e.Subtype, 300))
+					return "", "", fmt.Errorf("the model failed: %s", clip(e.Result+e.Subtype, 300))
 				}
 				c.remember(task, e.Result)
 				return e.Result, "", nil
@@ -286,7 +277,7 @@ const tooLong = 60_000
 
 // remember notes how a request went and, between requests, replaces an overlong
 // conversation by a fresh one that is told only what was asked and answered.
-func (c *ClaudeCLI) remember(task, reply string) {
+func (c *CLI) remember(task, reply string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.recent = append(c.recent, "User: "+clip(task, 500)+"\nYou: "+clip(reply, 400))
@@ -301,14 +292,14 @@ func (c *ClaudeCLI) remember(task, reply string) {
 	go c.Warm(context.Background())
 }
 
-func (c *ClaudeCLI) limit() int64 {
+func (c *CLI) limit() int64 {
 	if c.cfg.Context > 0 {
 		return c.cfg.Context
 	}
 	return tooLong
 }
 
-func (c *ClaudeCLI) finishAll() {
+func (c *CLI) finishAll() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, b := range c.batches {
@@ -318,7 +309,7 @@ func (c *ClaudeCLI) finishAll() {
 
 // batch finds or creates the batch for a tool call; the output stream and the MCP
 // request race to get here first.
-func (c *ClaudeCLI) batch(id string) *batch {
+func (c *CLI) batch(id string) *batch {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	b := c.batches[id]
@@ -329,14 +320,14 @@ func (c *ClaudeCLI) batch(id string) *batch {
 	return b
 }
 
-func (c *ClaudeCLI) observe(ctx context.Context, acted, look bool) (*tool.Seen, error) {
+func (c *CLI) observe(ctx context.Context, acted, look bool) (*tool.Seen, error) {
 	c.see.Lock()
 	defer c.see.Unlock()
 	return c.env.Observe(ctx, acted, look)
 }
 
 // serve is the smallest MCP server that Claude Code accepts: JSON-RPC over POST.
-func (c *ClaudeCLI) serve(w http.ResponseWriter, r *http.Request) {
+func (c *CLI) serve(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Authorization") != "Bearer "+c.token {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
@@ -389,7 +380,7 @@ func (c *ClaudeCLI) serve(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(reply)
 }
 
-func (c *ClaudeCLI) act(req context.Context, id string, actions []json.RawMessage) ([]any, error) {
+func (c *CLI) act(req context.Context, id string, actions []json.RawMessage) ([]any, error) {
 	c.mu.Lock()
 	ctx, stop := c.ctx, c.stop
 	if ctx == nil || ctx.Err() != nil {
