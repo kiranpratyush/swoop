@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -59,6 +63,13 @@ func open(t *testing.T) (*Browser, string) {
 			fmt.Fprint(w, "<title>Guarded</title><p>This page asks before it closes.</p><input><script>onbeforeunload=e=>{e.preventDefault();return 'x'}</script>")
 		case "/busy":
 			fmt.Fprint(w, "<title>Busy</title><p>This page is always working.</p><script>setInterval(()=>{for(const t=Date.now();Date.now()-t<900;);},901)</script>")
+		case "/pictures":
+			fmt.Fprint(w, `<title>Pictures</title><p>Two of them.</p><img src=/dot.png width=300 height=200 alt="A red square"><img src=/dot.png width=300 height=200><img src=/dot.png?small width=20 height=20><img src=/dot.png?gone width=200 height=200 style="display:none">`)
+		case "/dot.png":
+			w.Header().Set("content-type", "image/png")
+			m := image.NewRGBA(image.Rect(0, 0, 300, 200))
+			draw.Draw(m, m.Bounds(), image.NewUniform(color.RGBA{200, 0, 0, 255}), image.Point{}, draw.Src)
+			png.Encode(w, m)
 		case "/last":
 			fmt.Fprint(w, "<title>Last</title><p>The last one that was opened.</p>")
 		default:

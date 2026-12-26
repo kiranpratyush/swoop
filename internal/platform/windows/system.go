@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
@@ -84,6 +85,15 @@ func (*Windows) OpenURL(url string) error {
 		return errors.New("only http and https addresses")
 	}
 	return open(url)
+}
+
+func (*Windows) Show(file string) error {
+	// Only what swoop makes: opening a file can also mean running it.
+	switch strings.ToLower(filepath.Ext(file)) {
+	case ".pptx", ".png", ".jpg", ".svg":
+		return open(file)
+	}
+	return errors.New("this is not a kind of file to be shown")
 }
 
 func (*Windows) Status() []string {

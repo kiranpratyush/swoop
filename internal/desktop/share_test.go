@@ -63,6 +63,7 @@ func (p *pair) Programs() []platform.Program {
 }
 func (p *pair) Browser() string      { return "brave-browser" }
 func (p *pair) OpenURL(string) error { return nil }
+func (p *pair) Show(string) error    { return nil }
 func (p *pair) Launch(string) error  { defer p.lock()(); p.launches(p); return nil }
 func (p *pair) Status() []string     { return nil }
 func (p *pair) Playing() string      { return "" }

@@ -232,6 +232,7 @@ func (l *Linux) Workspace(to string) error {
 func (l *Linux) Programs() []platform.Program { return installed() }
 func (l *Linux) Launch(id string) error       { return launch(id) }
 func (l *Linux) OpenURL(url string) error     { return start("xdg-open", url) }
+func (l *Linux) Show(file string) error       { return start("xdg-open", file) }
 
 func (l *Linux) Browser() string {
 	// On Omarchy the usual answer is a script that looks up the real one.

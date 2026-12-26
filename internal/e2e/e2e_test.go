@@ -84,7 +84,7 @@ type world struct {
 
 func custom(name string) bool {
 	switch name {
-	case "focus_window", "launch_app", "open_url", "window", "workspace", "monitor", "media", "omarchy", "ask_planner":
+	case "focus_window", "launch_app", "open_url", "window", "workspace", "monitor", "media", "omarchy", "ask_planner", "make", "pictures", "draw":
 		return true
 	}
 	return false
