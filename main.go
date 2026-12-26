@@ -1,4 +1,5 @@
-// Command swoop is a low-latency computer-use agent for Hyprland and other wlroots-style desktops.
+// Command swoop is a low-latency computer-use model. It joins the layers: a platform, the
+// desktop made of it, the models that work there, and the loop that keeps them at it.
 package main
 
 import (
@@ -13,30 +14,28 @@ import (
 	"math"
 	"os"
 	"os/exec"
-	"os/signal"
-	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 
-	"swoop/internal/agent"
 	"swoop/internal/apps"
 	"swoop/internal/apps/browser"
 	"swoop/internal/apps/code"
+	"swoop/internal/desktop"
 	"swoop/internal/grammar"
-	"swoop/internal/hypr"
 	"swoop/internal/loop"
+	"swoop/internal/model"
+	"swoop/internal/platform"
+	"swoop/internal/platform/host"
+	"swoop/internal/proc"
 	"swoop/internal/screen"
 	"swoop/internal/speech"
 	"swoop/internal/ui"
 	"swoop/internal/voice"
-	"swoop/internal/wl"
 )
 
 const usage = `swoop: a low-latency computer-use agent
@@ -67,7 +66,7 @@ func main() {
 
 func run() error {
 	via := flag.String("via", "auto", "model access: claude (your signed-in Claude Code CLI), api (API key), or auto")
-	model := flag.String("model", "claude-haiku-5-5", "model that acts; speed matters most here")
+	executor := flag.String("model", "claude-haiku-5-5", "model that acts; speed matters most here")
 	brain := flag.String("brain", "claude-sonnet-5-6", "stronger model that plans and checks alongside; off for none")
 	expert := flag.String("expert", "claude-opus-5-6", "strongest model, asked only when the others are stuck; off for none")
 	triage := flag.String("triage", "claude-haiku-5-5", "cheap model that decides whether the planner is needed; off to always ask the planner")
@@ -91,7 +90,7 @@ func run() error {
 	dry := flag.Bool("dry-run", false, "print actions without performing them")
 	takeover := flag.Bool("takeover", true, "stop when you move the mouse")
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage); flag.PrintDefaults() }
-	flag.StringVar(model, "executor", *model, "same as -model")
+	flag.StringVar(executor, "executor", *executor, "same as -model")
 	flag.StringVar(brain, "planner", *brain, "same as -brain")
 	flag.StringVar(expert, "advisor", *expert, "same as -expert")
 	if err := loadConfig(configPath(), flag.CommandLine); err != nil {
@@ -99,12 +98,12 @@ func run() error {
 	}
 	flag.Parse()
 
-	dcfg := agent.DesktopConfig{Output: *output, MaxLong: *size, Quality: *quality, Takeover: *takeover, DryRun: *dry}
+	dcfg := desktop.Config{Output: *output, MaxLong: *size, Quality: *quality, Takeover: *takeover, DryRun: *dry}
 	switch flag.Arg(0) {
 	case "stop":
-		return signalRunning(syscall.SIGINT)
+		return proc.Tell(proc.Stop)
 	case "mute":
-		return signalRunning(syscall.SIGUSR1)
+		return proc.Tell(proc.Mute)
 	case "mics":
 		return mics(flag.Arg(1))
 	case "voice":
@@ -130,12 +129,17 @@ func run() error {
 	editor, web := code.New(), browser.New()
 	defer editor.Close()
 	defer web.Close()
-	desk, err := agent.OpenDesktop(dcfg, editor, web)
+	sys, err := host.Open()
+	if err != nil {
+		return err
+	}
+	defer sys.Close()
+	desk, err := desktop.Open(dcfg, sys, editor, web)
 	if err != nil {
 		return err
 	}
 	defer desk.Close()
-	acfg := agent.Config{Context: *room, Model: *model, MaxTurns: *turns, Effort: *effort, Log: os.Stderr, Extra: agent.AppList() + desk.ControlHint()}
+	acfg := model.Config{Context: *room, Model: *executor, MaxTurns: *turns, Effort: *effort, Log: os.Stderr}
 	if *trace != "" {
 		f, err := os.OpenFile(*trace, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {
@@ -156,19 +160,18 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	backend := &loop.Long{Hands: hands, World: desk, Log: os.Stderr, Max: *longest, Spent: agent.UsedUp,
-		Taken: func(err error) bool { return errors.Is(err, agent.ErrTakeover) }}
+	backend := &loop.Long{Hands: hands, World: desk, Log: os.Stderr, Max: *longest, Spent: model.UsedUp,
+		Taken: func(err error) bool { return errors.Is(err, desktop.ErrTakeover) }}
 	defer backend.Close()
 	go backend.Warm(context.Background())
-	if err := os.WriteFile(pidFile(), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+	s := &session{backend: backend, desk: desk, editor: editor, past: past, habits: openHabits(past), partial: make(chan string, 1), in: make(chan event, 16), stop: make(chan struct{}, 4), mute: make(chan struct{}, 1)}
+	hush, err := proc.Listen(s.told)
+	if err != nil {
 		return err
 	}
-	defer os.Remove(pidFile())
-
-	s := &session{backend: backend, desk: desk, editor: editor, past: past, habits: openHabits(past), partial: make(chan string, 1), in: make(chan event, 16), sig: make(chan os.Signal, 4)}
-	signal.Notify(s.sig, os.Interrupt, syscall.SIGTERM)
+	defer hush()
 	if *panel {
-		if scr, err := ui.NewWayland(); err == nil { // elsewhere the terminal has to do
+		if scr, err := sys.Panel(); err == nil { // elsewhere the terminal has to do
 			s.ui = ui.New(scr, desk.OutputName())
 			defer s.ui.Close()
 			desk.OnAction, desk.OnPoint = s.ui.Doing, s.ui.Point
@@ -182,7 +185,7 @@ func run() error {
 	go web.Warm()
 	s.dry = *dry
 	w, h := desk.Size()
-	who := *model
+	who := *executor
 	if *brain != "off" && *brain != "" {
 		who += " with " + *brain + " planning"
 	}
@@ -209,7 +212,7 @@ const voiceHint = `
 - Two speech recognisers listen. When they disagree you get both versions: neither is reliable, so work out from the open file, the page and common sense what was said ("mainstream arcs" is "main string args").
 - Your replies appear in a small panel: at most 12 words, no markdown.`
 
-func open(via string, cfg agent.Config, desk *agent.Desktop, brain, triage, expert string, past *history) (loop.Hands, string, error) {
+func open(via string, cfg model.Config, desk *desktop.Desktop, brain, triage, expert string, past *history) (loop.Hands, string, error) {
 	think := brain != "" && brain != "off"
 	prompt := loop.PlannerPrompt + past.prompt()
 	if via == "auto" {
@@ -226,39 +229,39 @@ func open(via string, cfg agent.Config, desk *agent.Desktop, brain, triage, expe
 		return nil, "", errors.New("Gemini models can plan but not act: agy takes no screenshots")
 	}
 	hands := func() (loop.Hands, error) {
-		name, client, elsewhere, err := agent.Elsewhere(cfg.Model)
+		name, client, elsewhere, err := model.Elsewhere(cfg.Model)
 		if err != nil {
 			return nil, err
 		}
 		if !elsewhere {
 			if via == "claude" {
-				return agent.NewClaudeCLI(cfg, desk)
+				return model.NewClaudeCLI(cfg, desk)
 			}
 			client = anthropic.NewClient()
 		}
 		cfg.Model = name
-		return agent.New(cfg, client, desk), nil
+		return model.New(cfg, client, desk), nil
 	}
 	var mind func(model, prompt string) (loop.Mind, error)
-	mind = func(model, prompt string) (loop.Mind, error) {
-		if strings.HasPrefix(model, "gemini-") {
-			m, err := agent.NewAgyMind(model, prompt)
+	mind = func(which, prompt string) (loop.Mind, error) {
+		if strings.HasPrefix(which, "gemini-") {
+			m, err := model.NewAgyMind(which, prompt)
 			if err != nil {
 				return nil, err
 			}
-			return agent.WithEyes(m, func(p string) (loop.Mind, error) { return mind(seer, p) })
+			return model.WithEyes(m, func(p string) (loop.Mind, error) { return mind(seer, p) })
 		}
-		name, client, elsewhere, err := agent.Elsewhere(model)
+		name, client, elsewhere, err := model.Elsewhere(which)
 		if err != nil {
 			return nil, err
 		}
 		if !elsewhere {
 			if via == "claude" {
-				return agent.NewCLIMind(name, "", prompt)
+				return model.NewCLIMind(name, "", prompt)
 			}
 			client = anthropic.NewClient()
 		}
-		return agent.NewAPIMind(name, "", prompt, client), nil
+		return model.NewAPIMind(name, "", prompt, client), nil
 	}
 	name := map[string]string{"claude": "the claude CLI", "api": "the API"}[via]
 	b, err := hands()
@@ -297,13 +300,14 @@ type event struct {
 // session joins everything the user can say or type into one stream of instructions.
 type session struct {
 	backend *loop.Long
-	desk    *agent.Desktop
+	desk    *desktop.Desktop
 	editor  *code.Code
 	past    *history // nil with -history=false
 	habits  *habits  // likewise
 	in      chan event
 	dry     bool
-	sig     chan os.Signal
+	stop    chan struct{}
+	mute    chan struct{}
 	spk     *voice.Speaker // nil unless -speak
 	ui      *ui.UI         // nil with -panel=false
 	second  *voice.Refiner
@@ -364,16 +368,9 @@ func (s *session) listen(source string, pause, patience time.Duration, muted, sp
 		return err
 	}
 	go s.preview()
-	toggle := make(chan os.Signal, 1)
-	signal.Notify(toggle, syscall.SIGUSR1)
-	s.ui.Mutable(func() {
-		select {
-		case toggle <- syscall.SIGUSR1:
-		default:
-		}
-	})
+	s.ui.Mutable(func() { s.told(proc.Mute) })
 	go func() {
-		for range toggle {
+		for range s.mute {
 			m := !s.lis.Muted.Load()
 			s.lis.Muted.Store(m)
 			s.ui.Mute(m)
@@ -414,6 +411,18 @@ func (s *session) listen(source string, pause, patience time.Duration, muted, sp
 	return nil
 }
 
+// told acts on "swoop stop", "swoop mute" and the like. It must not block.
+func (s *session) told(word string) {
+	c := s.stop
+	if word == proc.Mute {
+		c = s.mute
+	}
+	select {
+	case c <- struct{}{}:
+	default:
+	}
+}
+
 func errText(err error) string {
 	if err == nil {
 		return ""
@@ -427,7 +436,7 @@ func (s *session) loop() error {
 			fmt.Fprint(os.Stderr, "> ")
 		}
 		select {
-		case <-s.sig:
+		case <-s.stop:
 			fmt.Fprintln(os.Stderr)
 			return nil
 		case e := <-s.in:
@@ -723,16 +732,16 @@ func (s *session) arrange(said string) bool {
 			in["op"], in["to"] = "to_workspace", n[1]
 		} else {
 			// The one that is not there yet must be the one they mean.
-			ws = slices.DeleteFunc(ws, func(w hypr.Window) bool {
+			ws = slices.DeleteFunc(ws, func(w platform.Window) bool {
 				m, ok := s.desk.Screen(to, w)
-				return !ok || m.ID == w.Monitor
+				return !ok || m.Name == w.Monitor
 			})
 		}
 	}
 	if len(ws) == 0 || len(ws) > 1 && in["op"] == "close" {
 		return false
 	}
-	in["id"] = ws[0].Address
+	in["id"] = ws[0].ID
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	raw, _ := json.Marshal(in)
@@ -779,7 +788,7 @@ func (s *session) work(first event) error {
 			select {
 			case out = <-done:
 				break wait
-			case <-s.sig:
+			case <-s.stop:
 				stopped = true
 				cancel()
 			case e := <-s.in:
@@ -807,8 +816,8 @@ func (s *session) work(first event) error {
 		}
 		note := entry{At: t0, Alt: first.alt, Said: strings.Join(said, " / "), Reply: strings.TrimSpace(out.reply), Outcome: "done",
 			Seconds: math.Round(time.Since(t0).Seconds()*10) / 10, Actions: s.desk.Deeds()}
-		if cost, l := agent.Spent(); len(cost) > 0 {
-			w := agent.Waited()
+		if cost, l := model.Spent(); len(cost) > 0 {
+			w := model.Waited()
 			note.Cost, note.Limits, note.Waits = cost, &l, &w
 		}
 		switch {
@@ -861,30 +870,16 @@ func readLines(r io.Reader, out chan<- event) {
 	out <- event{eof: true}
 }
 
-func pidFile() string { return filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "swoop.pid") }
-
-func signalRunning(sig syscall.Signal) error {
-	b, err := os.ReadFile(pidFile())
-	if err != nil {
-		return errors.New("swoop is not running")
-	}
-	pid, err := strconv.Atoi(string(b))
-	if err != nil || pid <= 1 {
-		return errors.New("bad pid file")
-	}
-	// Guard against a stale file whose pid now belongs to something else.
-	exe, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
-	if err != nil || !strings.HasPrefix(filepath.Base(exe), "swoop") {
-		return errors.New("swoop is not running")
-	}
-	return syscall.Kill(pid, sig)
-}
-
-func shot(cfg agent.DesktopConfig, path string) error {
+func shot(cfg desktop.Config, path string) error {
 	if path == "" {
 		return errors.New("usage: swoop shot FILE.jpg")
 	}
-	desk, err := agent.OpenDesktop(cfg)
+	sys, err := host.Open()
+	if err != nil {
+		return err
+	}
+	defer sys.Close()
+	desk, err := desktop.Open(cfg, sys)
 	if err != nil {
 		return err
 	}
@@ -897,23 +892,18 @@ func shot(cfg agent.DesktopConfig, path string) error {
 }
 
 // bench only looks; it never moves the pointer or presses a key.
-func bench(cfg agent.DesktopConfig) error {
-	conn, err := wl.Connect()
+func bench(cfg desktop.Config) error {
+	sys, err := host.Open()
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
-	out := conn.Outputs[0]
-	for _, o := range conn.Outputs {
-		if o.Name == cfg.Output {
-			out = o
-		}
-	}
-	c, err := screen.New(conn, out)
+	defer sys.Close()
+	c, err := sys.Display(cfg.Output)
 	if err != nil {
 		return err
 	}
-	w, h := screen.FitSize(out.W, out.H, cfg.MaxLong)
+	fw, fh := c.Size()
+	w, h := screen.FitSize(fw, fh, cfg.MaxLong)
 	ctx := context.Background()
 	var grab, diff, enc, rtt []time.Duration
 	var size int
@@ -935,16 +925,16 @@ func bench(cfg agent.DesktopConfig) error {
 			return err
 		}
 		t3 := time.Now()
-		conn.Sync()
+		c.Sync()
 		t4 := time.Now()
 		grab, diff, enc, rtt = append(grab, t1.Sub(t0)), append(diff, t2.Sub(t1)), append(enc, t3.Sub(t2)), append(rtt, t4.Sub(t3))
 		size, prev = len(b), f
 	}
-	fmt.Printf("%s %dx%d -> %dx%d jpeg, %d KB\n", out.Name, out.W, out.H, w, h, size>>10)
+	fmt.Printf("%s %dx%d -> %dx%d jpeg, %d KB\n", c.Name(), fw, fh, w, h, size>>10)
 	for _, r := range []struct {
 		name string
 		d    []time.Duration
-	}{{"capture", grab}, {"change detection", diff}, {"downscale + jpeg", enc}, {"compositor round trip", rtt}} {
+	}{{"capture", grab}, {"change detection", diff}, {"downscale + jpeg", enc}, {"round trip to the system", rtt}} {
 		slices.Sort(r.d)
 		fmt.Printf("  %-22s p50 %6.2fms   p95 %6.2fms\n", r.name, ms(r.d[len(r.d)/2]), ms(r.d[len(r.d)*95/100]))
 	}

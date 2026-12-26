@@ -5,6 +5,7 @@ go 1.27.5
 require (
 	github.com/anthropics/anthropic-sdk-go/v2 v2.27.0
 	github.com/coder/websocket v1.8.17
+	github.com/k2-fsa/sherpa-onnx-go v1.13.8
 	github.com/k2-fsa/sherpa-onnx-go-linux v1.13.8
 	golang.org/x/image v0.49.0
 )
@@ -15,6 +16,8 @@ require (
 	github.com/go-logr/logr v1.4.2 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/invopop/jsonschema v0.14.0 // indirect
+	github.com/k2-fsa/sherpa-onnx-go-macos v1.13.8 // indirect
+	github.com/k2-fsa/sherpa-onnx-go-windows v1.13.8 // indirect
 	github.com/pb33f/ordered-map/v2 v2.3.1 // indirect
 	github.com/standard-webhooks/standard-webhooks/libraries v0.0.1 // indirect
 	github.com/tidwall/gjson v1.18.0 // indirect

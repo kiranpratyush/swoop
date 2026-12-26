@@ -3,15 +3,12 @@ package voice
 import (
 	"encoding/binary"
 	"errors"
-	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
-	sherpa "github.com/k2-fsa/sherpa-onnx-go-linux"
+	sherpa "github.com/k2-fsa/sherpa-onnx-go/sherpa_onnx"
 )
 
 // Speaker says replies aloud with a local voice.
@@ -19,9 +16,9 @@ type Speaker struct {
 	tts *sherpa.OfflineTts
 
 	mu    sync.Mutex
-	gen   int // bumped by every Say and Quiet; older speech gives up
-	cmd   *exec.Cmd
-	until time.Time // our voice may still be in the room until then
+	gen   int           // bumped by every Say and Quiet; older speech gives up
+	stop  chan struct{} // closed to end what is being said
+	until time.Time     // our voice may still be in the room until then
 }
 
 func LoadSpeaker() (*Speaker, error) {
@@ -64,23 +61,16 @@ func (s *Speaker) Say(text string) {
 		if len(samples) == 0 {
 			return
 		}
-		cmd := exec.Command("pw-play", "--raw", "--rate", strconv.Itoa(hz), "--channels", "1", "--format", "s16", "-")
-		cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
-		in, err := cmd.StdinPipe()
-		if err != nil {
-			return
-		}
 		s.mu.Lock()
-		if s.gen != gen || cmd.Start() != nil {
+		if s.gen != gen {
 			s.mu.Unlock()
 			return
 		}
-		s.cmd = cmd
+		stop := make(chan struct{})
+		s.stop = stop
 		s.until = time.Now().Add(time.Duration(len(samples))*time.Second/time.Duration(hz) + 500*time.Millisecond)
 		s.mu.Unlock()
-		in.Write(PCM(samples))
-		in.Close()
-		cmd.Wait()
+		play(PCM(samples), hz, stop)
 	}()
 }
 
@@ -89,9 +79,9 @@ func (s *Speaker) Quiet() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.gen++
-	if s.cmd != nil {
-		s.cmd.Process.Kill()
-		s.cmd = nil
+	if s.stop != nil {
+		close(s.stop)
+		s.stop = nil
 		s.until = time.Now().Add(250 * time.Millisecond)
 	}
 }

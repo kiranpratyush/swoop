@@ -5,13 +5,13 @@ import (
 	"path/filepath"
 	"testing"
 
-	"swoop/internal/agent"
+	"swoop/internal/tool"
 )
 
 func TestHabits(t *testing.T) {
 	past := &history{filepath.Join(t.TempDir(), "swoop", "history.jsonl")}
 	h := openHabits(past)
-	step := func(s string) []agent.Step { return []agent.Step{{Name: "omarchy", Input: json.RawMessage(s)}} }
+	step := func(s string) []tool.Step { return []tool.Step{{Name: "omarchy", Input: json.RawMessage(s)}} }
 	h.learn("Okay, make it cosy.", "code", step(`{"action":"omarchy","command":"theme set gruvbox"}`))
 	if h.find("make it cosy", "code") != nil {
 		t.Error("trusted after one run")

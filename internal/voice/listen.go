@@ -9,16 +9,14 @@ import (
 	"io"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"time"
 	"unicode"
 
-	sherpa "github.com/k2-fsa/sherpa-onnx-go-linux"
+	sherpa "github.com/k2-fsa/sherpa-onnx-go/sherpa_onnx"
 )
 
 const (
@@ -409,8 +407,8 @@ func meaningful(s string) bool {
 	return false
 }
 
-// OpenMic opens a 16 kHz mono stream. source is a PipeWire source name, a .wav file
-// (played in real time, for testing), or empty for the default microphone.
+// OpenMic opens a 16 kHz mono stream. source is one of Mics, a .wav file (played in real
+// time, for testing), or empty for the default microphone.
 func OpenMic(source string) (io.ReadCloser, error) {
 	if strings.HasSuffix(source, ".wav") {
 		f, err := os.Open(source)
@@ -422,30 +420,7 @@ func OpenMic(source string) (io.ReadCloser, error) {
 		}
 		return &paced{f: f, start: time.Now()}, nil
 	}
-	args := []string{"--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "--latency", "20ms"}
-	if source != "" {
-		args = append(args, "--target", source)
-	}
-	cmd := exec.Command("pw-record", append(args, "-")...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("microphone: %w", err)
-	}
-	return &mic{out, cmd}, nil
-}
-
-type mic struct {
-	io.ReadCloser
-	cmd *exec.Cmd
-}
-
-func (m *mic) Close() error {
-	m.cmd.Process.Kill()
-	return m.cmd.Wait()
+	return record(source)
 }
 
 type paced struct {

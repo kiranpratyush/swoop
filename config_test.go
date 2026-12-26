@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"swoop/internal/agent"
+	"swoop/internal/model"
 )
 
 func TestConfig(t *testing.T) {
@@ -57,7 +57,7 @@ func TestUsageReport(t *testing.T) {
 		es = append(es, entry{At: now.Add(time.Duration(i-40) * time.Minute), Cost: map[string]float64{"x": 0.01}})
 	}
 	es = append([]entry{{At: now.Add(-200 * time.Hour), Cost: map[string]float64{"y": 1}}, {At: now}}, es...)
-	es[len(es)-1].Limits = &agent.Limits{Hours5: 0.65, Week: 0.4}
+	es[len(es)-1].Limits = &model.Limits{Hours5: 0.65, Week: 0.4}
 	var b strings.Builder
 	usageReport(&b, es, now)
 	for _, want := range []string{"last 24 h 31 30m0s 0.31$", "all 32", "10 hours come to about 26.20$", "65% of the 5-hour limit and 40%"} {

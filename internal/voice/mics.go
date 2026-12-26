@@ -7,14 +7,13 @@ import (
 	"io"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 )
 
-// Mic is a PipeWire input and how loud it was when probed.
+// Mic is an input and how loud it was when probed.
 type Mic struct {
 	Name, Label string
 	Peak        float64
@@ -25,38 +24,6 @@ type Mic struct {
 const dead = 0.0003
 
 func (m Mic) Dead() bool { return m.Peak < dead }
-
-// Mics lists inputs, external ones first: on a docked laptop those are nearer the user.
-func Mics() ([]Mic, error) {
-	out, err := exec.Command("pactl", "list", "sources").Output()
-	if err != nil {
-		return nil, fmt.Errorf("listing microphones: %w", err)
-	}
-	return parseMics(string(out)), nil
-}
-
-func parseMics(s string) []Mic {
-	var usb, rest []Mic
-	for _, block := range strings.Split(s, "Source #")[1:] {
-		var m Mic
-		for _, l := range strings.Split(block, "\n") {
-			l = strings.TrimSpace(l)
-			if v, ok := strings.CutPrefix(l, "Name: "); ok {
-				m.Name = v
-			} else if v, ok := strings.CutPrefix(l, "Description: "); ok {
-				m.Label = v
-			}
-		}
-		switch {
-		case m.Name == "" || strings.HasSuffix(m.Name, ".monitor"):
-		case strings.Contains(m.Name, ".usb-") || strings.HasPrefix(m.Name, "bluez"):
-			usb = append(usb, m)
-		default:
-			rest = append(rest, m)
-		}
-	}
-	return append(usb, rest...)
-}
 
 // peak listens briefly and returns the loudest 20ms. Nothing is kept.
 func peak(source string, d time.Duration) float64 {

@@ -220,9 +220,9 @@ func (p *painter) orb(img *image.RGBA, x, y, r float32, tone color.RGBA, s state
 	}
 }
 
-// tip is where the pointer points, within its image.
+// Tip is where the pointer points, within its image.
 const (
-	tip     = 26
+	Tip     = 26
 	canvas  = 64
 	ripples = 5
 )
@@ -230,7 +230,7 @@ const (
 // pointers draws the pointer at rest, then with the ring of a click spreading from it.
 func (p *painter) pointers() []*image.RGBA {
 	shape := func(z *vector.Rasterizer) {
-		blunt(z, 2.6, [][2]float32{{tip - 1, tip - 1}, {tip + 27, tip + 9.5}, {tip + 13.5, tip + 13.5}, {tip + 9.5, tip + 27}})
+		blunt(z, 2.6, [][2]float32{{Tip - 1, Tip - 1}, {Tip + 27, Tip + 9.5}, {Tip + 13.5, Tip + 13.5}, {Tip + 9.5, Tip + 27}})
 	}
 	mask := func(grow float64, blur int, dx, dy int) *image.Alpha {
 		full := image.NewRGBA(image.Rect(0, 0, canvas, canvas))
@@ -265,7 +265,7 @@ func (p *painter) pointers() []*image.RGBA {
 			t := float64(f) / ripples
 			for y := range canvas {
 				for x := range canvas {
-					d := math.Hypot(float64(x)+0.5-tip, float64(y)+0.5-tip)
+					d := math.Hypot(float64(x)+0.5-Tip, float64(y)+0.5-Tip)
 					ring := max(0, 1-math.Abs(d-(6+18*t))/2.4)*0.9 + max(0, 1-d/(6+18*t))*0.35
 					img.SetRGBA(x, y, fade(p.vivid, min(1, ring)*(1-t)))
 				}
@@ -278,7 +278,7 @@ func (p *painter) pointers() []*image.RGBA {
 		}
 		put(shadow, func(int) color.RGBA { return color.RGBA{0, 0, 0, 255} }, 0.55)
 		put(edge, func(int) color.RGBA { return color.RGBA{255, 255, 255, 255} }, 1)
-		put(body, func(y int) color.RGBA { return mix(light, deep, min(1, max(0, float64(y-tip)/22))) }, 1)
+		put(body, func(y int) color.RGBA { return mix(light, deep, min(1, max(0, float64(y-Tip)/22))) }, 1)
 		out = append(out, img)
 	}
 	return out

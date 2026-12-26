@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"swoop/internal/agent"
+	"swoop/internal/model"
 )
 
 // entry is one instruction and how it went. It stays on this machine, except that the
@@ -23,8 +23,8 @@ type entry struct {
 	Actions []string  `json:"actions,omitempty"` // names only: never what was typed
 
 	Cost   map[string]float64 `json:"cost,omitempty"`   // dollars at list prices, by model
-	Waits  *agent.Waits       `json:"waits,omitempty"`  // where the time went
-	Limits *agent.Limits      `json:"limits,omitempty"` // of the Claude subscription, afterwards
+	Waits  *model.Waits       `json:"waits,omitempty"`  // where the time went
+	Limits *model.Limits      `json:"limits,omitempty"` // of the Claude subscription, afterwards
 }
 
 type history struct{ path string }

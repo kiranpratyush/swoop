@@ -37,7 +37,7 @@ const (
 	Bottom
 	Left
 	Right
-	sides
+	Sides
 )
 
 type Mode int
@@ -229,7 +229,7 @@ func (u *UI) light(monitor string) {
 		return
 	}
 	for _, k := range []float64{0.3, 0.65, 1} {
-		for side := range sides {
+		for side := range Sides {
 			u.scr.Edge(monitor, side, u.paint.glow(side, w, h, k))
 		}
 		if k < 1 {
@@ -239,7 +239,7 @@ func (u *UI) light(monitor string) {
 }
 
 func (u *UI) dark(monitor string) {
-	for side := range sides {
+	for side := range Sides {
 		u.scr.Edge(monitor, side, nil)
 	}
 }

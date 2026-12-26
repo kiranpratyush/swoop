@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"swoop/internal/agent"
 	"swoop/internal/speech"
+	"swoop/internal/tool"
 )
 
 // habits remembers how requests were carried out, so that a request that went the same
@@ -23,10 +23,10 @@ type habits struct {
 }
 
 type habit struct {
-	Steps []agent.Step `json:"steps"`
-	In    string       `json:"in"`   // the kind of window that had focus
-	Seen  int          `json:"seen"` // how often a model did exactly this
-	At    time.Time    `json:"at"`
+	Steps []tool.Step `json:"steps"`
+	In    string      `json:"in"`   // the kind of window that had focus
+	Seen  int         `json:"seen"` // how often a model did exactly this
+	At    time.Time   `json:"at"`
 }
 
 const settled = 2 // identical runs before a habit is trusted
@@ -49,7 +49,7 @@ func openHabits(h *history) *habits {
 var amend = regexp.MustCompile(`^(no|nope|not|wrong|undo|revert|that's wrong|that is wrong|i said|i meant|go back)\b`)
 
 // find returns the steps for a phrase, and drops a habit the user objects to.
-func (h *habits) find(said, focus string) []agent.Step {
+func (h *habits) find(said, focus string) []tool.Step {
 	if h == nil {
 		return nil
 	}
@@ -69,7 +69,7 @@ func (h *habits) find(said, focus string) []agent.Step {
 	return b.Steps
 }
 
-func (h *habits) learn(said, focus string, steps []agent.Step) {
+func (h *habits) learn(said, focus string, steps []tool.Step) {
 	key := speech.Clean(said)
 	if h == nil || key == "" || len(steps) == 0 {
 		return
@@ -77,7 +77,7 @@ func (h *habits) learn(said, focus string, steps []agent.Step) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	b := h.all[key]
-	if b == nil || b.In != focus || !slices.EqualFunc(b.Steps, steps, func(x, y agent.Step) bool { return x.Name == y.Name && same(x.Input, y.Input) }) {
+	if b == nil || b.In != focus || !slices.EqualFunc(b.Steps, steps, func(x, y tool.Step) bool { return x.Name == y.Name && same(x.Input, y.Input) }) {
 		b = &habit{Steps: steps, In: focus}
 		h.all[key] = b
 	}

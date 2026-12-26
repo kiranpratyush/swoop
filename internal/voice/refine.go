@@ -10,7 +10,9 @@ import (
 	"sync"
 	"time"
 
-	sherpa "github.com/k2-fsa/sherpa-onnx-go-linux"
+	"swoop/internal/proc"
+
+	sherpa "github.com/k2-fsa/sherpa-onnx-go/sherpa_onnx"
 )
 
 // hintScore is how strongly the expected names are favoured. At 1.5, noise turned into
@@ -60,7 +62,7 @@ func (f *Refiner) load(words []string) (*sherpa.OfflineRecognizer, error) {
 		},
 		DecodingMethod: "modified_beam_search", MaxActivePaths: 4, HotwordsScore: hintScore,
 	}
-	h, err := os.CreateTemp(os.Getenv("XDG_RUNTIME_DIR"), "swoop-words-")
+	h, err := os.CreateTemp(proc.Private(), "swoop-words-")
 	if err != nil {
 		return nil, err
 	}

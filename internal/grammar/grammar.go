@@ -275,18 +275,18 @@ func Match(said string, editor bool) (Command, bool) {
 		return action("scroll", s, map[string]any{"scroll_direction": to, "scroll_amount": 100})
 	}
 	if m := volume.FindStringSubmatch(s); m != nil && num(m[1]) <= 100 {
-		return action("omarchy", s, map[string]any{"command": "audio output volume " + m[1] + "%"})
+		return action("adjust", s, map[string]any{"what": "volume", "to": m[1]})
 	}
 	if m := bright.FindStringSubmatch(s); m != nil && num(m[1]) <= 100 {
-		return action("omarchy", s, map[string]any{"command": "brightness display " + strconv.Itoa(max(1, num(m[1]))) + "%"})
+		return action("adjust", s, map[string]any{"what": "brightness", "to": strconv.Itoa(max(1, num(m[1])))})
 	}
 	if m := louder.FindStringSubmatch(s); m != nil {
 		up := m[1] == "increase" || m[1] == "raise" || m[1] == "turn up"
-		do := map[bool]string{true: "audio output volume raise", false: "audio output volume lower"}[up]
+		what, to := "volume", map[bool]string{true: "up", false: "down"}[up]
 		if m[2] == "brightness" {
-			do = map[bool]string{true: "brightness display +10%", false: "brightness display 10%-"}[up]
+			what = "brightness"
 		}
-		return again("omarchy", map[string]any{"command": do})
+		return again("adjust", map[string]any{"what": what, "to": to})
 	}
 	if m := tune.FindStringSubmatch(s); m != nil && (strings.Contains(s, " ") || m[1] == "play" || m[1] == "pause" || m[1] == "resume") {
 		op := m[1]
@@ -301,15 +301,15 @@ func Match(said string, editor bool) (Command, bool) {
 	case "previous workspace":
 		return action("workspace", s, map[string]any{"to": "previous"})
 	case "volume up", "louder", "turn it up":
-		return again("omarchy", map[string]any{"command": "audio output volume raise"})
+		return again("adjust", map[string]any{"what": "volume", "to": "up"})
 	case "volume down", "quieter", "turn it down":
-		return again("omarchy", map[string]any{"command": "audio output volume lower"})
+		return again("adjust", map[string]any{"what": "volume", "to": "down"})
 	case "mute", "unmute", "mute the sound":
-		return action("omarchy", s, map[string]any{"command": "audio output volume mute-toggle"})
+		return action("adjust", s, map[string]any{"what": "volume", "to": "mute"})
 	case "brightness up", "brighter":
-		return again("omarchy", map[string]any{"command": "brightness display +10%"})
+		return again("adjust", map[string]any{"what": "brightness", "to": "up"})
 	case "brightness down", "dimmer":
-		return again("omarchy", map[string]any{"command": "brightness display 10%-"})
+		return again("adjust", map[string]any{"what": "brightness", "to": "down"})
 	case "full screen", "fullscreen", "make it full screen":
 		return action("window", s, map[string]any{"op": "fullscreen"})
 	case "maximize", "maximize window", "maximize this":
