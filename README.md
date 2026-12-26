@@ -9,46 +9,33 @@ DEMO
 
 ## Install
 
-You need [Go](https://go.dev/dl/) 1.27 or newer, about 2.5 GB of disk and 2 GB of free memory for the speech models, and one of:
+First, an agent for swoop to run on, signed in: [Claude Code](https://claude.com/claude-code) or [GitHub Copilot CLI](https://github.com/github/copilot-cli). With Google's `agy` as well, Gemini can do the planning. Setup finds what you have. You also need about 2.5 GB of disk, and 2 GB of free memory while it runs.
 
-- [Claude Code](https://claude.com/claude-code), signed in (run `claude` once). This is the default.
-- [GitHub Copilot CLI](https://github.com/github/copilot-cli), signed in. See [Models and cost](#models-and-cost).
-- An Anthropic API key, with `-via api`.
+**Linux** (Hyprland, at its best on [Omarchy](https://omarchy.org))
 
-To plan with Gemini on your Google plan, also install Google's `agy` CLI and sign in to it.
+    curl -fsSL https://raw.githubusercontent.com/kiranpratyush/swoop/main/install.sh | bash
 
-### Linux
+**Windows** 10 (2004) or newer, in PowerShell
 
-For Hyprland, and at its best on [Omarchy](https://omarchy.org).
+    irm https://raw.githubusercontent.com/kiranpratyush/swoop/main/install.ps1 | iex
 
-    # Arch, Omarchy
-    sudo pacman -S --needed go gcc pkgconf libxkbcommon libpulse wtype
-    # Debian, Ubuntu
-    sudo apt install gcc pkg-config libxkbcommon-dev pulseaudio-utils wtype
+Both fetch the [latest release](https://github.com/kiranpratyush/swoop/releases/latest), check it, install it for your user only, and walk you through setup: your agent, the speech models (1 GB), VS Code and the microphone. Then:
 
-    git clone https://github.com/kiranpratyush/swoop && cd swoop
-    go build -o swoop .
-    ./swoop setup           # once: speech models (1 GB), and the VS Code bridge
-    ./swoop
+    swoop
 
-Keys worth binding, for example in `~/.config/hypr/hyprland.conf`:
+Run the same line again to update, and `swoop setup` to go through setup again.
 
-    bind = SUPER, F9,  exec, /path/to/swoop stop
-    bind = SUPER, F10, exec, /path/to/swoop mute
-    bind = SUPER, F11, exec, /path/to/swoop type
+### Keys
 
-### Windows
+Worth binding in Hyprland, for example in `~/.config/hypr/hyprland.conf`:
 
-Windows 10 (2004) or newer, 64-bit. The easy way is the build that GitHub makes from every change: open the latest green run of [the windows workflow](https://github.com/kiranpratyush/swoop/actions/workflows/windows.yml), download `swoop-windows` (you must be signed in to GitHub), unpack it and, in that folder:
+    bind = SUPER, F9,  exec, swoop stop
+    bind = SUPER, F10, exec, swoop mute
+    bind = SUPER, F11, exec, swoop type
 
-    .\swoop.exe setup       # once: speech models (1 GB), and the VS Code bridge
-    .\swoop.exe
+### Web pages
 
-To build it yourself you also need a C compiler on the `PATH`, such as [MinGW-w64](https://www.mingw-w64.org), and the DLLs of the speech library in the same folder as the program (Windows has an older one of its own, which it would take otherwise). The [workflow](.github/workflows/windows.yml) shows the four lines that do it.
-
-### Both
-
-**Web pages:** switch on remote debugging once at `brave://inspect/#remote-debugging` (or `chrome://`, `edge://`), and click Allow when the browser asks. swoop then reads pages and fills in forms directly. While it is on, other programs on your computer can ask for the same access. Without it, swoop looks at the screen.
+Switch on remote debugging once at `brave://inspect/#remote-debugging` (or `chrome://`, `edge://`), and click Allow when the browser asks. swoop then reads pages and fills in forms directly. While it is on, other programs on your computer can ask for the same access. Without it, swoop looks at the screen.
 
 ## Use
 
@@ -61,6 +48,7 @@ To build it yourself you also need a C compiler on the `PATH`, such as [MinGW-w6
 | `swoop stop` | halt; so do "stop", moving the mouse and Ctrl+C |
 | `swoop mics [NAME]` | show microphones and levels, or choose one |
 | `swoop usage` | what your requests cost |
+| `swoop setup` | go through setup again |
 | `swoop config` | the settings file |
 | `swoop -dry-run` | print actions without doing them |
 
@@ -166,6 +154,20 @@ Enforced in code:
 Asked of the model, but not enforced: asking before sending, buying or deleting. Actions run before a reply is complete, so one that is cut off may already have acted.
 
 What leaves the machine: your words as text, and what is on show, to Claude, and to any other provider you choose above. What stays: audio, which is not kept unless you set `record = true` (then the last 500 recordings are in `~/.local/state/swoop/voice`, and `swoop voice` lists them), and a list of your requests and replies in `~/.local/state/swoop/history.jsonl`, of which the planner is shown the last 30 (`-history=false` turns this off).
+
+## Build it yourself
+
+You need [Go](https://go.dev/dl/) 1.27 or newer and a C compiler.
+
+    # Arch, Omarchy
+    sudo pacman -S --needed go gcc pkgconf libxkbcommon libpulse wtype
+    # Debian, Ubuntu
+    sudo apt install gcc pkg-config libxkbcommon-dev pulseaudio-utils wtype
+
+    git clone https://github.com/kiranpratyush/swoop && cd swoop
+    go build -o swoop . && ./swoop setup
+
+On Windows, with [MinGW-w64](https://www.mingw-w64.org) and Git Bash, `.github/package.sh out` builds the program and puts the speech library's DLLs beside it, where they have to be: Windows has an older one of its own, which it would take otherwise.
 
 ## Tests
 
