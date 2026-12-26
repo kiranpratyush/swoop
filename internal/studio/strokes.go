@@ -536,11 +536,14 @@ const Frame = 17 * time.Millisecond
 // long enough for each to be seen.
 const Pace = Frame
 
+// Near is a distance that is not seen.
+const Near = 2.5
+
 // Firm adds points shortly before sharp corners and the end of a line. Many programs, above
 // all whiteboards, smooth what is drawn by hand: their pen trails behind the pointer, and
 // with few points it never gets to a corner, so that hatching turns into loose zigzags.
-func Firm(l []Pt) []Pt {
-	const near = 2.5 // so close that what the pen lacks is not seen
+// near is how much the pen may lack: for thin lines Near, and more with a broad brush.
+func Firm(l []Pt, near float64) []Pt {
 	out := make([]Pt, 0, len(l)+len(l)/2)
 	for i, p := range l {
 		if i > 0 && (i == len(l)-1 || bends(l[i-1], p, l[i+1])) {

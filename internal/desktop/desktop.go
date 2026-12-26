@@ -57,6 +57,9 @@ type Desktop struct {
 	restX, restY int // the system's pointer when we last looked
 	resting      bool
 
+	makesDo  bool // was told once that the program lacks colours
+	toldWide bool // and that the pen is too wide for lines
+
 	start   start
 	came    map[string]string // the windows of what swoop launched, by the program's name
 	opening string            // windows as they were before something was launched, until it appears
@@ -196,7 +199,7 @@ func (d *Desktop) Enter() {
 		d.followFocus()
 	}
 	d.ignore(d.cx, d.cy)
-	d.told = nil
+	d.told, d.makesDo, d.toldWide = nil, false, false
 }
 
 var (

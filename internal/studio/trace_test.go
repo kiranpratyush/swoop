@@ -114,11 +114,11 @@ func TestFirm(t *testing.T) {
 		return d
 	}
 	for _, c := range l[1:] {
-		if a, b := far(l, c), far(Firm(l), c); b > 2.5 || a < b {
+		if a, b := far(l, c), far(Firm(l, Near), c); b > 2.5 || a < b {
 			t.Errorf("%v is missed by %.1f, and was by %.1f", c, b, a)
 		}
 	}
-	if s := []Pt{{0, 0}, {20, 2}, {40, 6}}; len(Firm(s)) > 6 {
-		t.Errorf("a smooth line gets %d points", len(Firm(s)))
+	if s := []Pt{{0, 0}, {20, 2}, {40, 6}}; len(Firm(s, Near)) > 6 {
+		t.Errorf("a smooth line gets %d points", len(Firm(s, Near)))
 	}
 }

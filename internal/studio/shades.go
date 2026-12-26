@@ -40,6 +40,9 @@ func (p *Picture) Shades(w, h float64, n int) ([]Shade, image.Image) {
 	return f.shades, m
 }
 
+// Loose is how near to its corners a brush that is so wide has to get.
+func Loose(pen float64) float64 { return max(Near, 0.6*pen) }
+
 // Paint gives the strokes that fill what has the k-th shade, for a pen that is so wide, and how
 // many there was no time for. The
 // shades go on in their order, like coats: the first one of the background covers all of it,
@@ -90,7 +93,7 @@ func (p *Picture) Paint(w, h float64, n, k int, pen float64, most time.Duration)
 	}
 	slices.SortStableFunc(out, func(a, b []Pt) int { return cmp.Compare(long(b), long(a)) })
 	out = slices.DeleteFunc(out, func(l []Pt) bool {
-		t := takes(l)
+		t := lasts(l, Loose(pen))
 		if t > most {
 			missed++
 			return true
@@ -101,11 +104,28 @@ func (p *Picture) Paint(w, h float64, n, k int, pen float64, most time.Duration)
 	return tidy(out, 0), missed
 }
 
+// Colour is the shade as a program shows it.
+func (s Shade) Colour() color.RGBA {
+	r, g, b := unlab(s.lab)
+	return color.RGBA{r, g, b, 255}
+}
+
+// Unlike is how different two colours look: 0.02 is hardly seen, and 0.1 is another colour.
+func Unlike(a, b color.RGBA) float64 { return apart(lab(a.R, a.G, a.B), lab(b.R, b.G, b.B)) }
+
+// Strays is how badly a stands in for b. That it is too dark is seen less than that it is too
+// light, or has a tint that does not belong there: shade on skin may be brown, but not red.
+func Strays(a, b color.RGBA) float64 {
+	p, q := lab(a.R, a.G, a.B), lab(b.R, b.G, b.B)
+	return max(q[0]-p[0], 2*(p[0]-q[0])) + 3*math.Hypot(p[1]-q[1], p[2]-q[2])
+}
+
 func (p *Picture) fewTones(w, h float64, n int) *fewTones {
 	b := p.img.Bounds()
 	k := min(w/float64(b.Dx()), h/float64(b.Dy()))
 	pw, ph := float64(b.Dx())*k, float64(b.Dy())*k
-	gw := int(min(max(pw/2, 60), 360))
+	// Always as fine, however large it is drawn: the colours and their order must not change.
+	gw := max(8, int(320*min(1, pw/ph)))
 	f := &fewTones{w: gw, s: pw / float64(gw), x: (w - pw) / 2, y: (h - ph) / 2}
 	f.h = max(8, int(ph/f.s))
 	small := image.NewRGBA(image.Rect(0, 0, f.w, f.h))
@@ -167,6 +187,14 @@ func (p *Picture) fewTones(w, h float64, n int) *fewTones {
 				todo = append(todo, j)
 			}
 		}
+		// What touches only the lower edge, or none, such as a tie as blue as the sky, is in front.
+		open := outside(f.w, f.h, func(i int) bool { return in[i] && i < f.w*(f.h-max(2, f.h/20)) })
+		for i := range in {
+			if in[i] && i >= f.w*(f.h-max(2, f.h/20)) {
+				open[i] = open[i-f.w]
+			}
+			in[i] = in[i] && open[i]
+		}
 		front = front[:0]
 		for i := range px {
 			if !in[i] {
@@ -180,7 +208,7 @@ func (p *Picture) fewTones(w, h float64, n int) *fewTones {
 	f.few()
 	// Crumbs and frayed borders go to what is around them.
 	for range 3 {
-		f.settle(max(1, int(2.5/f.s)))
+		f.settle(1)
 	}
 	size := make([]int, len(f.shades))
 	for _, o := range f.of {
