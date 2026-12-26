@@ -5,9 +5,18 @@ Talk to your computer and it does the work: it clicks, types, fills in forms, co
 > [!WARNING]
 > **Not production ready.** This is an experiment. It moves your real mouse and types on your real keyboard, with everything you are signed in to, and it makes mistakes. Watch it while it works, and do not leave it alone with anything you cannot undo. See [Safety and privacy](#safety-and-privacy) and [the trade-offs](TRADEOFFS.md).
 
-[![swoop shows a walking route seven seconds after being asked](docs/demo.webp)](https://github.com/kiranpratyush/swoop/releases/download/v0.1.0/swoop-demo.mp4)
+![Demo: swoop finds a walking route, looks up Voyager 1, reads Hacker News and the Go release notes, writes code by voice, and plays a drawing game](docs/demo.webp)
 
-**[Watch the demo](https://github.com/kiranpratyush/swoop/releases/download/v0.1.0/swoop-demo.mp4)** (2:20, with sound), or [two swoops playing skribbl.io against each other](https://github.com/kiranpratyush/swoop/releases/download/v0.1.0/swoop-game.mp4).
+This is the whole demo, without sound. [With sound](https://github.com/kiranpratyush/swoop/releases/download/v0.1.0/swoop-demo.mp4) (2:22, MP4).
+
+<details>
+<summary>Two swoops play skribbl.io against each other (1:06)</summary>
+
+![Two swoops draw and guess in a private room](docs/game.webp)
+
+[With sound](https://github.com/kiranpratyush/swoop/releases/download/v0.1.0/swoop-game.mp4)
+
+</details>
 
 ## Install
 
