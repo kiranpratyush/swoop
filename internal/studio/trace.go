@@ -1,6 +1,7 @@
 package studio
 
 import (
+	"image"
 	"math"
 	"slices"
 	"time"
@@ -10,13 +11,89 @@ import (
 // edges, those of the subject first, and then hatching where it is black. They fit in a w by
 // h area, and take no longer to draw than most.
 func (p *Picture) Trace(w, h float64, most time.Duration) [][]Pt {
+	return trace(p.img, w, h, most)
+}
+
+// Closer draws the features in one part of the w by h area, which it looks at larger.
+// Trace has drawn the contours.
+func (p *Picture) Closer(w, h float64, part Box, most time.Duration) ([][]Pt, image.Image) {
 	b := p.img.Bounds()
+	k := min(w/float64(b.Dx()), h/float64(b.Dy()))
+	x, y := (w-float64(b.Dx())*k)/2, (h-float64(b.Dy())*k)/2
+	r := image.Rect(int((part.X-x)/k), int((part.Y-y)/k), int((part.right()-x)/k), int((part.bottom()-y)/k)).Add(b.Min).Intersect(b)
+	if r.Dx() < 8 || r.Dy() < 8 {
+		return nil, nil
+	}
+	seen := image.NewRGBA(image.Rect(0, 0, r.Dx(), r.Dy()))
+	drawOver(seen, p.img, r)
+	x, y = x+float64(r.Min.X-b.Min.X)*k, y+float64(r.Min.Y-b.Min.Y)*k
+	out := features(seen, float64(r.Dx())*k, float64(r.Dy())*k, most)
+	for _, l := range out {
+		for i := range l {
+			l[i].X, l[i].Y = l[i].X+x, l[i].Y+y
+		}
+	}
+	return tidy(out, 0), seen
+}
+
+// features finds what is darker than what is around it, such as pupils, lashes, lips and
+// nostrils, and fills it. Seen close, these make a likeness, and edges would be wrinkles.
+func features(img image.Image, w, h float64, most time.Duration) [][]Pt {
+	gw := int(min(max(w/0.7, 60), 700))
+	s := w / float64(gw)
+	gh := max(8, int(h/s))
+	raw, _ := tones(img, gw, gh)
+	soft := raw.blur().blur().blur()
+	r := max(2, int(max(w, h)/16/s))
+	filled := soft.reach(r, 1).reach(r, -1) // without what is dark between light
+	mean := soft.wide(r)
+	depth := make([]float64, len(soft.v)) // of what was filled
+	for i, v := range soft.v {
+		depth[i] = min(filled.v[i]-v, 2*(mean.v[i]-v))
+		depth[i] *= 1 - 0.7*offCentre(Pt{float64(i % gw), float64(i / gw)}, gw, gh)
+	}
+	sorted := slices.Clone(depth)
+	slices.Sort(sorted)
+	for _, share := range []float64{0.07, 0.045, 0.025} { // less, if it would take too long
+		much := max(0.03, sorted[int(float64(len(sorted)-1)*(1-share))])
+		mask := &toneMap{gw, gh, make([]float64, gw*gh)}
+		for i, d := range depth {
+			if d > much {
+				mask.v[i] = 1
+			}
+		}
+		cut := outside(gw, gh, func(i int) bool { return mask.v[i] > 0 }) // it goes on beyond the part
+		for i := range cut {
+			if cut[i] {
+				mask.v[i] = 0
+			}
+		}
+		dark := areas(mask, 0.5, int(max(14, w*h/800)/s/s)) // no specks
+		hs := hatch(gw, gh, 0, 1.8/s, func(q Pt) bool { return dark[int(q.Y)*gw+int(q.X)] })
+		took := time.Duration(0)
+		for i := range hs {
+			for j := range hs[i] {
+				hs[i][j] = Pt{hs[i][j].X * s, hs[i][j].Y * s}
+			}
+			hs[i] = thin(hs[i], 0.4)
+			took += takes(hs[i])
+		}
+		if took <= most {
+			return hs
+		}
+	}
+	return nil
+}
+
+// trace does the work for the whole picture.
+func trace(img image.Image, w, h float64, most time.Duration) [][]Pt {
+	b := img.Bounds()
 	k := min(w/float64(b.Dx()), h/float64(b.Dy()))
 	pw, ph := float64(b.Dx())*k, float64(b.Dy())*k
 	gw := int(min(max(pw/1.2, 60), 560))
 	gh := max(8, int(float64(gw)*ph/pw))
 	s := pw / float64(gw) // points to a cell
-	raw, each := tones(p.img, gw, gh)
+	raw, each := tones(img, gw, gh)
 	broad := make([]*toneMap, len(each))
 	for i, t := range each {
 		t = t.even().blur().blur().blur()
@@ -63,10 +140,7 @@ func (p *Picture) Trace(w, h float64, most time.Duration) [][]Pt {
 
 	// Not everything in a photo is meant: what is long, clear and near the middle most likely is.
 	photo := !raw.paper()
-	aside := func(q Pt) float64 { // from 0 in the middle to 1 in the corners
-		u, v := 2*q.X/float64(gw)-1, 2*q.Y/float64(gh)-1
-		return min(1, math.Pow((math.Pow(math.Abs(u), 3)+math.Pow(math.Abs(v), 3))/2, 1.0/3))
-	}
+	aside := func(q Pt) float64 { return offCentre(q, gw, gh) }
 	type ranked struct {
 		l []Pt
 		v float64
@@ -168,6 +242,12 @@ func (p *Picture) Trace(w, h float64, most time.Duration) [][]Pt {
 	return out
 }
 
+// offCentre is how far from the middle a cell is, from 0 to 1 in the corners.
+func offCentre(q Pt, w, h int) float64 {
+	u, v := 2*q.X/float64(w)-1, 2*q.Y/float64(h)-1
+	return min(1, math.Pow((math.Pow(math.Abs(u), 3)+math.Pow(math.Abs(v), 3))/2, 1.0/3))
+}
+
 // takes is how long a line keeps the mouse.
 func takes(l []Pt) time.Duration { return time.Duration(len(l))*Pace + 3*Frame/2 }
 
@@ -201,6 +281,35 @@ func (t *toneMap) wide(r int) *toneMap {
 		}
 	}
 	return o
+}
+
+// reach gives each cell the greatest value up to r away, or the least for a way of -1.
+func (t *toneMap) reach(r int, way float64) *toneMap {
+	line := func(from []float64, at, step, n int, to []float64) {
+		var best []int // what may still be the greatest, falling
+		for i := 0; i < n+r; i++ {
+			if i < n {
+				for len(best) > 0 && way*from[at+best[len(best)-1]*step] <= way*from[at+i*step] {
+					best = best[:len(best)-1]
+				}
+				best = append(best, i)
+			}
+			if best[0] < i-2*r {
+				best = best[1:]
+			}
+			if i >= r {
+				to[at+(i-r)*step] = from[at+best[0]*step]
+			}
+		}
+	}
+	a, b := make([]float64, len(t.v)), make([]float64, len(t.v))
+	for y := range t.h {
+		line(t.v, y*t.w, 1, t.w, a)
+	}
+	for x := range t.w {
+		line(a, x, t.w, t.h, b)
+	}
+	return &toneMap{t.w, t.h, b}
 }
 
 // paper reports whether the picture stands on white, as drawings do.

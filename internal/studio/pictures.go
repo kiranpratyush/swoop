@@ -624,6 +624,9 @@ func sheet(ps []*Picture) []byte {
 	return jpg(c.img, 80)
 }
 
+// Small is an image to compare something with.
+func Small(img image.Image) []byte { return jpg(shrink(img, 480, 400), 78) }
+
 func jpg(img image.Image, q int) []byte {
 	var b bytes.Buffer
 	jpeg.Encode(&b, img, &jpeg.Options{Quality: q})
@@ -637,3 +640,6 @@ func expand(p string) string {
 	}
 	return p
 }
+
+// All is the whole picture.
+func (p *Picture) All() image.Image { return p.img }

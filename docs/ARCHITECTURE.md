@@ -670,7 +670,7 @@ flowchart LR
 
 The studio knows nothing of models or desktops, so it also works alone: `swoop make` for people and scripts, and `swoop mcp` ([`serve.go`](../internal/tool/serve.go)) for other agents. MCP is a common way for agents to use tools of other programs: lines of JSON, in and out.
 
-**Drawing by hand** is the tool `draw`. The model describes lines as SVG, a text format for drawings, or picks a picture, and [`trace.go`](../internal/studio/trace.go) finds the lines: it looks for places where brightness or colour changes suddenly, first in a blurred copy, which gives whole contours, then in the sharp one, for the details. Long, clear lines near the middle come first, until the time is used up. The mouse then moves along the lines with the button pressed. As it is just mouse movement, it works in Paint, on a whiteboard, or in a drawing game.
+**Drawing by hand** is the tool `draw`. The model describes lines as SVG, a text format for drawings, or picks a picture, and [`trace.go`](../internal/studio/trace.go) finds the lines: it looks for places where brightness or colour changes suddenly, first in a blurred copy, which gives whole contours, then in the sharp one, for the details. Long, clear lines near the middle come first, until the time is used up. For a face, the model then asks for a closer look at that part: there swoop fills what is dark *between* light, which is eyes, nostrils and mouth, but not the dark background. The mouse then moves along the lines with the button pressed. As it is just mouse movement, it works in Paint, on a whiteboard, or in a drawing game.
 
 ## 14. Being fast, cheap and safe
 

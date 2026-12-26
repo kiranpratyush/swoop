@@ -96,6 +96,7 @@ func TestLiveVisuals(t *testing.T) {
 		"draw":    "draw a cat in this drawing window",
 		"trace":   "draw the Eiffel Tower here, make it look real",
 		"trace2":  "draw a horse here for my daughter, a realistic one",
+		"face":    "draw a portrait of the Mona Lisa here",
 		"trace3":  "sketch a bicycle here",
 		"company": "put the quarterly review deck from my documents into our company template, it's the file company template there",
 	} {
