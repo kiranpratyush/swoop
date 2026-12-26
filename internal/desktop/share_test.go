@@ -214,6 +214,12 @@ func TestKeepsToItsScreen(t *testing.T) {
 	if err := do("launch_app", `{"name":"app"}`); err != nil {
 		t.Fatal(err)
 	}
+	if err := do("launch_app", `{"name":"app"}`); err != nil {
+		t.Error(err)
+	}
+	if ws, _ := p.Windows(); len(ws) != 4 {
+		t.Errorf("a program that is open was started again: %+v", ws)
+	}
 	d.Yield(context.Background())
 	if ws, _ := p.Windows(); ws[3].Monitor != "B" || p.focused() != "mail" {
 		t.Errorf("%+v, focus on %s", ws[3], p.focused())

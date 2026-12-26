@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"swoop/internal/platform"
 )
@@ -142,6 +143,43 @@ func (d *Desktop) launch(want string) error {
 		}
 	}
 	return fmt.Errorf("no installed app is called %q", want)
+}
+
+// start is the launch of a program, and the window that came of it.
+type start struct {
+	name   string
+	before map[string]bool // the windows there were already
+	at     time.Time
+}
+
+// arrived finds the window that the last launch brought up. Its class need not resemble the
+// name that was launched, so it is known by being new.
+func (d *Desktop) arrived() {
+	if d.start.name == "" {
+		return
+	}
+	ws, _ := d.sys.Windows()
+	for _, w := range ws {
+		if !d.start.before[w.ID] {
+			d.came[d.start.name] = w.ID
+			d.start.name = ""
+			return
+		}
+	}
+	if time.Since(d.start.at) > 20*time.Second {
+		d.start.name = ""
+	}
+}
+
+// started gives the window of a program that swoop launched earlier, if it is still open.
+func (d *Desktop) started(name string) (platform.Window, bool) {
+	d.arrived()
+	ws, _ := d.sys.Windows()
+	i := slices.IndexFunc(ws, func(w platform.Window) bool { return w.ID == d.came[strings.ToLower(name)] })
+	if i < 0 {
+		return platform.Window{}, false
+	}
+	return ws[i], true
 }
 
 // programs tells the model what it can launch, so it does not have to guess names.

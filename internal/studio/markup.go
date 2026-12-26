@@ -2,6 +2,7 @@ package studio
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -9,7 +10,8 @@ import (
 // sheetText is one page as it was written.
 type sheetText struct {
 	title  string
-	big    bool // a heading of the first level
+	icon   string // that goes with it
+	big    bool   // a heading of the first level
 	blocks []block
 	notes  string
 }
@@ -25,6 +27,8 @@ const (
 	graph
 	plot
 	image_
+	part     // what follows a heading below the title
+	columns_ // several parts side by side
 )
 
 type block struct {
@@ -32,7 +36,12 @@ type block struct {
 	runs    []run // prose, quote
 	items   []item
 	ordered bool
+	dated   bool // along a line, whatever the dates look like
 	cells   [][][]run
+	keys    []bool // rows that matter most
+	parts   []block
+	key     bool
+	icon    string
 	source  string // code, graph, plot
 	lang    string // of code, and what a plot should be
 	pic     pictureRef
@@ -42,12 +51,34 @@ type item struct {
 	lead []run // what it starts with in bold
 	runs []run
 	kids []item
+	key  bool   // the one that matters most
+	icon string // by name
 }
 
 // pictureRef is a picture as the text names it: by what to look for, by id, file or address.
 type pictureRef struct{ want, src, caption string }
 
+// marks takes from the start of a text what is not to be read: "!" for the one that
+// matters most, ":name:" for an icon.
+func marks(s string) (key bool, icon, rest string) {
+	bold := ""
+	if t, ok := strings.CutPrefix(s, "**"); ok {
+		s, bold = t, "**"
+	}
+	for {
+		s = strings.TrimLeft(s, " ")
+		if t, ok := strings.CutPrefix(s, "! "); ok && !key {
+			key, s = true, t
+		} else if m := isIcon.FindStringSubmatch(s); m != nil && icon == "" {
+			icon, s = m[1], s[len(m[0]):]
+		} else {
+			return key, icon, bold + s
+		}
+	}
+}
+
 var (
+	isIcon    = regexp.MustCompile(`^:([A-Za-z][A-Za-z0-9 _-]{0,40}):`)
 	isRule    = regexp.MustCompile(`^\s*(-{3,}|\*{3,}|_{3,})\s*$`)
 	isHeading = regexp.MustCompile(`^(#{1,6})\s+(.*?)\s*#*$`)
 	isItem    = regexp.MustCompile(`^(\s*)([-*+•]|\d{1,3}[.)])\s+(.*)$`)
@@ -124,6 +155,13 @@ func read(text string) (p sheetText) {
 			lang, rest, _ := strings.Cut(strings.TrimSpace(m[2]), " ")
 			switch strings.ToLower(lang) {
 			case "mermaid", "diagram", "flowchart", "graph":
+				if b, ok := timeline(src); ok {
+					add(b)
+					break
+				}
+				if kind := strings.TrimSpace(rest); kind != "" { // as in: ```diagram funnel
+					src = kind + "\n" + src
+				}
 				add(block{kind: graph, source: src})
 			case "chart":
 				add(block{kind: plot, source: src, lang: strings.ToLower(strings.TrimSpace(rest))})
@@ -152,17 +190,25 @@ func read(text string) (p sheetText) {
 			open = nil
 			h := pictures(m[2])
 			if p.title == "" {
+				_, p.icon, h = marks(h)
 				p.title, p.big = bare(h), len(m[1]) == 1
 			} else if h != "" {
-				add(block{kind: prose, runs: strong(inline(h))})
+				b := block{kind: part}
+				b.key, b.icon, h = marks(h)
+				b.runs = strong(inline(h))
+				add(b)
 			}
 			continue
 		}
 		if strings.Contains(t, "|") && i+1 < len(ls) && strings.Contains(ls[i+1], "-") && isDivider.MatchString(ls[i+1]) {
 			open = nil
-			b := block{kind: table, cells: [][][]run{cells(t)}}
+			b := block{kind: table, cells: [][][]run{cells(t)}, keys: []bool{false}}
 			for i += 2; i < len(ls) && strings.Contains(ls[i], "|"); i++ {
-				b.cells = append(b.cells, cells(strings.TrimSpace(ls[i])))
+				key, _, l := marks(strings.TrimLeft(strings.TrimSpace(ls[i]), "| "))
+				if !key {
+					l = strings.TrimSpace(ls[i])
+				}
+				b.cells, b.keys = append(b.cells, cells(l)), append(b.keys, key)
 			}
 			i--
 			add(b)
@@ -220,15 +266,82 @@ func read(text string) (p sheetText) {
 		}
 		open.runs = append(open.runs, inline(t)...)
 	}
+	p.blocks = fold(p.blocks)
 	return p
 }
 
+// fold gathers what belongs to each heading, if they can stand side by side.
+func fold(bs []block) (out []block) {
+	n, filled := 0, true
+	for i, b := range bs {
+		if b.kind == part {
+			n++
+			filled = filled && i+1 < len(bs) && bs[i+1].kind != part
+		}
+	}
+	if n < 2 || n > 4 || !filled {
+		for i := range bs {
+			if bs[i].kind == part {
+				bs[i].kind = prose
+			}
+		}
+		return bs
+	}
+	all := block{kind: columns_}
+	at := 0
+	for _, b := range bs {
+		k := len(all.parts)
+		switch {
+		case b.kind == part:
+			if k == 0 {
+				at = len(out)
+			}
+			all.parts = append(all.parts, b)
+		case b.kind == image_ || k == 0:
+			out = append(out, b)
+		default:
+			all.parts[k-1].parts = append(all.parts[k-1].parts, b)
+		}
+	}
+	return slices.Insert(out, at, all)
+}
+
+// timeline reads the one kind of Mermaid that is a list: "2024 : what happened".
+func timeline(src string) (b block, ok bool) {
+	ls := strings.Split(strings.TrimSpace(src), "\n")
+	if !strings.EqualFold(strings.TrimSpace(ls[0]), "timeline") {
+		return b, false
+	}
+	b.kind = list
+	for _, l := range ls[1:] {
+		when, what, two := strings.Cut(strings.TrimSpace(l), " : ")
+		if !two {
+			when, what, two = strings.Cut(strings.TrimSpace(l), ": ")
+		}
+		what = strings.TrimSpace(what)
+		switch {
+		case !two:
+		case strings.TrimSpace(strings.Trim(when, ":")) == "" && len(b.items) > 0: // more of the same time
+			last := &b.items[len(b.items)-1]
+			last.runs = append(last.runs, inline("; "+what)...)
+		default:
+			it := item{runs: inline(strings.ReplaceAll(what, " : ", "; "))}
+			it.key, it.icon, when = marks(strings.TrimSpace(when))
+			it.lead = strong(inline(when))
+			b.items = append(b.items, it)
+		}
+	}
+	b.dated = true
+	return b, len(b.items) > 1
+}
+
 func newItem(s string) item {
+	key, icon, s := marks(s)
 	rs := inline(s)
 	if len(rs) == 0 || !rs[0].bold {
-		return item{runs: rs}
+		return item{runs: rs, key: key, icon: icon}
 	}
-	it := item{lead: []run{rs[0]}, runs: rs[1:]}
+	it := item{lead: []run{rs[0]}, runs: rs[1:], key: key, icon: icon}
 	it.lead[0].text = strings.TrimRight(it.lead[0].text, ": ")
 	if len(it.runs) > 0 {
 		r := it.runs[0]
@@ -247,12 +360,17 @@ func newItem(s string) item {
 func cells(l string) (out [][]run) {
 	l = strings.TrimSuffix(strings.TrimPrefix(l, "|"), "|")
 	for _, c := range strings.Split(strings.ReplaceAll(l, `\|`, "\x00"), "|") {
-		out = append(out, inline(strings.TrimSpace(strings.ReplaceAll(c, "\x00", "|"))))
+		_, icon, c := marks(strings.TrimSpace(strings.ReplaceAll(c, "\x00", "|")))
+		rs := inline(c)
+		if icon != "" {
+			rs = append([]run{{icon: icon}}, rs...)
+		}
+		out = append(out, rs)
 	}
 	return out
 }
 
-var spans = regexp.MustCompile("\\*\\*(.+?)\\*\\*|__(.+?)__|`([^`]+)`|\\[([^\\]]+)\\]\\((https?://[^)\\s]+)\\)|\\*([^*\\s][^*]*?)\\*|<br\\s*/?>")
+var spans = regexp.MustCompile("\\*\\*(.+?\\*?)\\*\\*|__(.+?)__|`([^`]+)`|\\[([^\\]]+)\\]\\((https?://[^)\\s]+)\\)|\\*([^*\\s][^*]*?)\\*|<br\\s*/?>")
 
 func inline(s string) (out []run) {
 	add := func(r run) {

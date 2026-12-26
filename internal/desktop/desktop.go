@@ -57,11 +57,13 @@ type Desktop struct {
 	restX, restY int // the system's pointer when we last looked
 	resting      bool
 
-	opening string        // windows as they were before something was launched, until it appears
-	seen    *screen.Frame // the screen as last looked at
-	since   int           // actions since then
-	sight   bool          // something was done since then that only the screen shows
-	note    string        // how the focused app last described itself
+	start   start
+	came    map[string]string // the windows of what swoop launched, by the program's name
+	opening string            // windows as they were before something was launched, until it appears
+	seen    *screen.Frame     // the screen as last looked at
+	since   int               // actions since then
+	sight   bool              // something was done since then that only the screen shows
+	note    string            // how the focused app last described itself
 
 	mu      sync.Mutex // guards what others read and write while actions run
 	views   map[string]*view
@@ -85,7 +87,7 @@ type view struct {
 }
 
 func Open(cfg Config, sys platform.Platform, with ...apps.App) (*Desktop, error) {
-	d := &Desktop{Diary: tool.NewDiary(), cfg: cfg, sys: sys, apps: with, views: map[string]*view{}}
+	d := &Desktop{Diary: tool.NewDiary(), cfg: cfg, sys: sys, apps: with, views: map[string]*view{}, came: map[string]string{}}
 	name := cfg.Output
 	if name == "" {
 		name = d.focusedMonitor()
@@ -303,6 +305,7 @@ func (d *Desktop) Names(ctx context.Context) []string {
 // awaitOpened gives a launched app a moment to show up. Apps take far longer to react
 // than a click does, and a screenshot from before that reads as a failed launch.
 func (d *Desktop) awaitOpened(ctx context.Context) {
+	defer d.arrived()
 	before := d.opening
 	d.opening = ""
 	if before == "" {

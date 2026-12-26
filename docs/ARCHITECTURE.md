@@ -653,18 +653,24 @@ Instead, the model does what it is good at, which is writing. It sends one short
 flowchart LR
   A[Text] --> B["Read it<br/>markup.go"]
   B --> C["Find pictures<br/>pictures.go"]
-  C --> D["Arrange it<br/>compose.go, diagram.go, chart.go"]
+  C --> D["Arrange it<br/>pages.go, lists.go, diagram.go, chart.go"]
   D --> E[(List of shapes)]
   E --> F[".pptx"]
   E --> G[".png, .jpg"]
   E --> H[".svg"]
 ```
 
-- **Arrange**: numbered points become steps, a list of figures becomes tiles, a photo fills one side. Colours are worked out from a single one, so that they match and text can be read.
+- **Arrange**: numbered points become steps, a list of figures becomes tiles, dates become a timeline, a photo fills one side. Colours are worked out from a single one, so that they match and text can be read.
+- **Design** ([`style.go`](../internal/studio/style.go)): a design is a small table entry: which fonts, what stands behind text, where the title goes, what the cover is made of. The layouts ask the design for these, so one more design is mostly one more entry.
+- **Marks in the text**: `:rocket:` sets an icon and `! ` marks the one thing that matters most. The model decides *what* matters, the tool decides *how* that looks.
 - **List of shapes** ([`scene.go`](../internal/studio/scene.go)): boxes, lines, texts and pictures with their places. It is the middle of everything. Each kind of file has its own small writer, and all of them read the same list. This idea, *one description in the middle, several outputs*, is useful in many programs.
 - **`.pptx`** is nothing mysterious: it is a ZIP file full of XML text files. Rename one to `.zip` and look inside.
 
-**Drawing by hand** is the tool `draw`. The model describes lines as SVG, a text format for drawings, or picks a photo, of which swoop finds the outlines. The mouse then moves along the lines with the button pressed. As it is just mouse movement, it works in Paint, on a whiteboard, or in a drawing game.
+**Whose design?** PowerPoint keeps a design on three levels: the *theme* has colours and fonts, the *master* what all slides share, and a *layout* the places for title and text. A slide should hold only what it says, because whatever it says itself wins over the levels above. swoop writes its decks that way ([`scheme.go`](../internal/studio/scheme.go) turns each colour into a reference to the theme), so you can apply another template later. And `make` can be given a `template`: [`template.go`](../internal/studio/template.go) picks the fitting layout for each slide and fills its places. [This postmortem](COMPANY-TEMPLATES.md) tells how we learned that.
+
+The studio knows nothing of models or desktops, so it also works alone: `swoop make` for people and scripts, and `swoop mcp` ([`serve.go`](../internal/tool/serve.go)) for other agents. MCP is a common way for agents to use tools of other programs: lines of JSON, in and out.
+
+**Drawing by hand** is the tool `draw`. The model describes lines as SVG, a text format for drawings, or picks a picture, and [`trace.go`](../internal/studio/trace.go) finds the lines: it looks for places where brightness or colour changes suddenly, first in a blurred copy, which gives whole contours, then in the sharp one, for the details. Long, clear lines near the middle come first, until the time is used up. For a face, the model then asks for a closer look at that part: there swoop fills what is dark *between* light, which is eyes, nostrils and mouth, but not the dark background. The mouse then moves along the lines with the button pressed. As it is just mouse movement, it works in Paint, on a whiteboard, or in a drawing game.
 
 ## 14. Being fast, cheap and safe
 

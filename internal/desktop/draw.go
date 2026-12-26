@@ -18,7 +18,7 @@ import (
 // workshop gives the tools for making things to look at, and for drawing by hand in
 // whatever program is open.
 func (d *Desktop) workshop() []tool.Tool {
-	s := &studio.Studio{Finder: studio.NewFinder(filepath.Join(dirs.State(), "swoop", "pictures")), State: filepath.Join(dirs.State(), "swoop", "made"), Folder: dirs.Documents()}
+	s := &studio.Studio{Finder: studio.NewFinder(filepath.Join(dirs.State(), "swoop", "pictures")), State: filepath.Join(dirs.State(), "swoop", "made"), Folder: dirs.Documents(), Around: dirs.Around(), Later: true}
 	d.studio = s
 	s.Show = func(ctx context.Context, file string) error {
 		if d.apart() { // it may come up in front of what the user is doing
@@ -46,11 +46,14 @@ func (d *Desktop) workshop() []tool.Tool {
 		}
 	}
 	type sketch struct {
-		Region       []int
+		Region, Part []int
 		SVG, Picture string
 	}
 	return append(s.Tools(), tool.New("draw", "Draw by hand with the mouse in the program that is open.", `
-- draw moves the mouse along lines, with the button held, in any program one can draw in: Paint, a whiteboard, a drawing game. region is where, inside the canvas on the latest screenshot. svg is what: path, line, polyline, polygon, rect, circle and ellipse, with a viewBox; it is fitted into region, and what has a fill is hatched. Or picture: an id from pictures, whose outlines are drawn. For anything that exists, such as a person, an animal, a building or a product, this comes out far better than your own svg, so begin with pictures, unless a simple or cartoon drawing is wanted. Ask for the thing itself ("horse side view"), not for an outline of it, and take a photo that shows all of it, large, before a calm background. Choose the pen or brush first, and a colour in the program before each draw: one call for each colour, with the same region and viewBox. Draw the whole thing, with many shapes and small details, not a rough hint of it; plan it to fill the region. Texts are typed, not drawn.`,
+- draw moves the mouse along lines, with the button held, in any program one can draw in: Paint, a whiteboard, a drawing game. If something with an empty canvas is open, draw there and start nothing else. region is where, inside the canvas on the latest screenshot; use most of the canvas, as more detail fits. There are two ways:
+  picture: an id from pictures; it is drawn as an artist would who looks at it, contours first, then details. For anything that exists, such as a person, an animal, a building or a product, this comes out far better than your own svg, so begin with pictures, unless a simple or cartoon drawing is wanted. Ask for the thing itself ("horse"), not for an outline of it, and take the photo that shows all of it, large and sharp, before a calm background. Afterwards part, with the same picture and region, looks closer at one place and puts in the dark features there, such as eyes, nose and mouth. It takes a few seconds and makes the likeness, so do it for each face, of people and animals, that is large enough; set part tightly around the face.
+  svg: from memory, for what is simple, imagined or no picture was found of: path, line, polyline, polygon, rect, circle and ellipse, with a viewBox, fitted into region. Think of what makes the thing recognisable and of its true proportions, draw contours as few long smooth paths with curves rather than out of circles and boxes, then many small details. Shapes go from back to front, and one with a fill hides what is behind it. So put the far parts first, such as body, then head, then face, and give each closed shape fill="white"; any other fill is also hatched, which is for small dark parts. To correct it, add lines with the same region and viewBox, or choose the program's eraser and draw a filled shape over what is wrong.
+  Choose the pen or brush first, thin for a picture, and a colour in the program before each draw: one call for each colour, with the same region and viewBox. Texts are typed, not drawn. If a drawing has to be done again, undo or clear it in the same window; the program need not be started again for that.`,
 		func(ctx context.Context, a sketch) (tool.Result, error) {
 			if len(a.Region) != 4 || a.Region[2]-a.Region[0] < 8 || a.Region[3]-a.Region[1] < 8 {
 				return tool.Result{}, errors.New("draw needs region [x0, y0, x1, y1]")
@@ -63,13 +66,27 @@ func (d *Desktop) workshop() []tool.Tool {
 			w, h := float64(a.Region[2]-a.Region[0]-1), float64(a.Region[3]-a.Region[1]-1)
 			var lines [][]studio.Pt
 			from := ""
+			var like []byte
 			if a.Picture != "" {
 				p, err := s.Finder.Get(ctx, a.Picture)
 				if err != nil {
 					return tool.Result{}, err
 				}
-				lines = p.Trace(w, h, tracing)
-				from = " They are from the picture " + strconv.Quote(p.Title) + "."
+				lines, like = p.Trace(w, h, tracing), studio.Small(p.All())
+				from = " They are from the picture " + strconv.Quote(p.Title) + ", which is shown here."
+				if len(a.Part) > 0 {
+					if len(a.Part) != 4 || a.Part[2]-a.Part[0] < 8 || a.Part[3]-a.Part[1] < 8 {
+						return tool.Result{}, errors.New("part needs [x0, y0, x1, y1]")
+					}
+					x, y := float64(a.Part[0]-a.Region[0]), float64(a.Part[1]-a.Region[1])
+					more, seen := p.Closer(w, h, studio.Box{X: x, Y: y, W: float64(a.Part[2] - a.Part[0]), H: float64(a.Part[3] - a.Part[1])}, tracing/2)
+					if len(more) == 0 {
+						return tool.Result{}, errors.New("there is nothing more to draw in this part: region has to be the one of the whole drawing, and part lie on the picture in it")
+					}
+					lines, like = more, studio.Small(seen)
+				} else {
+					from += " If it has a face that is not done yet, draw that with part. If not, it is done."
+				}
 			} else {
 				var err error
 				if lines, err = studio.Strokes(a.SVG, w, h); err != nil {
@@ -77,8 +94,8 @@ func (d *Desktop) workshop() []tool.Tool {
 				}
 			}
 			n, err := d.stroke(ctx, lines, a.Region[0], a.Region[1])
-			return tool.Result{Text: fmt.Sprintf("Drew %d of %d lines.", n, len(lines)) + from}, err
-		}, tool.Ints("region", "[x0, y0, x1, y1] in the latest full screenshot"), tool.Str("svg?", "what to draw"), tool.Str("picture?", "id from pictures, instead of svg")))
+			return tool.Result{Text: fmt.Sprintf("Drew %d of %d lines.", n, len(lines)) + from, Image: like}, err
+		}, tool.Ints("region", "[x0, y0, x1, y1] in the latest full screenshot"), tool.Str("svg?", "what to draw"), tool.Str("picture?", "id from pictures, instead of svg"), tool.Ints("part?", "[x0, y0, x1, y1] on the screenshot: add detail only there")))
 }
 
 const (

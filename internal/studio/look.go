@@ -12,6 +12,8 @@ import (
 // look is how everything in one piece of work is coloured and set. All of it follows from
 // one colour and from whether it is dark, so that whatever is asked for goes together.
 type look struct {
+	base              *template // or nil
+	style             *style
 	dark, serif       bool
 	motion            int // 0 still, 1 pages fade, 2 things appear one by one
 	w, h              float64
@@ -22,6 +24,7 @@ type look struct {
 	ground, card, ink Ink
 	dim, hair, deep   Ink // deep is a dark ground in the accent's hue
 	series            []Ink
+	apart             []Ink // of the series, those that are not much like the accent
 	fonts             *fonts
 }
 
@@ -61,14 +64,14 @@ var (
 // newLook reads what is wished for, such as "dark #c0392b lively". Words it does not know
 // are left alone. seen is the colour of the first picture, taken if none is named.
 func newLook(wish string, seen Ink) *look {
-	k := &look{motion: 1, w: 1280, h: 720}
-	pick, named := Ink{}, false
+	k := &look{motion: 1, w: 1280, h: 720, style: &styles[0]}
+	pick, named, day := Ink{}, false, false
 	for _, w := range strings.FieldsFunc(strings.ToLower(wish), func(r rune) bool { return r == ' ' || r == ',' || r == ';' }) {
 		switch w {
 		case "dark":
 			k.dark = true
 		case "light":
-			k.dark = false
+			k.dark, day = false, true
 		case "serif":
 			k.serif = true
 		case "still":
@@ -86,18 +89,21 @@ func newLook(wish string, seen Ink) *look {
 					s := math.Sqrt(1280 * 720 / float64(a*b))
 					k.w, k.h = math.Round(float64(a)*s), math.Round(float64(b)*s)
 				}
+			} else if s := styleOf(w); s != nil {
+				k.style = s
 			} else if c, ok := colour(w); ok && !named {
 				pick, named = c, true
 			}
 		}
 	}
+	k.dark = k.dark || k.style.night && !day
 	if !named {
 		if pick = seen; pick.none() {
 			pick = shade("#3557d6")
 		}
 	}
 	k.colours(pick)
-	k.fonts = theFonts(k.serif)
+	k.fonts = theFonts(k.style, k.serif)
 	return k
 }
 
@@ -114,18 +120,36 @@ func (k *look) colours(pick Ink) {
 		k.accent = lch(min(max(l, 0.38), 0.7), min(c, 0.2), h)
 		k.series = onLight
 	}
+	if k.style.back == paper && !k.dark { // paper is warm whatever is printed on it
+		k.ground, k.card, k.hair = lch(0.978, 0.011, 1.45), lch(0.945, 0.018, 1.45), lch(0.87, 0.018, 1.45)
+	}
+	if k.style.back == dusk && k.dark {
+		k.ground, k.card, k.hair = tint(0.15, 0.035), tint(0.235, 0.045), tint(0.37, 0.05)
+	}
+	k.apart = nil
+	l, c, h = k.accent.lch()
+	for _, s := range k.series {
+		if x, y, z := s.lch(); c < 0.03 || math.Hypot(l-x, 2*math.Hypot(c*math.Cos(h)-y*math.Cos(z), c*math.Sin(h)-y*math.Sin(z))) > 0.2 {
+			k.apart = append(k.apart, s)
+		}
+	}
 	k.onAccent = readable(k.accent)
 	// As text it must be read, whatever colour was asked for.
-	k.loud = k.accent
-	for i := 0; i < 40 && min(contrast(k.loud, k.ground), contrast(k.loud, k.card)) < 4.5; i++ {
-		x, y, z := k.loud.lch()
-		if k.dark {
+	k.loud = legible(legible(k.accent, k.ground, k.dark), k.card, k.dark)
+}
+
+// legible moves a colour away from what is behind it until text in it can be read.
+func legible(c, on Ink, dark bool) Ink {
+	for i := 0; i < 40 && contrast(c, on) < 4.5; i++ {
+		x, y, z := c.lch()
+		if dark {
 			x += 0.015
 		} else {
 			x -= 0.015
 		}
-		k.loud = lch(x, y, z)
+		c = lch(x, y, z)
 	}
+	return c
 }
 
 // readable is white or nearly black, whichever is easier to read on this.

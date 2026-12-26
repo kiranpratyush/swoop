@@ -16,6 +16,7 @@ else
 fi
 cp LICENSE THIRD_PARTY.md "$out/licences/"
 cp .github/licences/GPL-3.0.txt "$out/licences/espeak-ng-GPL-3.0.txt"
+cp internal/studio/icons/LICENSE "$out/licences/lucide-icons-LICENSE"
 go list -deps -f '{{with .Module}}{{if .Dir}}{{.Path}} {{.Dir}}{{end}}{{end}}' . | sort -u | while read -r m d; do
   for f in "$(unix "$d")"/LICEN[CS]E* "$(unix "$d")"/NOTICE*; do
     if [ -f "$f" ]; then cp "$f" "$out/licences/$(echo "$m" | tr / _)-$(basename "$f")"; fi

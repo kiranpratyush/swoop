@@ -61,13 +61,20 @@ func svg(k *look, p *page, w, h int) []byte {
 			if s.down {
 				x, y = 0, 1
 			}
-			fmt.Fprintf(&b, `<linearGradient id="g%d" x2="%d" y2="%d"><stop %s/><stop offset="1" %s/></linearGradient>`, n, x, y, stop(s.fill), stop(*s.to))
+			if s.radial {
+				fmt.Fprintf(&b, `<radialGradient id="g%d"><stop %s/><stop offset="1" %s/></radialGradient>`, n, stop(s.fill), stop(*s.to))
+			} else {
+				fmt.Fprintf(&b, `<linearGradient id="g%d" x2="%d" y2="%d"><stop %s/><stop offset="1" %s/></linearGradient>`, n, x, y, stop(s.fill), stop(*s.to))
+			}
 			fill = fmt.Sprintf(`fill="url(#g%d)"`, n)
 		}
 		if s.kind != words && (!s.fill.none() || !s.line.none()) {
 			extra := ""
 			if s.dash {
 				extra = fmt.Sprintf(` stroke-dasharray="%.1f %.1f"`, s.width*4, s.width*3)
+			}
+			if s.blunt {
+				extra += ` stroke-linecap="round"`
 			}
 			var heads []seg
 			if s.from || s.at {
@@ -103,6 +110,7 @@ func svg(k *look, p *page, w, h int) []byte {
 			case right:
 				x, anchor = s.right(), "end"
 			}
+			x += r.para.deep
 			if r.para.bullet {
 				if r.first {
 					fmt.Fprintf(&b, `<circle cx="%.1f" cy="%.1f" r="%.1f" %s/>`, x+r.size*0.27, y+r.base-r.size*0.36, r.size*0.15, ink("fill", r.para.mark))
@@ -116,7 +124,7 @@ func svg(k *look, p *page, w, h int) []byte {
 			fmt.Fprintf(&b, `<text x="%.1f" y="%.1f" font-size="%.1f" text-anchor="%s" xml:space="preserve"%s %s>`, x, y+r.base, r.size, anchor, face, ink("fill", r.para.ink))
 			for _, p := range r.pieces {
 				a := ""
-				if p.run.bold {
+				if k.fonts.bold(r.para, p.run) {
 					a += ` font-weight="700"`
 				}
 				if p.run.italic {

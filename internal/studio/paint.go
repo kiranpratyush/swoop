@@ -182,7 +182,7 @@ func dashed(l []Pt, on, off float64) (out [][]Pt) {
 	return out
 }
 
-func (c *canvas) stroke(s []seg, w float64, dash bool, ink Ink) {
+func (c *canvas) stroke(s []seg, w float64, dash, blunt bool, ink Ink) {
 	lines := flat(s, 4/c.k)
 	if dash {
 		var d [][]Pt
@@ -195,6 +195,11 @@ func (c *canvas) stroke(s []seg, w float64, dash bool, ink Ink) {
 	m, r := c.mask(b, func() {
 		for _, l := range lines {
 			c.trace(band(l, w/2))
+			if a, z := l[0], l[len(l)-1]; blunt && dist(a, z) > 1e-3 {
+				for _, p := range []Pt{a, z} {
+					c.trace(ellipse(Box{p.X + w/2, p.Y - w/2, -w, w})) // round the same way as the band
+				}
+			}
 		}
 	})
 	if m != nil {
@@ -288,6 +293,11 @@ func (c *canvas) shape(f *fonts, s *shape) {
 		c.photo(s)
 	case s.to != nil:
 		c.fill(o, func(x, y int) Ink {
+			if s.radial {
+				m := b.mid()
+				t := math.Hypot((float64(x)/c.k-m.X)*2/b.W, (float64(y)/c.k-m.Y)*2/b.H)
+				return s.fill.mix(*s.to, min(t, 1))
+			}
 			t := (float64(x)/c.k - b.X) / b.W
 			if s.down {
 				t = (float64(y)/c.k - b.Y) / b.H
@@ -317,7 +327,7 @@ func (c *canvas) shape(f *fonts, s *shape) {
 			}
 			o = short
 		}
-		c.stroke(o, s.width, s.dash, s.line)
+		c.stroke(o, s.width, s.dash, s.blunt, s.line)
 	}
 	c.words(f, s)
 }
@@ -373,7 +383,7 @@ func (c *canvas) words(f *fonts, s *shape) {
 		base := y + r.base
 		if r.para.bullet && r.first {
 			d := r.size * 0.3
-			b := Box{x + r.size*0.12, base - r.size*0.36 - d/2, d, d}
+			b := Box{x + r.para.deep + r.size*0.12, base - r.size*0.36 - d/2, d, d}
 			c.fill(ellipse(b), solid(r.para.mark), b)
 		}
 		for _, p := range r.pieces {

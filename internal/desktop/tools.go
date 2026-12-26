@@ -147,11 +147,27 @@ func (d *Desktop) makeTools() []tool.Tool {
 	add(tool.New("focus_window", "Bring an open window to the front, switching workspace or monitor if needed. Much faster than looking for it.", "", func(_ context.Context, a id) (tool.Result, error) {
 		return d.focus(a.ID)
 	}, tool.Str("id", "id from the window list")))
-	add(tool.New("launch_app", "Start an installed application by its name from the list of installed apps.", "", func(_ context.Context, a one) (tool.Result, error) {
+	type program struct {
+		Name    string
+		Another bool
+	}
+	add(tool.New("launch_app", "Start an installed application by its name from the list of installed apps.", "", func(_ context.Context, a program) (tool.Result, error) {
+		if w, ok := d.started(a.Name); ok && !a.Another {
+			return tool.Result{Text: fmt.Sprintf("Nothing was started: you opened %s before, and its window %s (%q) is still there. Go on in that one, or set another if a second window is really needed.", a.Name, w.ID, w.Title)}, nil
+		}
 		d.opening = d.windows()
 		d.expect()
-		return tool.OK, d.launch(a.Name)
-	}, tool.Str("name", "name from the list of installed apps")))
+		began := start{strings.ToLower(a.Name), map[string]bool{}, time.Now()}
+		ws, _ := d.sys.Windows()
+		for _, w := range ws {
+			began.before[w.ID] = true
+		}
+		err := d.launch(a.Name)
+		if err == nil {
+			d.start = began
+		}
+		return tool.OK, err
+	}, tool.Str("name", "name from the list of installed apps"), tool.Bool("another?", "a further window, though it is open already")))
 	add(tool.New("open_url", "Open an http or https address in the default browser. The fastest way to a website or a web search.", "", func(ctx context.Context, a one) (tool.Result, error) {
 		d.opening = d.windows()
 		d.expect()

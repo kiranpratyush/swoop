@@ -1,7 +1,9 @@
 package studio
 
 import (
+	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
@@ -81,12 +83,14 @@ type fonts struct {
 	plain, strong    *typeface // for running text
 	head             *typeface
 	mono             *typeface
+	heavy            bool // headings are bold
+	serif            bool // and have serifs
 }
 
 var (
 	fontMu   sync.Mutex
 	loaded   = map[file]*typeface{}
-	setIn    = map[bool]*fonts{}
+	setIn    = map[string]*fonts{}
 	standIns = map[rune]*typeface{}
 )
 
@@ -102,10 +106,31 @@ func load(f file) *typeface {
 	return t
 }
 
-func theFonts(serif bool) *fonts {
+func theFonts(st *style, serif bool) *fonts {
+	heads := st.head
+	if serif {
+		heads = book
+	}
+	return setWith(st.name+map[bool]string{true: " serif"}[serif], heads, st.body, st.heavy)
+}
+
+// fontsNamed are those that a template asks for. If this machine lacks them, others stand
+// in to measure with, and the file still names the right ones.
+func fontsNamed(head, body string, heavy bool) *fonts {
+	f := *setWith(fmt.Sprint("of ", head, "|", body, heavy), []string{head}, []string{body}, heavy)
+	if head != "" {
+		f.Head = head
+	}
+	if body != "" {
+		f.Body = body
+	}
+	return &f
+}
+
+func setWith(key string, heads, body []string, heavy bool) *fonts {
 	fontMu.Lock()
 	defer fontMu.Unlock()
-	if f := setIn[serif]; f != nil {
+	if f := setIn[key]; f != nil {
 		return f
 	}
 	find := func(or *typeface, bold bool, families ...string) (*typeface, string) {
@@ -118,18 +143,27 @@ func theFonts(serif bool) *fonts {
 		}
 		return or, families[0]
 	}
-	plain, strong := parse(goregular.TTF, 0), parse(gobold.TTF, 0)
-	f := &fonts{}
-	sans := []string{"Segoe UI", "Noto Sans", "Open Sans", "Roboto", "DejaVu Sans", "Liberation Sans", "Arial"}
-	f.plain, f.Body = find(plain, false, sans...)
-	f.strong, _ = find(strong, true, f.Body)
-	f.head, f.Head = f.strong, f.Body
-	if serif {
-		f.head, f.Head = find(strong, true, "Georgia", "Noto Serif", "DejaVu Serif", "Liberation Serif", "Times New Roman")
+	regular, bold := parse(goregular.TTF, 0), parse(gobold.TTF, 0)
+	f := &fonts{heavy: heavy}
+	f.plain, f.Body = find(regular, false, append(slices.Clone(body), sans...)...)
+	f.strong, _ = find(bold, true, f.Body)
+	or := regular
+	if f.heavy {
+		or = bold
 	}
-	f.mono, f.Mono = find(plain, false, "Consolas", "Noto Sans Mono", "DejaVu Sans Mono", "Liberation Mono", "Courier New")
-	setIn[serif] = f
+	f.head, f.Head = find(or, f.heavy, append(slices.Clone(heads), f.Body)...)
+	f.serif = slices.Contains(book, f.Head)
+	f.mono, f.Mono = find(regular, false, type_...)
+	setIn[key] = f
 	return f
+}
+
+// bold says whether a run is written in bold letters.
+func (f *fonts) bold(p *para, r *run) bool {
+	if p.head && !r.code {
+		return f.heavy
+	}
+	return r.bold
 }
 
 func (f *fonts) of(p *para, r *run) *typeface {
@@ -218,9 +252,9 @@ func (f *fonts) lay(ps []para, width float64) (rows []row, height float64) {
 		if i > 0 {
 			y += p.gap
 		}
-		in := 0.0
+		in := p.deep
 		if p.bullet {
-			in = hang * p.size
+			in += hang * p.size
 		}
 		cur := row{size: p.size, para: p, first: true}
 		x := 0.0

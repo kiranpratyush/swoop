@@ -68,6 +68,7 @@ type run struct {
 	bold, italic, code bool
 	ink                Ink // the paragraph's if it covers nothing
 	link               string
+	icon               string // instead of text
 }
 
 type para struct {
@@ -78,8 +79,10 @@ type para struct {
 	lead   float64 // line height as a multiple of size
 	gap    float64 // above, unless it is the first
 	bullet bool
-	mark   Ink  // of the bullet
-	head   bool // in the typeface of headings
+	mark   Ink     // of the bullet
+	head   bool    // in the typeface of headings
+	level  int     // below other points
+	deep   float64 // how far it is set in for that
 }
 
 // shape is one thing on a page. There is one list of them for every kind of file.
@@ -90,9 +93,12 @@ type shape struct {
 	fill     Ink
 	to       *Ink // fades into this
 	down     bool // from top to bottom rather than from left to right
+	radial   bool // or from the middle outwards
 	line     Ink
 	width    float64
 	dash     bool
+	blunt    bool // lines end round
+	still    bool // only decoration, not to be picked up by accident
 	segs     []seg
 	from, at bool // arrow heads at the start and at the end
 	shadow   bool
@@ -102,12 +108,27 @@ type shape struct {
 	pic      *Picture
 	whole    bool // show all of the picture instead of filling the box
 	title    bool
+	role     role  // what part of a layout it fills
+	hold     *hold // which place of a template it fills
+	given    bool  // it is the template's own, and only shown
 	name     string
 	step     int // things appear in this order; 0 is there from the start
 }
 
+// role is what a text is to its page, so that a layout can say how it looks and where it is.
+type role int
+
+const (
+	loose role = iota
+	subtitle
+	mainText
+	footer
+)
+
 type page struct {
 	w, h   float64
+	cover  bool
+	on     *layout // of a template
 	ground Ink
 	shapes []shape
 	notes  string

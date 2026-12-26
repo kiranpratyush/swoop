@@ -55,6 +55,10 @@ func diagram(k *look, src string, wide float64) (drawing, error) {
 	}
 	f := strings.Fields(ls[0])
 	switch strings.ToLower(f[0]) {
+	case "cycle", "funnel", "pyramid", "layers", "venn":
+		return figure(k, strings.ToLower(f[0]), ls[1:], wide)
+	case "quadrantchart", "quadrant":
+		return quadrant(k, ls[1:], wide)
 	case "sequencediagram":
 		return sequence(k, ls[1:])
 	case "mindmap":
@@ -71,7 +75,7 @@ func diagram(k *look, src string, wide float64) (drawing, error) {
 	if strings.Contains(src, "--") || strings.Contains(src, "==") {
 		return flow(k, ls, "LR", wide)
 	}
-	return drawing{}, fmt.Errorf("a diagram starts with flowchart LR, flowchart TD, sequenceDiagram, stateDiagram or mindmap, not with %q", clip(ls[0], 30))
+	return drawing{}, fmt.Errorf("a diagram starts with flowchart LR, flowchart TD, sequenceDiagram, stateDiagram, mindmap, cycle, funnel, pyramid, layers, venn or quadrantChart, not with %q", clip(ls[0], 30))
 }
 
 func states(ls []string) (out []string) {
@@ -108,6 +112,8 @@ type node struct {
 	left, top  float64 // of the finished box
 	dummy      bool
 	branch     int
+	key        bool   // it matters most
+	icon       string // by name
 }
 
 type edge struct {
@@ -117,6 +123,7 @@ type edge struct {
 	from, at   bool
 	via        []int // dummies on the way
 	back       bool  // turned round to get rid of a circle
+	hops       []hop // the way it takes
 }
 
 type network struct {
@@ -126,6 +133,8 @@ type network struct {
 	byID   map[string]int
 	try    int     // which of several ways to arrange it
 	cost   float64 // how long and how tangled the lines are
+	across bool    // rows are laid out on their side
+	square bool    // lines run square, in the room between the rows
 }
 
 func (g *network) node(id, text, form string, group int) int {
@@ -136,7 +145,8 @@ func (g *network) node(id, text, form string, group int) int {
 		g.nodes = append(g.nodes, node{id: id, text: id, shape: "[", group: group})
 	}
 	if form != "" {
-		g.nodes[i].text, g.nodes[i].shape = text, form
+		g.nodes[i].shape = form
+		g.nodes[i].key, g.nodes[i].icon, g.nodes[i].text = marks(text)
 	}
 	if g.nodes[i].group == 0 {
 		g.nodes[i].group = group
@@ -284,10 +294,14 @@ func flow(k *look, ls []string, dir string, wide float64) (drawing, error) {
 // best lays the network out in the direction asked for, unless the other one fits the room
 // so much better that it can be drawn a good deal larger.
 func (g *network) best(k *look, dir string, wide float64) drawing {
+	g.square = !k.style.curves
+	if d, ok := g.ring(k, wide); ok {
+		return d
+	}
 	try := func(across bool) (d drawing, _ float64) {
 		least := math.Inf(1)
 		for i := range 8 {
-			c := &network{groups: g.groups, nodes: slices.Clone(g.nodes), edges: slices.Clone(g.edges), try: i}
+			c := &network{square: g.square, groups: g.groups, nodes: slices.Clone(g.nodes), edges: slices.Clone(g.edges), try: i}
 			if o := c.layout(k, across, dir == "RL" || dir == "BT"); c.cost < least-1 {
 				d, least = o, c.cost
 			}
@@ -296,12 +310,12 @@ func (g *network) best(k *look, dir string, wide float64) drawing {
 	}
 	across := dir == "LR" || dir == "RL"
 	d, s := try(across)
-	if o, t := try(!across); t > 1.35*s {
+	if o, t := try(!across); t > 1.2*s {
 		d, s = o, t
 	}
 	if len(g.groups) < 2 { // a long chain is drawn like lines of writing, there and back
 		for bands := 2; bands <= 4; bands++ {
-			c := &network{groups: g.groups, nodes: slices.Clone(g.nodes), edges: slices.Clone(g.edges)}
+			c := &network{square: g.square, groups: g.groups, nodes: slices.Clone(g.nodes), edges: slices.Clone(g.edges)}
 			if o, ok := c.fold(k, bands); ok && min(wide/o.w, 1/o.h) > 1.25*s {
 				d, s = o, min(wide/o.w, 1/o.h)
 			}
@@ -313,7 +327,7 @@ func (g *network) best(k *look, dir string, wide float64) drawing {
 // fold lays a chain out in so many bands, every other one running back. That works if
 // connections stay within a band or lead from the end of one to the start of the next.
 func (g *network) fold(k *look, bands int) (drawing, bool) {
-	whole := &network{groups: g.groups, nodes: slices.Clone(g.nodes), edges: slices.Clone(g.edges)}
+	whole := &network{square: g.square, groups: g.groups, nodes: slices.Clone(g.nodes), edges: slices.Clone(g.edges)}
 	n := len(g.nodes)
 	whole.rank()
 	ranks := 0
@@ -327,7 +341,7 @@ func (g *network) fold(k *look, bands int) (drawing, bool) {
 	parts := make([]*network, bands)
 	at := make([]int, n)
 	for i := range parts {
-		parts[i] = &network{groups: []string{""}}
+		parts[i] = &network{square: g.square, groups: []string{""}}
 	}
 	for i, v := range g.nodes {
 		p := parts[whole.nodes[i].rank/per]
@@ -405,15 +419,14 @@ func (g *network) fold(k *look, bands int) (drawing, bool) {
 			p, q = Pt{a.mid().X, a.Y}, Pt{b.mid().X, b.bottom() + 3}
 		}
 		m := (q.Y - p.Y) / 2
-		ink, w := k.ink.mix(k.ground, 0.42), 1.8
-		if e.bold {
-			ink, w = k.accent, 3.2
+		ink, w := k.pen(&e)
+		way := elbow(p, q, p.Y+m, 9)
+		if k.style.curves {
+			way = []seg{bend(Pt{p.X, p.Y + m}, Pt{q.X, q.Y - m}, q)}
 		}
-		out.shapes = append(out.shapes, shape{kind: path, segs: []seg{move(p.X, p.Y), bend(Pt{p.X, p.Y + m}, Pt{q.X, q.Y - m}, q)}, line: ink, width: w, dash: e.dash, from: e.from, at: e.at, name: "Arrow"})
+		out.shapes = append(out.shapes, shape{kind: path, segs: append([]seg{move(p.X, p.Y)}, way...), line: ink, width: w, dash: e.dash, from: e.from, at: e.at, name: "Arrow"})
 		if e.text != "" {
-			ps := []para{{size: 15, lead: 1.2, ink: k.ink, align: center, runs: []run{{text: e.text}}}}
-			w := min(k.fonts.widest(ps), 170) + 14
-			out.shapes = append(out.shapes, shape{kind: rect, Box: Box{(p.X+q.X)/2 - w/2, (p.Y+q.Y)/2 - 12, w, 24}, round: 6, fill: k.ground.thin(0.92), text: ps, middle: true, name: "Label"})
+			out.shapes = append(out.shapes, k.tag(e.text, Pt{(p.X + q.X) / 2, (p.Y + q.Y) / 2}))
 		}
 	}
 	return out, true
@@ -421,12 +434,30 @@ func (g *network) fold(k *look, bands int) (drawing, bool) {
 
 const nodeText = 19
 
-func (g *network) layout(k *look, across, reverse bool) drawing {
+// written is what stands in a node: its first line, and smaller what follows.
+func (n *node) written(ink, dim Ink) []para {
+	name, more, _ := strings.Cut(n.text, "\n")
+	ps := []para{{size: nodeText, lead: 1.25, ink: ink, align: center, runs: []run{{text: name, bold: true}}}}
+	if more != "" {
+		ps = append(ps, para{size: 15.5, lead: 1.3, gap: 2, ink: dim, align: center, runs: inline(more)})
+	}
+	return ps
+}
+
+const signRoom = 36 // beside the text of a node, for its icon
+
+func (g *network) size(k *look) {
 	for i := range g.nodes {
 		n := &g.nodes[i]
-		ps := []para{{size: nodeText, lead: 1.25, runs: []run{{text: n.text, bold: true}}}}
+		if n.dummy {
+			continue
+		}
+		ps := n.written(Ink{}, Ink{})
 		w := min(k.fonts.widest(ps), 210)
 		n.w, n.h = w+44, k.fonts.height(ps, w+2)+30
+		if findIcon(n.icon) != nil {
+			n.w += signRoom - 6
+		}
 		switch n.shape {
 		case "{":
 			n.w, n.h = n.w*1.25+20, n.h*1.6+8
@@ -436,8 +467,15 @@ func (g *network) layout(k *look, across, reverse bool) drawing {
 		case "[(":
 			n.h += 22
 		}
-		if across { // work as if ranks went down, and turn it at the end
-			n.w, n.h = n.h, n.w
+	}
+}
+
+func (g *network) layout(k *look, across, reverse bool) drawing {
+	g.across = across
+	g.size(k)
+	if across { // work as if ranks went down, and turn it at the end
+		for i := range g.nodes {
+			g.nodes[i].w, g.nodes[i].h = g.nodes[i].h, g.nodes[i].w
 		}
 	}
 	g.rank()
@@ -504,12 +542,13 @@ func (g *network) layout(k *look, across, reverse bool) drawing {
 	for i, f := range frames {
 		hue := k.series[(i)%len(k.series)]
 		b := box(f.Box)
-		d.shapes = append(d.shapes, shape{kind: rect, Box: b, round: 14, fill: k.ground.mix(hue, 0.07), line: k.ground.mix(hue, 0.4), width: 1.2, name: "Group"},
+		d.shapes = append(d.shapes, shape{kind: rect, Box: b, round: min(k.style.corner, 14), fill: k.ground.mix(hue, 0.07), line: k.ground.mix(hue, 0.4), width: 1.2, name: "Group"},
 			shape{kind: words, Box: Box{b.X + 16, b.Y + 8, b.W - 32, 24}, name: "Group title", text: []para{{size: 15, ink: k.dim, runs: []run{{text: f.title, bold: true}}}}})
 	}
 	var labels []shape
-	for _, e := range g.edges {
-		d.shapes = append(d.shapes, g.wire(k, e, turn, across, &labels)...)
+	g.ports(g.square)
+	for i := range g.edges {
+		d.shapes = append(d.shapes, g.wire(k, &g.edges[i], turn, &labels)...)
 	}
 	for i := range g.nodes {
 		if n := &g.nodes[i]; !n.dummy {
@@ -812,6 +851,9 @@ func (g *network) tangle() (sum float64) {
 			}
 		}
 		for j := range g.nodes {
+			if g.square {
+				break
+			}
 			n := &g.nodes[j]
 			if j == p.a || j == p.b || n.dummy || n.rank != a.rank && n.rank != b.rank {
 				continue
@@ -986,128 +1028,69 @@ func (g *network) frames(k *look, across, reverse bool) (out []frame) {
 	return out
 }
 
-// wire draws a connection as a curve that leaves and arrives straight.
-func (g *network) wire(k *look, e edge, turn func(Pt) Pt, across bool, labels *[]shape) []shape {
-	ink, w := k.ink.mix(k.ground, 0.42), 1.8
-	if e.bold {
-		ink, w = k.accent, 3.2
+func (g *network) draw(k *look, n *node, b Box) []shape {
+	fill, edgeInk, ink, w, round := k.card, k.accent.mix(k.ground, 0.25), k.ink, 1.6, 10.0
+	tinted_ := func(c Ink) { fill, edgeInk = k.ground.mix(c, map[bool]float64{true: 0.28, false: 0.14}[k.dark]), c }
+	chosen := slices.ContainsFunc(g.nodes, func(n node) bool { return n.key })
+	switch k.style.box {
+	case ruled, drafted:
+		fill, edgeInk, w, round = k.ground, k.ink.mix(k.ground, 0.3), 1.4, 2
+	case barred:
+		w, round = 2.6, 0
+	case tinted:
+		round = 18
+		tinted_(k.accent)
 	}
-	a, b := &g.nodes[e.a], &g.nodes[e.b]
-	if e.a == e.b { // to itself
-		r, t := a.x+a.w/2, a.y
-		p := []Pt{{r, t - 10}, {r + 46, t - 26}, {r + 46, t + 26}, {r, t + 10}}
-		for i := range p {
-			p[i] = turn(p[i])
+	end := n.shape == "([" || n.shape == "(("
+	switch {
+	case n.key || end && !chosen:
+		fill, edgeInk, ink = k.accent, k.accent, k.onAccent
+	case end:
+		edgeInk = k.accent
+	case n.shape == "{" || n.shape == "{{":
+		tinted_(k.apart[2%len(k.apart)])
+	case n.shape == "[(":
+		tinted_(k.apart[1%len(k.apart)])
+	case n.group > 0:
+		tinted_(k.series[(n.group-1)%len(k.series)])
+	case n.branch > 0:
+		tinted_(k.tone(n.branch - 1))
+	}
+	dim := ink.mix(fill, 0.2)
+	s := shape{kind: rect, Box: b, round: round, fill: fill, line: edgeInk, width: w, middle: true, name: clip(strings.ReplaceAll(n.text, "\n", " "), 40), text: n.written(ink, dim)}
+	var sign []shape
+	if findIcon(n.icon) != nil { // the text moves over for it
+		const d = 26
+		ps := s.text
+		tw := 0.0
+		rows, _ := k.fonts.lay(ps, 212)
+		for _, r := range rows {
+			tw = max(tw, r.w)
 		}
-		return []shape{{kind: path, segs: []seg{move(p[0].X, p[0].Y), bend(p[1], p[2], p[3])}, line: ink, width: w, dash: e.dash, at: true, name: "Arrow"}}
-	}
-	if e.back {
-		a, b = b, a
-	}
-	// Several connections on one side of a box share it, in the order of where they go.
-	port := func(n *node, other float64, down bool) float64 {
-		type to struct{ x float64 }
-		var xs []float64
-		for _, o := range g.edges {
-			p, q := &g.nodes[o.a], &g.nodes[o.b]
-			if o.a == o.b {
-				continue
-			}
-			if o.back {
-				p, q = q, p
-			}
-			switch {
-			case down && p == n:
-				if len(o.via) > 0 {
-					q = &g.nodes[o.via[0]]
-				}
-				xs = append(xs, q.x)
-			case !down && q == n:
-				if len(o.via) > 0 {
-					p = &g.nodes[o.via[len(o.via)-1]]
-				}
-				xs = append(xs, p.x)
-			}
+		x := b.X + (b.W-tw-d-10)/2
+		on := edgeInk
+		if fill == k.accent {
+			on = k.onAccent
+		} else if on = legible(on, fill, k.dark); k.style.box == drafted || k.style.box == ruled {
+			on = k.loud
 		}
-		slices.Sort(xs)
-		if n.shape == "{" || n.shape == "((" || len(xs) < 2 {
-			return n.x
+		y := b.mid().Y
+		if n.shape == "[(" {
+			y += 6
 		}
-		step := min(n.w*0.6/float64(len(xs)-1), 34)
-		middle := float64(len(xs)-1) / 2
-		for i, x := range xs { // what lies straight ahead is reached straight
-			if math.Abs(x-n.x) < 3 && math.Abs(float64(i)-middle) < 1.1 {
-				middle = float64(i)
-				step = min(step, n.w*0.42/max(middle, float64(len(xs)-1)-middle, 1))
-				break
-			}
-		}
-		return n.x + (float64(slices.Index(xs, other))-middle)*step
+		i, _ := k.icon(n.icon, Box{x, y - d/2, d, d}, on, 0)
+		sign = []shape{i, {kind: words, Box: Box{x + d + 10, y - b.H/2, tw + 2, b.H}, middle: true, text: ps, name: "Text"}}
+		s.text = nil
 	}
-	first, last := b.x, a.x
-	if n := len(e.via); n > 0 {
-		first, last = g.nodes[e.via[0]].x, g.nodes[e.via[n-1]].x
+	if n.shape == "{" && sign == nil { // the text breaks where it was measured to, clear of the corners
+		tw := (b.W-20)/1.25 - 40
+		sign = []shape{{kind: words, Box: Box{b.mid().X - tw/2, b.Y, tw, b.H}, middle: true, text: s.text, name: "Text"}}
+		s.text = nil
 	}
-	pts := []Pt{{port(a, first, true), a.y + a.h/2}}
-	for _, v := range e.via {
-		pts = append(pts, Pt{g.nodes[v].x, g.nodes[v].y})
-	}
-	pts = append(pts, Pt{port(b, last, false), b.y - b.h/2})
-	n := len(pts)
-	// The arrow stops just short of the box.
-	if e.from || e.back {
-		pts[0].Y += 3
-	}
-	pts[n-1].Y -= 3
-	at := func(i int) Pt { return turn(pts[i]) }
-	segs := []seg{move(at(0).X, at(0).Y)}
-	for i := 1; i < n; i++ {
-		p, q := pts[i-1], pts[i]
-		d := (q.Y - p.Y) * 0.5
-		c1, c2 := Pt{p.X, p.Y + d}, Pt{q.X, q.Y - d}
-		if i > 1 { // pass through without a corner
-			s := (pts[i].X - pts[i-2].X) / max(pts[i].Y-pts[i-2].Y, 1)
-			c1 = Pt{p.X + s*d*0.7, p.Y + d*0.7}
-		}
-		if i < n-1 {
-			s := (pts[i+1].X - pts[i-1].X) / max(pts[i+1].Y-pts[i-1].Y, 1)
-			c2 = Pt{q.X - s*d*0.7, q.Y - d*0.7}
-		}
-		segs = append(segs, bend(turn(c1), turn(c2), at(i)))
-	}
-	s := shape{kind: path, segs: segs, line: ink, width: w, dash: e.dash, from: e.from, at: e.at, name: "Arrow"}
-	if e.back {
-		s.from, s.at = s.at, s.from
-	}
-	if e.text != "" {
-		ps := []para{{size: 15, lead: 1.2, ink: k.ink, align: center, runs: []run{{text: e.text}}}}
-		w := min(k.fonts.widest(ps), 170) + 4
-		h := k.fonts.height(ps, w)
-		i := (n - 1) / 2
-		p, q := pts[i], pts[i+1]
-		c := turn(Pt{(p.X + q.X) / 2, (p.Y + q.Y) / 2})
-		*labels = append(*labels, shape{kind: rect, Box: Box{c.X - w/2 - 5, c.Y - h/2 - 2, w + 10, h + 4}, round: 6, fill: k.ground.thin(0.92), text: ps, middle: true, name: "Label"})
-	}
-	return []shape{s}
+	return append(g.form(n, s, b, edgeInk, w), sign...)
 }
 
-func (g *network) draw(k *look, n *node, b Box) []shape {
-	fill, edgeInk, ink := k.card, k.accent.mix(k.ground, 0.25), k.ink
-	tinted := func(c Ink) { fill, edgeInk = k.ground.mix(c, map[bool]float64{true: 0.28, false: 0.14}[k.dark]), c }
-	switch {
-	case n.shape == "([" || n.shape == "((":
-		fill, edgeInk, ink = k.accent, k.accent, k.onAccent
-	case n.shape == "{" || n.shape == "{{":
-		tinted(k.series[3])
-	case n.shape == "[(":
-		tinted(k.series[2])
-	case n.group > 0:
-		tinted(k.series[(n.group-1)%len(k.series)])
-	case n.branch > 0:
-		tinted(k.series[(n.branch-1)%len(k.series)])
-	}
-	s := shape{kind: rect, Box: b, round: 10, fill: fill, line: edgeInk, width: 1.6, middle: true, name: clip(n.text, 40),
-		text: []para{{size: nodeText, lead: 1.25, ink: ink, align: center, runs: []run{{text: n.text, bold: true}}}}}
+func (g *network) form(n *node, s shape, b Box, edgeInk Ink, w float64) []shape {
 	m := b.mid()
 	switch n.shape {
 	case "(", "([":
@@ -1132,7 +1115,10 @@ func (g *network) draw(k *look, n *node, b Box) []shape {
 		t := s
 		t.kind, t.fill, t.line, t.Box, t.segs = words, Ink{}, Ink{}, Box{b.X, b.Y + r, b.W, b.H - r}, nil
 		s.text = nil
-		return []shape{s, {kind: path, segs: lid, line: edgeInk, width: 1.6, name: "Lid"}, t}
+		if len(t.text) == 0 {
+			return []shape{s, {kind: path, segs: lid, line: edgeInk, width: w, name: "Lid"}}
+		}
+		return []shape{s, {kind: path, segs: lid, line: edgeInk, width: w, name: "Lid"}, t}
 	}
 	s.Box = b
 	return []shape{s}
