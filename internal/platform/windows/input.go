@@ -162,6 +162,11 @@ func (d *device) Key(code uint32, down bool) error {
 	return send(in)
 }
 
+// perCharacter is the pause after each one. Windows 11's Notepad, and others with the same
+// text box, turn characters that follow faster into repeats of the last ("....."): with 1 ms
+// not one of 40 texts arrived whole, with 5 ms some did not, and with 12 ms all did.
+const perCharacter = 12 * time.Millisecond
+
 // Type sends characters as such, whatever the keyboard layout.
 func (d *device) Type(ctx context.Context, text string) error {
 	for _, r := range text {
@@ -184,7 +189,7 @@ func (d *device) Type(ctx context.Context, text string) error {
 		if err := send(in...); err != nil {
 			return err
 		}
-		time.Sleep(time.Millisecond)
+		time.Sleep(perCharacter)
 	}
 	return nil
 }
