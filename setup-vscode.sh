@@ -19,7 +19,7 @@ types = '''<?xml version="1.0" encoding="utf-8"?><Types xmlns="http://schemas.op
 with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as z:
     z.writestr("extension.vsixmanifest", manifest)
     z.writestr("[Content_Types].xml", types)
-    for f in ("package.json", "extension.js"):
+    for f in ("package.json", "extension.js", "dictate.js"):
         z.write(f, "extension/" + f)
 PY
 code "$@" --install-extension "$tmp/swoop-bridge.vsix" --force

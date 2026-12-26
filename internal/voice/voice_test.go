@@ -228,3 +228,11 @@ func TestNoisyMicrophone(t *testing.T) {
 		}
 	}
 }
+
+func TestUnfinished(t *testing.T) {
+	for s, want := range map[string]bool{"go to line": true, "fmt dot print line": false, "undo that": false, "new line": false, "a function called": true, "write a function that": true, "save the file": false, "": false} {
+		if unfinished(s) != want {
+			t.Errorf("unfinished(%q) = %v", s, !want)
+		}
+	}
+}

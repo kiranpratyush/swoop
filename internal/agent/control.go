@@ -76,6 +76,7 @@ func (d *Desktop) watch(name string) error {
 
 // Follow looks at the monitor the user is on, unless one was chosen with -output.
 func (d *Desktop) Follow() {
+	defer func() { d.ignore(d.cx, d.cy) }()
 	if d.cfg.Output != "" {
 		return
 	}

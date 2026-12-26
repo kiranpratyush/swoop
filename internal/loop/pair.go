@@ -17,10 +17,12 @@ Each message comes with the current screen and starts with one of these words.
 NEW: the user just said something. Reply in exactly one of these forms:
 SIMPLE
   A plain command whose literal reading is all there is to it ("open Spotify", "scroll down", "type hello", "pause"). Most are. So is dictated code, and any editor command that says what it wants: open, go to, rename, save, "public static void main". The hands know the editor and repair misheard words themselves. Reply with that one word and nothing else.
+HINT: <one sentence the hands need>
+  A short job whose result the hands can see for themselves, but where a literal reading would go wrong: what "this" or "it" refers to, a misheard word, which window or monitor is meant, the direct route. Nobody checks the result afterwards.
 ANSWER: <what to tell the user>
   Nothing needs doing: you can answer reliably from the screen, the conversation or stable knowledge.
 PLAN: <what the user really wants and how you will know it is done, one sentence>. Then up to 4 short steps.
-  Everything else. Add what the hands would miss: what "it" or "this" refers to, constraints that are implied (dates, budget, their earlier choices), what must be compared or checked before answering, and the most direct route.
+  Work that takes judgement: comparing, researching, several dependent steps, or a result worth checking. You will be asked to check it. Add what the hands would miss: what "it" or "this" refers to, constraints that are implied (dates, budget, their earlier choices), what must be compared or checked before answering, and the most direct route.
 
 STUCK: the hands are not getting anywhere. Reply PLAN: with what is going wrong and a different way to do it.
 
@@ -55,13 +57,49 @@ type Pair struct {
 	mind  Mind
 	world World
 	log   io.Writer
+
+	// Draft is told what the hands say while the planner is still checking it.
+	Draft func(string)
+
+	// Senior starts a yet stronger, dearer model. It is only turned to on evidence that
+	// the other two are failing: no progress, or a result sent back twice.
+	Senior func() (Mind, error)
+	expert Mind
+
+	told string // an answer the hands did not give themselves, so do not know of
+}
+
+// Rester is a Mind that tidies up between requests.
+type Rester interface{ Rest() }
+
+// adviser picks who to ask. Trouble justifies the price of the strongest model.
+func (p *Pair) adviser(trouble bool) Mind {
+	if !trouble || p.Senior == nil {
+		return p.mind
+	}
+	if p.expert == nil {
+		m, err := p.Senior()
+		if err != nil {
+			fmt.Fprintf(p.log, "  no senior model: %v\n", err)
+			p.Senior = nil
+			return p.mind
+		}
+		p.expert = m
+	}
+	return p.expert
 }
 
 func NewPair(hands Hands, mind Mind, world World, log io.Writer) *Pair {
 	return &Pair{hands: hands, mind: mind, world: world, log: log}
 }
 
-func (p *Pair) Close() { p.hands.Close(); p.mind.Close() }
+func (p *Pair) Close() {
+	p.hands.Close()
+	p.mind.Close()
+	if p.expert != nil {
+		p.expert.Close()
+	}
+}
 
 func (p *Pair) Warm(ctx context.Context) error {
 	go p.mind.Warm(ctx)
@@ -77,7 +115,7 @@ type thought struct {
 
 func parseThought(s string) (kind, text string) {
 	s = strings.TrimSpace(s)
-	for _, k := range []string{"SIMPLE", "ANSWER", "PLAN", "DONE", "NEXT"} {
+	for _, k := range []string{"SIMPLE", "HINT", "ANSWER", "PLAN", "DONE", "NEXT"} {
 		if rest, ok := strings.CutPrefix(s, k); ok && (rest == "" || strings.ContainsAny(rest[:1], ":. \n")) {
 			return k, strings.TrimSpace(strings.TrimLeft(rest, ":. \n"))
 		}
@@ -98,6 +136,18 @@ type outcome struct {
 }
 
 func (p *Pair) Run(parent context.Context, task string, steer <-chan string) (string, error) {
+	reply, own, err := p.run(parent, task, steer)
+	if p.told = ""; err == nil && !own {
+		p.told = reply
+	}
+	if r, ok := p.mind.(Rester); ok {
+		r.Rest()
+	}
+	return reply, err
+}
+
+// run reports in own whether the reply is in the hands' own words.
+func (p *Pair) run(parent context.Context, task string, steer <-chan string) (reply string, own bool, err error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	p.world.Begin()
@@ -106,10 +156,17 @@ func (p *Pair) Run(parent context.Context, task string, steer <-chan string) (st
 	var inner chan string
 	done := make(chan outcome, 1)
 	working := false
+	letGo := func() {}
 	work := func(task string) {
+		if p.told != "" {
+			task += fmt.Sprintf("\n(After your last turn the user was told: %q)", clip(p.told, 300))
+			p.told = ""
+		}
+		var hctx context.Context
+		hctx, letGo = context.WithCancel(ctx)
 		inner, working = make(chan string, 16), true
 		go func(in <-chan string) {
-			reply, err := p.hands.Run(ctx, task, in)
+			reply, err := p.hands.Run(hctx, task, in)
 			done <- outcome{reply, err}
 		}(inner)
 	}
@@ -119,18 +176,23 @@ func (p *Pair) Run(parent context.Context, task string, steer <-chan string) (st
 	id, thinking := 0, false
 	quit := func() {}
 	forget := func() { quit(); id++; thinking = false }
-	think := func(q string, view View) {
+	think := func(q string, view View, trouble bool) {
 		forget()
+		mind, who := p.adviser(trouble), "planner"
+		if mind != p.mind {
+			who = "senior"
+			q = "The user asked: " + task + "\n\n" + q // it was not there from the start
+		}
 		c, stop := context.WithTimeout(ctx, mindPatience)
 		quit, thinking = stop, true
 		go func(id int) {
 			defer stop()
 			t0 := time.Now()
-			s, err := p.mind.Ask(c, q+"\n\n"+view.Note, view.JPEG)
+			s, err := mind.Ask(c, q+"\n\n"+view.Note, view.JPEG)
 			t := thought{id: id, err: err}
 			t.kind, t.text = parseThought(s)
 			if err == nil {
-				fmt.Fprintf(p.log, "  planner (%.1fs): %s\n", time.Since(t0).Seconds(), clip(strings.Join(strings.Fields(s), " "), 400))
+				fmt.Fprintf(p.log, "  %s (%.1fs): %s\n", who, time.Since(t0).Seconds(), clip(strings.Join(strings.Fields(s), " "), 400))
 			}
 			thoughts <- t
 		}(id)
@@ -142,7 +204,7 @@ func (p *Pair) Run(parent context.Context, task string, steer <-chan string) (st
 		planned
 	)
 	job := unknown
-	reply, answer := "", ""
+	answer := ""
 	followUps, rescuedAt := 0, 0
 	// Asked once the hands have a view to share. The first line of the task is what the
 	// user said, without the second recogniser's version.
@@ -175,7 +237,7 @@ func (p *Pair) Run(parent context.Context, task string, steer <-chan string) (st
 		if err != nil {
 			return false
 		}
-		think(fmt.Sprintf("REVIEW: the hands say: %q\nWhat they did for this request so far:\n%s", reply, p.world.Journal()), view)
+		think(fmt.Sprintf("REVIEW: the hands say: %q\nWhat they did for this request so far:\n%s", reply, p.world.Journal()), view, followUps >= 2)
 		return true
 	}
 	defer func() { quit() }()
@@ -187,7 +249,7 @@ func (p *Pair) Run(parent context.Context, task string, steer <-chan string) (st
 			if working {
 				<-done // the hands must have let go of the mouse before we return
 			}
-			return "", context.Cause(ctx)
+			return "", true, context.Cause(ctx)
 
 		case s, ok := <-steer:
 			if !ok {
@@ -211,34 +273,39 @@ func (p *Pair) Run(parent context.Context, task string, steer <-chan string) (st
 			turns, still := p.world.Progress()
 			switch {
 			case question != "":
-				think(question, p.world.LastView())
+				think(question, p.world.LastView(), false)
 				question = ""
 			case !working || thinking:
 			case still >= 2 && turns-rescuedAt >= 2, job == simple && turns-rescuedAt >= 4, turns-rescuedAt >= 8:
 				rescuedAt, job = turns, planned // whatever it looked like, it was not simple
-				think("STUCK: what the hands did so far:\n"+p.world.Journal(), p.world.LastView())
+				think("STUCK: what the hands did so far:\n"+p.world.Journal(), p.world.LastView(), true)
 			}
 
 		case o := <-done:
 			working = false
 			reply = o.reply
+			if answer != "" && errors.Is(o.err, context.Canceled) && ctx.Err() == nil {
+				return answer, false, nil // the planner got there first
+			}
 			if o.err == nil && len(inner) > 0 { // the user spoke just as the hands finished
 				work(Redirected(<-inner))
 				continue
 			}
 			switch {
 			case o.err != nil:
-				return "", o.err
+				return "", true, o.err
 			case strings.TrimSpace(o.reply) == "-":
-				return o.reply, nil
+				return o.reply, true, nil
 			case question != "": // finished before we could even ask
-				think(question, p.world.LastView())
+				think(question, p.world.LastView(), false)
 				question = ""
 			case job == unknown && thinking: // the verdict is due any moment
 			case answer != "":
-				return answer, nil
+				return answer, false, nil
 			case len(consulted) == 0 && job == simple || !review():
-				return reply, nil
+				return reply, true, nil
+			case p.Draft != nil:
+				p.Draft(reply)
 			}
 
 		case t := <-thoughts:
@@ -254,7 +321,7 @@ func (p *Pair) Run(parent context.Context, task string, steer <-chan string) (st
 					job = simple
 				}
 				if !working {
-					return reply, nil
+					return reply, true, nil
 				}
 				continue
 			}
@@ -262,8 +329,15 @@ func (p *Pair) Run(parent context.Context, task string, steer <-chan string) (st
 				switch t.kind {
 				case "SIMPLE":
 					job = simple
+				case "HINT":
+					job = simple
+					p.world.Advise(t.text)
 				case "ANSWER", "DONE":
 					job, answer = planned, t.text
+					if len(p.world.Deeds()) == 0 && !p.world.DryRun() {
+						letGo() // nothing was done and nothing has to be
+						continue
+					}
 					p.world.Advise("no more actions are needed; finish now. The answer is: " + t.text)
 				default:
 					job = planned
@@ -273,10 +347,17 @@ func (p *Pair) Run(parent context.Context, task string, steer <-chan string) (st
 			}
 			switch t.kind {
 			case "ANSWER", "DONE":
-				return t.text, nil
+				return t.text, false, nil
+			case "HINT": // too late if they acted; if they only talked, it may be what they lacked
+				if len(p.world.Deeds()) > 0 || p.world.DryRun() || followUps > 0 {
+					return reply, true, nil
+				}
+				job = simple
+				followUps++
+				work("Planner: " + t.text + " If that was already clear and nothing is left to do, repeat your last reply.")
 			case "NEXT":
 				if p.world.CheckTakeover() != nil { // the user has the mouse again
-					return reply, nil
+					return reply, true, nil
 				}
 				followUps++
 				answer = ""
@@ -287,10 +368,10 @@ func (p *Pair) Run(parent context.Context, task string, steer <-chan string) (st
 					followUps++
 					work("Planner: " + t.text)
 				} else if !review() {
-					return reply, nil
+					return reply, true, nil
 				}
 			default:
-				return reply, nil
+				return reply, true, nil
 			}
 		}
 	}

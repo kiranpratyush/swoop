@@ -98,7 +98,7 @@ func (w *world) serve(rw http.ResponseWriter, r *http.Request) {
 	w.checkHistory(q)
 	w.mu.Lock()
 	seen, script := &w.reqs, w.replies
-	if strings.Contains(q.Model, "opus") {
+	if !strings.Contains(q.Model, "haiku") {
 		seen, script = &w.asked, w.plans
 	}
 	i := len(*seen)
@@ -278,7 +278,7 @@ func (w *world) brain() string {
 	if w.plans == nil {
 		return "off"
 	}
-	return "claude-opus-5-6"
+	return "claude-sonnet-5-6"
 }
 
 func (w *world) swoop(args ...string) (string, []map[string]float64) {

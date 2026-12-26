@@ -15,6 +15,7 @@ type wayland struct {
 	comp, shell  uint32
 	region       uint32 // empty, so every click passes through
 	panel, arrow *layer
+	edges        [sides]*layer
 }
 
 // Namespace identifies swoop's surfaces to the compositor.
@@ -74,6 +75,35 @@ func (w *wayland) Pointer(monitor string, img *image.RGBA, x, y float64) error {
 	}
 	l := w.arrow
 	return l.show(img, int(y*float64(l.h))-tip, 0, 0, int(x*float64(l.w))-tip)
+}
+
+func (w *wayland) Edge(monitor string, side Side, img *image.RGBA) error {
+	if img == nil {
+		w.edges[side] = w.edges[side].remove()
+		return nil
+	}
+	if w.edges[side] == nil {
+		anchor := map[Side]int{Top: top | left, Bottom: bottom | left, Left: top | left, Right: top | right}[side]
+		l, err := w.layer(monitor, anchor, -1)
+		if err != nil {
+			return err
+		}
+		w.edges[side] = l
+	}
+	down := 0
+	if side == Left || side == Right {
+		down = GlowWidth
+	}
+	return w.edges[side].show(img, down, 0, 0, 0)
+}
+
+func (w *wayland) Size(monitor string) (int, int) {
+	for _, o := range w.c.Outputs {
+		if o.Name == monitor || monitor == "" {
+			return o.LogicalSize()
+		}
+	}
+	return 0, 0
 }
 
 // layer is one surface. Its buffers are reused, so moving it allocates nothing.

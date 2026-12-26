@@ -15,9 +15,11 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -29,6 +31,7 @@ import (
 	"swoop/internal/grammar"
 	"swoop/internal/loop"
 	"swoop/internal/screen"
+	"swoop/internal/speech"
 	"swoop/internal/ui"
 	"swoop/internal/voice"
 	"swoop/internal/wl"
@@ -60,7 +63,8 @@ func main() {
 func run() error {
 	via := flag.String("via", "auto", "model access: claude (your signed-in Claude Code CLI), api (API key), or auto")
 	model := flag.String("model", "claude-haiku-5-5", "model that acts; speed matters most here")
-	brain := flag.String("brain", "claude-opus-5-6", "stronger model that plans and checks alongside; off for none")
+	brain := flag.String("brain", "claude-sonnet-5-6", "stronger model that plans and checks alongside; off for none")
+	expert := flag.String("expert", "claude-opus-5-6", "strongest model, asked only when the others are stuck; off for none")
 	keep := flag.Bool("history", true, "remember requests and replies on this machine, so the planner learns what you usually mean")
 	effort := flag.String("effort", "", "thinking effort of the acting model (low, medium, ...); empty is the fastest it allows")
 	speech := flag.Bool("voice", true, "listen to the microphone; -voice=false for typing only")
@@ -68,6 +72,7 @@ func run() error {
 	panel := flag.Bool("panel", true, "show a panel at the side of the screen, and a pointer of its own")
 	source := flag.String("mic", "", "microphone to use: any part of its name, see swoop mics")
 	mute := flag.Bool("mute", false, "start with the microphone muted; toggle with swoop mute")
+	room := flag.Int64("context", 0, "tokens after which the conversation starts afresh with a summary (0: the default)")
 	pause := flag.Duration("pause", 400*time.Millisecond, "silence that ends what you are saying")
 	output := flag.String("output", "", "output to control, e.g. DP-3; default is the focused one")
 	size := flag.Int("size", 1280, "long edge of screenshots in pixels")
@@ -102,7 +107,7 @@ func run() error {
 		return err
 	}
 	defer desk.Close()
-	acfg := agent.Config{Model: *model, MaxTurns: *turns, Effort: *effort, Log: os.Stderr, Extra: agent.AppList() + desk.ControlHint()}
+	acfg := agent.Config{Context: *room, Model: *model, MaxTurns: *turns, Effort: *effort, Log: os.Stderr, Extra: agent.AppList() + desk.ControlHint()}
 	if *trace != "" {
 		f, err := os.OpenFile(*trace, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {
@@ -119,7 +124,7 @@ func run() error {
 	if *keep && !*dry {
 		past = openHistory()
 	}
-	backend, name, err := open(*via, acfg, desk, *brain, past)
+	backend, name, err := open(*via, acfg, desk, *brain, *expert, past)
 	if err != nil {
 		return err
 	}
@@ -130,13 +135,16 @@ func run() error {
 	}
 	defer os.Remove(pidFile())
 
-	s := &session{backend: backend, desk: desk, editor: editor, past: past, in: make(chan event, 16), sig: make(chan os.Signal, 4)}
+	s := &session{backend: backend, desk: desk, editor: editor, past: past, habits: openHabits(past), partial: make(chan string, 1), in: make(chan event, 16), sig: make(chan os.Signal, 4)}
 	signal.Notify(s.sig, os.Interrupt, syscall.SIGTERM)
 	if *panel {
 		if scr, err := ui.NewWayland(); err == nil { // elsewhere the terminal has to do
 			s.ui = ui.New(scr, desk.OutputName())
 			defer s.ui.Close()
 			desk.OnAction, desk.OnPoint = s.ui.Doing, s.ui.Point
+			if p, ok := backend.(*loop.Pair); ok {
+				p.Draft = s.ui.Doing
+			}
 			web.Ask = s.ui.Doing
 		}
 	}
@@ -167,7 +175,7 @@ const voiceHint = `
 - Two speech recognisers listen. When they disagree you get both versions: neither is reliable, so work out from the open file, the page and common sense what was said ("mainstream arcs" is "main string args").
 - Your replies appear in a small panel: at most 12 words, no markdown.`
 
-func open(via string, cfg agent.Config, desk *agent.Desktop, brain string, past *history) (loop.Hands, string, error) {
+func open(via string, cfg agent.Config, desk *agent.Desktop, brain, expert string, past *history) (loop.Hands, string, error) {
 	think := brain != "" && brain != "off"
 	prompt := loop.PlannerPrompt + past.prompt()
 	if via == "auto" {
@@ -187,14 +195,22 @@ func open(via string, cfg agent.Config, desk *agent.Desktop, brain string, past 
 			b.Close()
 			return nil, "", err
 		}
-		return loop.NewPair(b, m, desk, cfg.Log), "the claude CLI", nil
+		p := loop.NewPair(b, m, desk, cfg.Log)
+		if expert != "" && expert != "off" && expert != brain {
+			p.Senior = func() (loop.Mind, error) { return agent.NewCLIMind(expert, "", prompt) }
+		}
+		return p, "the claude CLI", nil
 	case "api":
 		client := anthropic.NewClient()
 		b := agent.New(cfg, client, desk)
 		if !think {
 			return b, "the API", nil
 		}
-		return loop.NewPair(b, agent.NewAPIMind(brain, "", prompt, client), desk, cfg.Log), "the API", nil
+		p := loop.NewPair(b, agent.NewAPIMind(brain, "", prompt, client), desk, cfg.Log)
+		if expert != "" && expert != "off" && expert != brain {
+			p.Senior = func() (loop.Mind, error) { return agent.NewAPIMind(expert, "", prompt, client), nil }
+		}
+		return p, "the API", nil
 	}
 	return nil, "", fmt.Errorf("unknown -via %q", via)
 }
@@ -212,6 +228,7 @@ type session struct {
 	desk    *agent.Desktop
 	editor  *code.Code
 	past    *history // nil with -history=false
+	habits  *habits  // likewise
 	in      chan event
 	dry     bool
 	sig     chan os.Signal
@@ -219,6 +236,10 @@ type session struct {
 	ui      *ui.UI         // nil with -panel=false
 	second  *voice.Refiner
 	lis     *voice.Listener
+
+	asked     time.Time   // when swoop last asked the user something
+	dictating atomic.Bool // everything that is not a command is code
+	partial   chan string // the latest unfinished words, for the preview
 }
 
 func (s *session) listen(source string, pause time.Duration, muted, speak bool) error {
@@ -242,6 +263,7 @@ func (s *session) listen(source string, pause time.Duration, muted, speak bool) 
 		fmt.Fprintln(os.Stderr, "Run ./setup-voice.sh to add the second speech model: much better at code.")
 	}
 	s.lis = &voice.Listener{Rec: rec, EndSilence: pause, Second: s.second}
+	s.lis.Whole = func(said string) bool { return grammar.Whole(said, isEditor(s.desk.Focused().Class)) }
 	if speak {
 		if s.spk, err = voice.LoadSpeaker(); err != nil {
 			return err
@@ -261,6 +283,7 @@ func (s *session) listen(source string, pause time.Duration, muted, speak bool) 
 	if err != nil {
 		return err
 	}
+	go s.preview()
 	toggle := make(chan os.Signal, 1)
 	signal.Notify(toggle, syscall.SIGUSR1)
 	go func() {
@@ -282,6 +305,11 @@ func (s *session) listen(source string, pause time.Duration, muted, speak bool) 
 					go s.learn() // what is on show, in time for the second recogniser
 				}
 				s.ui.Hearing(e.Text)
+				select {
+				case <-s.partial: // only the newest matters
+				default:
+				}
+				s.partial <- e.Text
 				fmt.Fprintf(os.Stderr, "\r\033[K  … %s", e.Text)
 			case voice.Stop:
 				if s.spk != nil {
@@ -322,7 +350,11 @@ func (s *session) loop() error {
 			if e.text == "" {
 				continue
 			}
-			if s.quick(e) {
+			if speech.Filler(e.text, time.Since(s.asked) < 90*time.Second) {
+				s.ui.Idle("", false)
+				continue
+			}
+			if s.quick(e) || s.dictate(e) || s.app(e) || s.habit(e) {
 				continue
 			}
 			if err := s.work(e); err != nil {
@@ -339,6 +371,9 @@ func (s *session) loop() error {
 
 // tell shows a reply where the user is looking, not only in the terminal.
 func (s *session) tell(text string, failed bool) {
+	if s.asked = (time.Time{}); strings.HasSuffix(text, "?") {
+		s.asked = time.Now()
+	}
 	s.ui.Idle(text, failed)
 	if s.spk != nil && text != "" {
 		s.spk.Say(text)
@@ -402,10 +437,58 @@ func (s *session) learn() {
 	s.second.Expect(s.desk.Names(ctx))
 }
 
+// preview shows code taking shape in the editor while it is being said.
+func (s *session) preview() {
+	for text := range s.partial {
+		if w := s.desk.Focused(); isEditor(w.Class) {
+			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			s.editor.Quick(ctx, w, map[string]any{"op": "preview", "said": text, "force": s.dictating.Load()})
+			cancel()
+		}
+	}
+}
+
+func isEditor(class string) bool { return strings.Contains(strings.ToLower(class), "code") }
+
+var (
+	startDictation = regexp.MustCompile(`(?i)^(okay |ok |please )?(start|begin|turn on|switch to|enter)? ?(dictation|dictating|code mode|coding mode|dictation mode)( on)?[.!]?$`)
+	stopDictation  = regexp.MustCompile(`(?i)^(okay |ok |please )?(stop|end|turn off|exit|leave|finish) (the )?(dictation|dictating|code mode|coding mode|dictation mode)[.!]?$|^command mode[.!]?$`)
+	addressed      = regexp.MustCompile(`(?i)^(hey |okay |ok )?(swoop|claude|assistant)\b[,.]? ?`)
+)
+
+// dictate writes spoken code through the editor and its language server, without a model.
+// It reports false if this does not read as code, and nothing has changed then.
+func (s *session) dictate(e event) bool {
+	switch {
+	case stopDictation.MatchString(e.text):
+		s.dictating.Store(false)
+		s.ui.Idle("✓ dictation off", false)
+		return true
+	case startDictation.MatchString(e.text):
+		s.dictating.Store(true)
+		s.ui.Idle("✓ dictation on: what you say is code. For anything else start with \"Claude\"", false)
+		return true
+	}
+	w := s.desk.Focused()
+	if !isEditor(w.Class) || s.dry || addressed.MatchString(e.text) {
+		return false
+	}
+	t0 := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	ok, wrote, err := s.editor.Quick(ctx, w, map[string]any{"op": "dictate", "said": []string{e.text, e.alt}, "force": s.dictating.Load()})
+	if !ok || err != nil {
+		return false
+	}
+	fmt.Fprintf(os.Stderr, "  wrote %s in %dms\n", wrote, time.Since(t0).Milliseconds())
+	s.ui.Idle("✓ "+wrote, false)
+	return true
+}
+
 // quick carries out a fixed command at once, without a model.
 func (s *session) quick(e event) bool {
 	w := s.desk.Focused()
-	inEditor := strings.Contains(strings.ToLower(w.Class), "code")
+	inEditor := isEditor(w.Class)
 	for _, said := range []string{e.text, e.alt} {
 		c, ok := grammar.Match(said, inEditor)
 		if !ok {
@@ -435,6 +518,66 @@ func (s *session) quick(e event) bool {
 	return false
 }
 
+// habit repeats what a model did for the same words before.
+func (s *session) habit(e event) bool {
+	steps := s.habits.find(e.text, s.desk.Focused().Class)
+	if len(steps) == 0 || s.dry {
+		return false
+	}
+	t0 := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	s.desk.Heard(e.text)
+	for _, st := range steps {
+		st, ok := s.desk.Resolve(st)
+		if !ok {
+			return false
+		}
+		if _, err := s.desk.Do(ctx, st.Name, st.Input); err != nil {
+			return false // the model takes over from here
+		}
+	}
+	fmt.Fprintf(os.Stderr, "  as before: done in %dms\n", time.Since(t0).Milliseconds())
+	s.ui.Idle("✓ "+speech.Clean(e.text), false)
+	return true
+}
+
+var byName = regexp.MustCompile(`^(open|launch|start|show|show me|focus|focus on|switch to|go to|bring up|expand|maximize|maximise) (?:the |my )?(.+?)(?: (?:app|application|window))?$`)
+
+// app brings up a program by name at once: its window if it has one, else a new one.
+func (s *session) app(e event) bool {
+	m := byName.FindStringSubmatch(speech.Clean(e.text))
+	if m == nil || s.dry {
+		return false
+	}
+	t0 := time.Now()
+	window, app := s.desk.Called(m[2])
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	do := func(action string, in map[string]any) bool {
+		in["action"] = action
+		raw, _ := json.Marshal(in)
+		_, err := s.desk.Do(ctx, action, raw)
+		return err == nil
+	}
+	grow := strings.HasPrefix(m[1], "expand") || strings.HasPrefix(m[1], "maximi")
+	switch {
+	case window != "":
+		if !do("focus_window", map[string]any{"id": window}) || grow && !do("window", map[string]any{"op": "maximize", "id": window}) {
+			return false
+		}
+	case app != "" && !grow:
+		if !do("launch_app", map[string]any{"name": app}) {
+			return false
+		}
+	default:
+		return false
+	}
+	fmt.Fprintf(os.Stderr, "  %s %s: done in %dms\n", m[1], m[2], time.Since(t0).Milliseconds())
+	s.ui.Idle("✓ "+m[1]+" "+m[2], false)
+	return true
+}
+
 var errStopped = errors.New("stopped")
 
 // work runs one instruction. Anything said meanwhile redirects it; "stop" ends it.
@@ -444,6 +587,7 @@ func (s *session) work(first event) error {
 		err   error
 	}
 	home := s.desk.Home()
+	focus := s.desk.Focused().Class
 	defer home()
 	for next := []event{first}; len(next) > 0; {
 		var said, full []string
@@ -479,6 +623,7 @@ func (s *session) work(first event) error {
 					cancel()
 				case e.eof:
 					eof = true
+				case speech.Filler(e.text, false): // "okay", "wow": not worth interrupting work for
 				case e.text != "":
 					said = append(said, e.text)
 					s.desk.Heard(e.text)
@@ -501,6 +646,9 @@ func (s *session) work(first event) error {
 			note.Outcome = "stopped"
 		case out.err != nil:
 			note.Outcome = out.err.Error()
+		}
+		if note.Outcome == "done" && len(said) == 1 && !s.dry && note.Reply != "-" && !strings.HasSuffix(note.Reply, "?") {
+			s.habits.learn(said[0], focus, s.desk.Script())
 		}
 		if note.Reply != "-" { // not meant for us, so not ours to keep
 			s.past.add(note)

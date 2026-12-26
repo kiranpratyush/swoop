@@ -6,6 +6,7 @@ const fs = require("fs");
 const net = require("net");
 const path = require("path");
 const { execFile } = require("child_process");
+const { dictate, continues, ended } = require("./dictate.js");
 
 const seen = new Map(); // document -> version swoop last saw, so it never edits stale lines
 let lastFocus = 0;
@@ -141,11 +142,170 @@ const commands = {
   stop: "workbench.action.debug.stop", breakpoint: "editor.debug.action.toggleBreakpoint", zen: "workbench.action.toggleZenMode",
 };
 
+// Where dictation goes on. The cursor alone does not say: in Vim's normal mode it is pushed
+// back onto the last character, which after "fmt." would be in front of the dot.
+let caret = null;
+
+function place(e) {
+  const doc = e.document, at = e.selection.active, end = doc.lineAt(at.line).text.length;
+  if (caret && caret.doc === doc && caret.version === doc.version && Math.abs(doc.offsetAt(at) - caret.offset) <= 1) return doc.positionAt(caret.offset);
+  const normal = e.options.cursorStyle === vscode.TextEditorCursorStyle.Block;
+  return normal && end > 0 && at.character === end - 1 && doc.lineAt(at.line).text.trim() ? new vscode.Position(at.line, end) : at;
+}
+
+// Members of things whose language server is missing or still starting.
+const staple = {
+  java: { "System.": "out err in", "System.out.": "println() print() printf()", "Math.": "max() min() abs() sqrt() pow() random() floor()" },
+  go: { "fmt.": "Println() Printf() Print() Sprintf() Errorf() Sprint() Fprintf() Fprintln()", "os.": "Args Exit() Getenv() ReadFile() WriteFile() Open()", "strings.": "Split() Join() Contains() TrimSpace() HasPrefix() ToLower() ToUpper()" },
+  python: { "os.": "path environ getenv() listdir()", "json.": "loads() dumps() load() dump()" },
+};
+
+const receiver = (s) => (/[\w$][\w$.]*\.$/.exec(s) || [""])[0];
+
+// known lists members without asking anyone: the staples, and those used in this file.
+function known(doc, text) {
+  const r = receiver(text), out = new Map();
+  if (!r) return [];
+  for (const m of ((staple[doc.languageId] || {})[r] || "").split(" ").filter(Boolean)) out.set(m.replace("()", ""), m.endsWith("()"));
+  for (const m of doc.getText().slice(0, 300000).matchAll(new RegExp(`(?<![\\w$.])${r.replace(/[.$]/g, "\\$&")}([A-Za-z_]\\w*)(\\()?`, "g"))) out.set(m[1], !!m[2]);
+  return [...out].map(([name, call]) => ({ name, call }));
+}
+
+async function offers(doc, at, text) {
+  const late = new Promise((ok) => setTimeout(ok, 900));
+  const list = await Promise.race([vscode.commands.executeCommand("vscode.executeCompletionItemProvider", doc.uri, at, text.endsWith(".") ? "." : undefined), late]);
+  const K = vscode.CompletionItemKind, calls = [K.Function, K.Method, K.Constructor];
+  const out = [];
+  for (const it of (list && list.items) || []) {
+    if (it.kind === K.Text || it.kind === K.Snippet || it.kind === K.Keyword) continue;
+    const name = /^[\w$]+/.exec(typeof it.label === "string" ? it.label : it.label.label);
+    if (name) out.push({ name: name[0], call: calls.includes(it.kind) });
+  }
+  return out;
+}
+
+// situation describes the place of dictation to the parser.
+function situation(e, at) {
+  const doc = e.document, line = doc.lineAt(at.line).text, before = line.slice(0, at.character), rest = line.slice(at.character);
+  const after = /\.$/.test(before) && receiver(before) ? "." : /\($/.test(before) ? "(" : "";
+  return { before, rest, after, start: after === "." ? receiver(before) : after ? before.trimStart() : "", statement: !before.trim() };
+}
+
+let ghost, ghostTurn = 0;
+function clearGhost() { ghostTurn++; if (ghost) for (const e of vscode.window.visibleTextEditors) e.setDecorations(ghost, []); }
+
 let pending = null;
 const risky = /\b(rm|rmdir|shred|dd|mkfs\S*|fdisk|sudo|doas|pkexec|shutdown|reboot|poweroff|truncate|killall|pkill)\b|\bgit\s+(.*\s)?(push|reset|clean|rebase|checkout\s+(--|\.)|restore|branch\s+-D|stash\s+(drop|clear))\b|\b(publish|deploy|destroy|drop\s+(table|database))\b|--force|--hard|(^|[^0-9&>])>(?!>)|\|\s*(sh|bash|zsh|python3?|node)\b|\beval\b|\$\(|`|\b(printenv|env)\s*($|\|)|\.env\b|id_(rsa|ed25519)/i;
 
 const ops = {
   context: async () => "",
+
+  // preview shows, in grey, what the words so far would become. It changes nothing.
+  async preview({ said, force }) {
+    clearGhost();
+    const e = vscode.window.activeTextEditor, turn = ghostTurn;
+    if (!e || !said) return "";
+    const doc = e.document, at = place(e), s = situation(e, at);
+    const r = await dictate(said, { ...s, lang: doc.languageId, names: names(doc), force, complete: async (p) => known(doc, p) });
+    if (turn !== ghostTurn || !r.text || !(r.sure || force || r.stuck)) return "";
+    const first = r.text.replace("$0", "").split("\n"), show = first[0].replace(/\t/g, "  ") + (first.length > 1 ? " …" : "");
+    ghost ||= vscode.window.createTextEditorDecorationType({ after: { color: new vscode.ThemeColor("editorGhostText.foreground"), fontStyle: "italic" } });
+    e.setDecorations(ghost, [{ range: new vscode.Range(at, at), renderOptions: { after: { contentText: show } } }]);
+    return show;
+  },
+
+  // dictate writes spoken code, or changes nothing and says it is unsure. said lists what
+  // each recogniser heard. The language server is asked in place, so the start of a line
+  // appears while the rest is worked out; one undo takes all of it back.
+  async dictate({ said, force }) {
+    clearGhost();
+    const e = editor(), doc = e.document;
+    if (secretFile(doc.uri.path)) throw new Error("unsure: a file of secrets");
+    const picked = e.selection.isEmpty ? null : e.selection;
+    let at = picked ? picked.start : place(e);
+    const s = picked ? { before: "", rest: "", after: "", start: "", statement: false } : situation(e, at);
+    const unit = e.options.insertSpaces ? " ".repeat(Number(e.options.tabSize) || 4) : "\t";
+    const eol = doc.eol === vscode.EndOfLine.CRLF ? "\r\n" : "\n";
+    const opens = (l) => (doc.languageId === "python" ? /:\s*$/ : /[{(\[]\s*$/).test(l);
+    if (!picked && s.statement && /^[)}\]]+[;,]?\s*$/.test(s.rest)) { // on a closing bracket: go on after it
+      s.before += s.rest; s.rest = ""; s.statement = false;
+      at = doc.lineAt(at.line).range.end;
+    }
+    let indent = /^\s*/.exec(doc.lineAt(at.line).text)[0], head = "", tail = "";
+    if (!picked && s.statement && s.rest.trim()) { // on existing code: a line of its own above it
+      at = new vscode.Position(at.line, 0);
+      head = indent; tail = eol;
+    } else if (!picked && !s.after && !s.rest.trim() && !continues(said.find(Boolean) || "") && (opens(s.before) || /^\s*(\/\/|#)/.test(s.before) || ended(doc.languageId, s.before, said.find(Boolean) || ""))) { // after finished code: the next line
+      if (opens(s.before)) indent += unit;
+      head = eol + indent; s.statement = true;
+    } else if (!picked && s.statement && !s.before) { // on an empty line: in line with the code before it
+      for (let i = at.line - 1; i >= 0; i--) {
+        const l = doc.lineAt(i).text;
+        if (l.trim()) { indent = head = /^\s*/.exec(l)[0] + (opens(l) ? unit : ""); break; }
+      }
+    }
+    const from = doc.offsetAt(at), dirty = doc.isDirty, original = doc.getText(picked || new vscode.Range(at, at));
+    let now = original, touched = false;
+    const put = async (text, last) => {
+      if (text === now && !last) return;
+      const range = new vscode.Range(doc.positionAt(from), doc.positionAt(from + now.length));
+      if (!(await e.edit((b) => b.replace(range, text), { undoStopBefore: !touched, undoStopAfter: !!last }))) throw new Error("VS Code refused the edit");
+      touched = true; now = text;
+    };
+    s.carry = !s.statement && !s.after && /[\w")\]]\s*$/.test(s.before);
+    const cache = new Map();
+    const complete = async (p) => {
+      if (cache.has(p)) return cache.get(p);
+      let text = s.start && p.startsWith(s.start) ? p.slice(s.start.length) : p;
+      if (/\n/.test(text)) return [];
+      text = head + text + tail;
+      await put(text);
+      const pos = doc.positionAt(from + text.length - tail.length);
+      let list = await offers(doc, pos, p);
+      if (receiver(p)) { const have = new Set(list.map((c) => c.name)); list = [...list, ...known(doc, p).filter((c) => !have.has(c.name))]; }
+      cache.set(p, list);
+      return list;
+    };
+    const body = doc.getText().slice(0, 100000);
+    const ctx = { ...s, lang: doc.languageId, names: names(doc), force, complete, semi: !/script/.test(doc.languageId) || doc.lineCount < 3 || /;\s*$/m.test(body), statement: s.statement };
+    let r, stuck;
+    try {
+      for (const words of said.filter(Boolean)) {
+        r = await dictate(words, ctx);
+        if (r.sure) break;
+        stuck ||= r.stuck;
+      }
+      if (!r || !r.sure) {
+        // "fmt dot" and a name it does not have: let the editor list what there is.
+        const ask = stuck && !s.after && stuck.rest.split(" ").length <= 3 && !/^(go|py|js|ts|tsx|jsx|java|md|json|txt|html|css|ya?ml|toml|c|h|rs|sh)$/i.test(stuck.rest);
+        if (!ask) throw new Error("unsure: " + ((r && r.why) || "nothing said"));
+        r = { text: stuck.out };
+      }
+    } catch (err) {
+      if (touched) {
+        await vscode.commands.executeCommand("undo");
+        if (doc.getText(new vscode.Range(doc.positionAt(from), doc.positionAt(from + original.length))) !== original || doc.isDirty !== dirty) await put(original, true).catch(() => {});
+      }
+      throw err;
+    }
+    let text = r.text;
+    // Saying the bracket that is already there steps over it.
+    if (!picked && /^[)\]};"]/.test(text) && s.rest[0] === text[0]) { await put(""); caret = { doc, version: doc.version, offset: from + 1 }; const p = doc.positionAt(from + 1); e.selection = new vscode.Selection(p, p); text = text.slice(1); if (!text) return "moved past " + s.rest[0]; at = p; }
+    text = text.split("\n").map((l, i) => (i ? indent : "") + l.replace(/^\t+/, (t) => unit.repeat(t.length))).join(eol);
+    if (!head && s.carry && !/\s$/.test(s.before) && /^([\w"]|[^\w\s.,;()[\]{}"]+ )/.test(text)) head = " ";
+    text = head + text + tail;
+    let hole = text.indexOf("$0");
+    if (hole < 0) hole = text.length - tail.length;
+    text = text.replace("$0", "");
+    const base = doc.offsetAt(at);
+    if (base !== from) { await e.edit((b) => b.insert(at, text)); } else await put(text, true);
+    const p = doc.positionAt(base + hole);
+    e.selection = new vscode.Selection(p, p);
+    e.revealRange(new vscode.Range(p, p));
+    caret = { doc, version: doc.version, offset: base + hole };
+    if (stuck && r.text === stuck.out) { await vscode.commands.executeCommand("editor.action.triggerSuggest"); return `${stuck.out} has no "${stuck.rest}": say one of these`; }
+    return text.trim().split("\n")[0].slice(0, 80);
+  },
 
   async open({ path: p, line }) {
     if (!p) throw new Error("open needs a path");
@@ -301,6 +461,11 @@ const ops = {
 
   async command({ name, count }) {
     const id = commands[name];
+    const doc = vscode.window.activeTextEditor?.document;
+    if (name === "save" && doc && !doc.isUntitled) { // unlike the command, this waits for the disk
+      if (!(await doc.save())) throw new Error("the file could not be saved");
+      return "saved";
+    }
     if (!id) throw new Error(`unknown command "${name}"; have ${Object.keys(commands).join(", ")}`);
     for (let i = Math.min(Math.max(1, count || 1), 100); i > 0; i--) await vscode.commands.executeCommand(id);
     return "done";
@@ -311,6 +476,8 @@ async function answer(line) {
   let error, text = "";
   try {
     const q = JSON.parse(line);
+    if (q.op === "preview") { ops.preview(q).catch(() => {}); return { text }; } // cheap, and never waited for
+    clearGhost();
     if (!Object.hasOwn(ops, q.op)) throw new Error(`unknown op "${q.op}"`);
     text = await ops[q.op](q);
   } catch (e) { error = String((e && e.message) || e); }

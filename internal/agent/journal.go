@@ -15,7 +15,8 @@ import (
 func (d *Desktop) Begin() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.advice, d.log, d.turns, d.still = "", nil, 0, 0
+	d.advice, d.log, d.script, d.turns, d.still = "", nil, nil, 0, 0
+	d.spoilt = false
 	select {
 	case <-d.viewed:
 	default:
@@ -37,6 +38,10 @@ func (d *Desktop) did(name string, input json.RawMessage, err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.log = append(d.log, line)
+	if err != nil {
+		d.spoilt = true
+	}
+	d.script = append(d.script, Step{name, append(json.RawMessage(nil), input...)})
 }
 
 // viewedAs records an observation and hands over any advice waiting for it.

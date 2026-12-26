@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	xdraw "image/draw"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,37 +20,41 @@ import (
 )
 
 const (
-	panelWidth = 330
-	pad        = 14
-	radius     = 12
+	panelWidth = 420
+	pad        = 18
+	radius     = 20
 )
 
 type painter struct {
-	small, body            font.Face
-	back, text, dim        color.RGBA
-	accent, good, bad      color.RGBA
-	pointerUp, pointerDown *image.RGBA
+	vivid              color.RGBA // the accent, strong enough to be seen on anything
+	small, body, title font.Face
+	back, text, dim    color.RGBA
+	accent, good, bad  color.RGBA
+	pointer            []*image.RGBA // at rest, then the frames of a click
 }
 
 func newPainter() *painter {
-	p := &painter{small: basicfont.Face7x13, body: basicfont.Face7x13,
+	p := &painter{small: basicfont.Face7x13, body: basicfont.Face7x13, title: basicfont.Face7x13,
 		back: rgb("#1c1d2e"), text: rgb("#eeedf3"), dim: rgb("#9a9cb5"), accent: rgb("#e0ab94"), good: rgb("#9db59a"), bad: rgb("#cc7f88")}
 	p.theme()
-	if out, err := exec.Command("fc-match", "-f", "%{file}", "sans").Output(); err == nil {
-		if b, err := os.ReadFile(string(out)); err == nil {
-			if f, err := opentype.Parse(b); err == nil {
-				face := func(size float64) font.Face {
-					x, err := opentype.NewFace(f, &opentype.FaceOptions{Size: size, DPI: 72, Hinting: font.HintingFull})
-					if err != nil {
-						return basicfont.Face7x13
-					}
-					return x
-				}
-				p.small, p.body = face(12), face(14.5)
+	for _, f := range []struct {
+		pattern string
+		size    float64
+		to      *font.Face
+	}{{"sans", 13.5, &p.small}, {"sans", 17, &p.body}, {"sans:bold", 16, &p.title}} {
+		out, err := exec.Command("fc-match", "-f", "%{file}", f.pattern).Output()
+		if err != nil {
+			continue
+		}
+		b, _ := os.ReadFile(string(out))
+		if parsed, err := opentype.Parse(b); err == nil {
+			if x, err := opentype.NewFace(parsed, &opentype.FaceOptions{Size: f.size, DPI: 72, Hinting: font.HintingFull}); err == nil {
+				*f.to = x
 			}
 		}
 	}
-	p.pointerUp, p.pointerDown = p.arrow(false), p.arrow(true)
+	p.vivid = vivid(p.accent)
+	p.pointer = p.pointers()
 	return p
 }
 
@@ -91,14 +96,16 @@ type line struct {
 }
 
 func (p *painter) panel(s state) *image.RGBA {
-	label, dot := "Listening", p.good
+	label, tone, hint := "Listening", p.good, ""
 	switch {
 	case s.mode == Working:
-		label, dot = "Working", p.accent
+		label, tone, hint = "Working", p.accent, "Say \u201cstop\u201d or move the mouse to take over"
 	case s.muted:
-		label, dot = "Muted", p.dim
+		label, tone = "Muted", p.dim
 	case s.mode == Hearing:
-		label, dot = "Hearing you", p.accent
+		label, tone = "Hearing you", p.accent
+	case s.reply != "" && s.failed:
+		tone = p.bad
 	}
 	var ls []line
 	add := func(text string, face font.Face, col color.RGBA, limit, gap int) {
@@ -110,35 +117,42 @@ func (p *painter) panel(s state) *image.RGBA {
 		}
 	}
 	if s.heard != "" {
-		limit := 3
+		limit := 4
 		if s.mode == Working {
-			limit = 1 // out of the way while there is something to see underneath
+			limit = 2 // out of the way while there is something to see underneath
 		}
-		add(s.heard, p.body, map[bool]color.RGBA{true: p.dim, false: p.text}[s.reply != ""], limit, 6)
+		if s.reply != "" {
+			add(s.heard, p.small, p.dim, 2, 10)
+		} else {
+			add(s.heard, p.body, p.text, limit, 10)
+		}
 	}
 	if s.doing != "" && s.mode == Working {
-		add(s.doing, p.small, p.dim, 1, 4)
+		add(s.doing, p.small, p.accent, 1, 6)
 	}
 	if s.reply != "" {
-		add(s.reply, p.body, map[bool]color.RGBA{true: p.bad, false: p.text}[s.failed], 9, 8)
+		add(s.reply, p.body, map[bool]color.RGBA{true: p.bad, false: p.text}[s.failed], 10, 8)
 	}
-	w, h := panelWidth, 2*9+lineHeight(p.small)
+	if hint != "" {
+		add(hint, p.small, p.dim, 1, 8)
+	}
+	const orb = 13 // radius
+	head := 2 * orb
+	w, h := panelWidth, 2*pad+head-6
 	if len(ls) == 0 {
-		w = 2*pad + 16 + font.MeasureString(p.small, label).Ceil()
+		w = pad + 2*orb + 12 + font.MeasureString(p.title, label).Ceil() + pad + 4
 	}
 	for _, l := range ls {
 		h += l.gap + lineHeight(l.face)
 	}
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	back := p.back
-	fill(img, func(z *vector.Rasterizer) { rounded(z, 0, 0, float32(w), float32(h), radius) }, fade(p.accent, 0.8))
-	inner := func(z *vector.Rasterizer) { rounded(z, 1, 1, float32(w)-1, float32(h)-1, radius-1) }
-	draw(img, inner, fade(back, 0.96), xdraw.Src)
-	y := 9
-	mid := float32(y) + float32(lineHeight(p.small))/2
-	fill(img, circle(pad+4, mid, 4), dot)
-	y += lineHeight(p.small)
-	write(img, p.small, label, pad+16, y-descent(p.small), p.dim)
+	r := float32(min(radius, h/2))
+	fill(img, func(z *vector.Rasterizer) { rounded(z, 0, 0, float32(w), float32(h), r) }, fade(mix(p.back, tone, 0.75), 1))
+	draw(img, func(z *vector.Rasterizer) { rounded(z, 1.5, 1.5, float32(w)-1.5, float32(h)-1.5, r-1.5) }, p.back, xdraw.Over)
+	y := pad - 3
+	p.orb(img, float32(pad+orb-2), float32(y+orb), orb, tone, s)
+	write(img, p.title, label, pad+2*orb+8, y+orb+p.title.Metrics().Ascent.Ceil()/2-2, p.text)
+	y += head
 	for _, l := range ls {
 		y += l.gap + lineHeight(l.face)
 		write(img, l.face, l.text, pad, y-descent(l.face), l.col)
@@ -146,33 +160,183 @@ func (p *painter) panel(s state) *image.RGBA {
 	return img
 }
 
-func (p *painter) pointer(down bool) *image.RGBA {
-	if down {
-		return p.pointerDown
+// orb is swoop's mark: a lit disc with the bars of a voice on it.
+func (p *painter) orb(img *image.RGBA, x, y, r float32, tone color.RGBA, s state) {
+	fill(img, circle(x, y, r), fade(tone, 0.25))
+	fill(img, circle(x, y, r-2.5), tone)
+	bars := []float32{3, 6, 4}
+	if s.mode == Hearing {
+		bars = []float32{5, 8, 6}
 	}
-	return p.pointerUp
+	if s.muted && s.mode != Working {
+		bars = []float32{1.4, 1.4, 1.4}
+	}
+	for i, b := range bars {
+		cx := x + float32(i-1)*4.6
+		fill(img, func(z *vector.Rasterizer) { rounded(z, cx-1.3, y-b, cx+1.3, y+b, 1.3) }, p.back)
+	}
 }
 
-// tip is where the arrow points, within its image.
-const tip = 14
+// tip is where the pointer points, within its image.
+const (
+	tip     = 26
+	canvas  = 64
+	ripples = 5
+)
 
-func (p *painter) arrow(down bool) *image.RGBA {
-	img := image.NewRGBA(image.Rect(0, 0, 44, 48))
-	if down {
-		fill(img, circle(tip, tip, 13), fade(p.accent, 0.35))
+// pointers draws the pointer at rest, then with the ring of a click spreading from it.
+func (p *painter) pointers() []*image.RGBA {
+	shape := func(z *vector.Rasterizer) {
+		blunt(z, 2.6, [][2]float32{{tip - 1, tip - 1}, {tip + 27, tip + 9.5}, {tip + 13.5, tip + 13.5}, {tip + 9.5, tip + 27}})
 	}
-	shape := func(grow float32) func(*vector.Rasterizer) {
-		return func(r *vector.Rasterizer) {
-			r.MoveTo(tip-grow, tip-grow*2)
-			r.LineTo(tip+19+grow*2, tip+13+grow*0.6)
-			r.LineTo(tip+9.5+grow, tip+15.5+grow)
-			r.LineTo(tip+5+grow*0.6, tip+24+grow*2)
-			r.ClosePath()
+	mask := func(grow float64, blur int, dx, dy int) *image.Alpha {
+		full := image.NewRGBA(image.Rect(0, 0, canvas, canvas))
+		fill(full, shape, color.RGBA{255, 255, 255, 255})
+		a := image.NewAlpha(full.Bounds())
+		for y := range canvas {
+			for x := range canvas {
+				best := 0.0
+				g := int(math.Ceil(grow))
+				for v := -g; v <= g; v++ {
+					for u := -g; u <= g; u++ {
+						reach := min(1, grow+1-math.Hypot(float64(u), float64(v)))
+						if reach > 0 {
+							best = max(best, reach*float64(full.RGBAAt(x+u-dx, y+v-dy).A))
+						}
+					}
+				}
+				a.Pix[y*a.Stride+x] = uint8(best)
+			}
+		}
+		for range 3 {
+			a = soften(a, blur)
+		}
+		return a
+	}
+	shadow, edge, body := mask(1, 2, 1, 3), mask(1.5, 0, 0, 0), mask(0, 0, 0, 0)
+	light, deep := mix(p.vivid, color.RGBA{255, 255, 255, 255}, 0.12), mix(p.vivid, color.RGBA{60, 0, 60, 255}, 0.22)
+	var out []*image.RGBA
+	for f := range ripples {
+		img := image.NewRGBA(image.Rect(0, 0, canvas, canvas))
+		if f > 0 {
+			t := float64(f) / ripples
+			for y := range canvas {
+				for x := range canvas {
+					d := math.Hypot(float64(x)+0.5-tip, float64(y)+0.5-tip)
+					ring := max(0, 1-math.Abs(d-(6+18*t))/2.4)*0.9 + max(0, 1-d/(6+18*t))*0.35
+					img.SetRGBA(x, y, fade(p.vivid, min(1, ring)*(1-t)))
+				}
+			}
+		}
+		put := func(m *image.Alpha, at func(y int) color.RGBA, k float64) {
+			for y := range canvas {
+				xdraw.DrawMask(img, image.Rect(0, y, canvas, y+1), image.NewUniform(fade(at(y), k)), image.Point{}, m, image.Pt(0, y), xdraw.Over)
+			}
+		}
+		put(shadow, func(int) color.RGBA { return color.RGBA{0, 0, 0, 255} }, 0.55)
+		put(edge, func(int) color.RGBA { return color.RGBA{255, 255, 255, 255} }, 1)
+		put(body, func(y int) color.RGBA { return mix(light, deep, min(1, max(0, float64(y-tip)/22))) }, 1)
+		out = append(out, img)
+	}
+	return out
+}
+
+func soften(a *image.Alpha, r int) *image.Alpha {
+	if r == 0 {
+		return a
+	}
+	out := image.NewAlpha(a.Rect)
+	for y := range a.Rect.Dy() {
+		for x := range a.Rect.Dx() {
+			sum := 0
+			for v := -r; v <= r; v++ {
+				for u := -r; u <= r; u++ {
+					sum += int(a.AlphaAt(x+u, y+v).A)
+				}
+			}
+			out.Pix[y*out.Stride+x] = uint8(sum / ((2*r + 1) * (2*r + 1)))
 		}
 	}
-	fill(img, shape(1.6), color.RGBA{255, 255, 255, 255})
-	fill(img, shape(0), p.accent)
+	return out
+}
+
+// blunt traces a polygon with its corners rounded.
+func blunt(z *vector.Rasterizer, r float32, pts [][2]float32) {
+	toward := func(a, b [2]float32) (float32, float32) {
+		dx, dy := b[0]-a[0], b[1]-a[1]
+		k := r / float32(math.Hypot(float64(dx), float64(dy)))
+		return a[0] + dx*k, a[1] + dy*k
+	}
+	n := len(pts)
+	for i, p := range pts {
+		x0, y0 := toward(p, pts[(i+n-1)%n])
+		x1, y1 := toward(p, pts[(i+1)%n])
+		if i == 0 {
+			z.MoveTo(x0, y0)
+		} else {
+			z.LineTo(x0, y0)
+		}
+		z.QuadTo(p[0], p[1], x1, y1)
+	}
+	z.ClosePath()
+}
+
+// GlowWidth is how far the light around the monitor reaches in. swoop's own screenshots
+// contain it, so it is thin, and still while work is going on.
+const GlowWidth = 18
+
+// glow draws the light along one side of a w by h monitor.
+func (p *painter) glow(side Side, w, h int, strength float64) *image.RGBA {
+	r := image.Rect(0, 0, w, GlowWidth)
+	ox, oy := 0, 0
+	switch side {
+	case Bottom:
+		oy = h - GlowWidth
+	case Left, Right:
+		r = image.Rect(0, 0, GlowWidth, h-2*GlowWidth)
+		if oy = GlowWidth; side == Right {
+			ox = w - GlowWidth
+		}
+	}
+	img := image.NewRGBA(r)
+	other := mix(p.vivid, p.accent, 0.8)
+	for y := range r.Dy() {
+		for x := range r.Dx() {
+			gx, gy := float64(x+ox)+0.5, float64(y+oy)+0.5
+			d := min(gx, gy, float64(w)-gx, float64(h)-gy)
+			// Near a corner the distance to both sides counts, which rounds it.
+			ex, ey := max(0, GlowWidth-min(gx, float64(w)-gx)), max(0, GlowWidth-min(gy, float64(h)-gy))
+			if e := math.Hypot(ex, ey); ex > 0 && ey > 0 {
+				d = GlowWidth - e
+			}
+			t := min(1, max(0, 1-d/GlowWidth))
+			a := 0.6 * t * t * t
+			if d < 2.5 {
+				a = 0.95
+			}
+			if a = a * strength; a > 0.004 {
+				wave := 0.5 + 0.5*math.Sin((gx/float64(w)+gy/float64(h))*math.Pi*2)
+				img.SetRGBA(x, y, fade(mix(p.vivid, other, wave), a))
+			}
+		}
+	}
 	return img
+}
+
+// vivid keeps the hue of a colour and makes it saturated and of middling brightness.
+func vivid(c color.RGBA) color.RGBA {
+	r, g, b := float64(c.R), float64(c.G), float64(c.B)
+	hi, lo := max(r, g, b), min(r, g, b)
+	if hi-lo < 12 { // a grey theme
+		return color.RGBA{217, 104, 71, 255}
+	}
+	f := func(v float64) uint8 { return uint8(70 + 170*(v-lo)/(hi-lo)) }
+	return color.RGBA{f(r), f(g), f(b), 255}
+}
+
+func mix(a, b color.RGBA, t float64) color.RGBA {
+	c := func(x, y uint8) uint8 { return uint8(float64(x)*(1-t) + float64(y)*t) }
+	return color.RGBA{c(a.R, b.R), c(a.G, b.G), c(a.B, b.B), 255}
 }
 
 func fade(c color.RGBA, a float64) color.RGBA {

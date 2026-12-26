@@ -65,6 +65,8 @@ type Desktop struct {
 	viewed chan struct{}
 
 	consult func(context.Context, string) (string, error)
+	script  []Step // what was done for the current request
+	spoilt  bool   // part of it failed
 }
 
 func OpenDesktop(cfg DesktopConfig, with ...apps.App) (*Desktop, error) {
@@ -500,9 +502,15 @@ func (d *Desktop) Do(ctx context.Context, name string, raw json.RawMessage) (Res
 		}
 		return ok, ctx.Err()
 	case "wait":
-		select {
-		case <-ctx.Done():
-		case <-time.After(seconds(a.Duration)):
+		// A wait is a guess at how long something takes. Watching the screen instead ends
+		// it as soon as things have settled; the guess only limits how long to watch.
+		if t := seconds(a.Duration); t <= 5*time.Second {
+			d.cap.WaitSettled(ctx, screen.Settle{Quiet: 250 * time.Millisecond, NoReact: 700 * time.Millisecond, Max: t}, nil)
+		} else {
+			select {
+			case <-ctx.Done():
+			case <-time.After(t):
+			}
 		}
 		return ok, ctx.Err()
 	case "zoom":
@@ -572,16 +580,22 @@ func (d *Desktop) zoom(ctx context.Context, r []int) (Result, error) {
 }
 
 // ignore marks where swoop's own panel and pointer are drawn, so that they do not pass
-// for the screen reacting: the corner of the panel, and the way the pointer glides.
+// for the screen reacting: the corner of the panel, the glow at the edges, and the way
+// the pointer glides.
 func (d *Desktop) ignore(x0, y0 int) {
 	k := float64(d.out.W) / float64(d.w)
 	lw, _ := d.out.LogicalSize()
 	s := float64(d.out.W) / float64(max(lw, 1))
-	d.cap.Ignore = append(d.cap.Ignore[:0], image.Rect(d.out.W-int(350*s), 0, d.out.W, int(160*s)))
+	d.cap.Ignore = append(d.cap.Ignore[:0], image.Rect(d.out.W-int(440*s), 0, d.out.W, int(210*s)))
+	g := int(20 * s)
+	d.cap.Ignore = append(d.cap.Ignore, image.Rect(0, 0, d.out.W, g), image.Rect(0, d.out.H-g, d.out.W, d.out.H), image.Rect(0, 0, g, d.out.H), image.Rect(d.out.W-g, 0, d.out.W, d.out.H))
+	if x0 == d.cx && y0 == d.cy {
+		return
+	}
 	const steps = 12
 	for i := 0; i <= steps; i++ {
 		x, y := float64(x0)+float64(d.cx-x0)*float64(i)/steps, float64(y0)+float64(d.cy-y0)*float64(i)/steps
-		r := int(34 * s)
+		r := int(40 * s)
 		p := image.Pt(int(x*k), int(y*k))
 		d.cap.Ignore = append(d.cap.Ignore, image.Rect(p.X-r, p.Y-r, p.X+r, p.Y+r))
 	}

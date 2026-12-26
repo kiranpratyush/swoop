@@ -40,6 +40,8 @@ type ClaudeCLI struct {
 	turn    int
 	ttft    float64
 	usage   cliUsage
+	recent  []string // the last requests and replies
+	carry   string   // what a fresh process has to be told of them
 
 	see sync.Mutex // one capture at a time
 }
@@ -55,7 +57,8 @@ type cliEvent struct {
 	Type    string
 	Subtype string
 	Result  string
-	IsError bool `json:"is_error"`
+	IsError bool    `json:"is_error"`
+	Cost    float64 `json:"total_cost_usd"` // of the whole process so far
 	Event   struct {
 		Type         string
 		Index        int
@@ -155,6 +158,11 @@ func (c *ClaudeCLI) once(parent context.Context, task string, steer <-chan strin
 	ctx, stop := context.WithCancelCause(parent)
 	defer stop(nil)
 	texts := []string{task}
+	c.mu.Lock()
+	if c.carry != "" {
+		texts, c.carry = []string{c.carry, task}, ""
+	}
+	c.mu.Unlock()
 	if obs.Note != "" {
 		texts = append(texts, obs.Note)
 	}
@@ -209,6 +217,7 @@ func (c *ClaudeCLI) once(parent context.Context, task string, steer <-chan strin
 				case e.IsError:
 					return "", "", fmt.Errorf("claude: %s", clip(e.Result+e.Subtype, 300))
 				}
+				c.remember(task, e.Result)
 				return e.Result, "", nil
 			}
 			slow.Reset(patience)
@@ -261,6 +270,34 @@ func (c *ClaudeCLI) once(parent context.Context, task string, steer <-chan strin
 			return "", "", context.Cause(ctx)
 		}
 	}
+}
+
+// tooLong is when a conversation is worth restarting: every turn sends all of it again,
+// old screenshots included, which costs time and money and ends in a slow compaction.
+const tooLong = 60_000
+
+// remember notes how a request went and, between requests, replaces an overlong
+// conversation by a fresh one that is told only what was asked and answered.
+func (c *ClaudeCLI) remember(task, reply string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.recent = append(c.recent, "User: "+clip(task, 300)+"\nYou: "+clip(reply, 300))
+	c.recent = c.recent[max(0, len(c.recent)-8):]
+	if c.usage.In+c.usage.Create+c.usage.Read < c.limit() || c.proc == nil {
+		return
+	}
+	old := c.proc
+	c.proc, c.usage = nil, cliUsage{}
+	c.carry = "(Earlier in this conversation, for reference:\n" + strings.Join(c.recent, "\n") + ")"
+	go old.kill()
+	go c.Warm(context.Background())
+}
+
+func (c *ClaudeCLI) limit() int64 {
+	if c.cfg.Context > 0 {
+		return c.cfg.Context
+	}
+	return tooLong
 }
 
 func (c *ClaudeCLI) finishAll() {

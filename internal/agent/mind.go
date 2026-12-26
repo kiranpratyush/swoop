@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
@@ -20,8 +21,13 @@ type cliMind struct {
 	model, effort, prompt, dir string
 	turn                       chan struct{} // held while a question is being answered
 
-	mu   sync.Mutex
-	proc *cliProc
+	cost atomic.Int64 // spent by the current process, in millionths of a dollar
+
+	mu     sync.Mutex
+	proc   *cliProc
+	size   int64    // tokens in the conversation
+	recent []string // the last questions, in short, and answers
+	carry  bool     // the process does not know of them yet
 }
 
 func NewCLIMind(model, effort, prompt string) (loop.Mind, error) {
@@ -83,6 +89,13 @@ func (m *cliMind) Ask(ctx context.Context, question string, jpeg []byte) (string
 		return "", ctx.Err()
 	}
 	p, err := m.running()
+	asked := clip(firstLine(question), 300)
+	m.mu.Lock()
+	if m.carry && len(m.recent) > 0 {
+		question = "(Earlier, for reference:\n" + strings.Join(m.recent, "\n") + ")\n\n" + question
+	}
+	m.carry = false
+	m.mu.Unlock()
 	if err == nil {
 		err = p.say(jpeg, question)
 	}
@@ -103,6 +116,11 @@ func (m *cliMind) Ask(ctx context.Context, question string, jpeg []byte) (string
 		defer func() { <-m.turn }()
 		defer close(finished)
 		for e := range p.events {
+			if u := e.Event.Usage; u.In+u.Create+u.Read > 0 {
+				m.mu.Lock()
+				m.size = u.In + u.Create + u.Read
+				m.mu.Unlock()
+			}
 			switch {
 			case e.err != nil:
 				m.drop(p)
@@ -112,6 +130,11 @@ func (m *cliMind) Ask(ctx context.Context, question string, jpeg []byte) (string
 				got <- answer{err: fmt.Errorf("claude: %s", clip(e.Result+e.Subtype, 200))}
 				return
 			case e.Type == "result":
+				m.cost.Store(int64(e.Cost * 1e6))
+				m.mu.Lock()
+				m.recent = append(m.recent, asked+" -> "+clip(e.Result, 300))
+				m.recent = m.recent[max(0, len(m.recent)-8):]
+				m.mu.Unlock()
 				got <- answer{text: strings.TrimSpace(e.Result)}
 				return
 			}
@@ -131,6 +154,22 @@ func (m *cliMind) Ask(ctx context.Context, question string, jpeg []byte) (string
 			}
 		}()
 		return "", ctx.Err()
+	}
+}
+
+func firstLine(s string) string { s, _, _ = strings.Cut(s, "\n"); return s }
+
+// Rest replaces a conversation that has grown long, between requests.
+func (m *cliMind) Rest() {
+	m.mu.Lock()
+	p, long := m.proc, m.size > tooLong
+	if long {
+		m.proc, m.size, m.carry = nil, 0, true
+	}
+	m.mu.Unlock()
+	if long && p != nil {
+		go p.kill()
+		go m.running()
 	}
 }
 

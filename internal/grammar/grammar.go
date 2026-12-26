@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"swoop/internal/speech"
 )
 
 // Command is something to do at once. Exactly one of Code and Action is set.
@@ -66,8 +68,25 @@ var (
 	polite = map[string]bool{"please": true, "okay": true, "ok": true, "now": true, "hey": true, "can": false}
 )
 
+// misheardUndo is how "undo that" often comes out.
+var misheardUndo = regexp.MustCompile(`^(?:and|on|under|un|an) do( that| it|)$`)
+
+// lead is what people say before a command, or what the recogniser makes of "cursor".
+var lead = regexp.MustCompile(`^(?:(?:can|could|would|will) you|let us|let s|i want to|i want you to|claude|cursor|curser|just|and|then|so|uh|um|now|yeah|yes|no|alright|please|okay|ok|hey) `)
+
 func normal(s string) string {
-	ws := strings.Fields(split.ReplaceAllString(strings.ToLower(s), " "))
+	if raw := strings.TrimSpace(split.ReplaceAllString(strings.ToLower(s), " ")); misheardUndo.MatchString(raw) {
+		return misheardUndo.ReplaceAllString(raw, "undo$1")
+	}
+	s = strings.Join(strings.Fields(split.ReplaceAllString(speech.Clean(s), " ")), " ")
+	for {
+		t := lead.ReplaceAllString(s, "")
+		if t == s || t == "run it" {
+			break
+		}
+		s = t
+	}
+	ws := strings.Fields(s)
 	for len(ws) > 1 && polite[ws[0]] {
 		ws = ws[1:]
 	}
@@ -79,7 +98,7 @@ func normal(s string) string {
 
 // phrases map to editor commands of the same meaning.
 var phrases = map[string]string{
-	"undo": "undo", "undo that": "undo", "redo": "redo", "redo that": "redo",
+	"undo": "undo", "undo that": "undo", "undo it": "undo", "revert": "undo", "revert it": "undo", "revert it back": "undo", "revert that": "undo", "scratch that": "undo", "take that back": "undo", "redo": "redo", "redo that": "redo",
 	"save": "save", "save file": "save", "save the file": "save", "save it": "save", "save this": "save", "save all": "save_all", "save everything": "save_all",
 	"format": "format", "format file": "format", "format the file": "format", "format document": "format", "format this": "format",
 	"comment": "comment", "comment line": "comment", "comment this": "comment", "comment that": "comment", "uncomment": "comment", "uncomment this": "comment", "toggle comment": "comment",
@@ -87,12 +106,12 @@ var phrases = map[string]string{
 	"select all": "select_all", "select line": "select_line", "select this line": "select_line", "select more": "select_more", "select less": "select_less", "select word": "select_more", "select next": "next_match",
 	"delete line": "delete_line", "delete this line": "delete_line", "delete the line": "delete_line", "duplicate line": "duplicate_line", "duplicate this line": "duplicate_line",
 	"move line up": "move_line_up", "move line down": "move_line_down", "indent": "indent", "outdent": "outdent", "unindent": "outdent", "dedent": "outdent",
-	"new line": "line_below", "next line": "line_below", "line below": "line_below", "new line below": "line_below", "line above": "line_above", "new line above": "line_above", "join lines": "join_lines",
+	"new line": "line_below", "go to new line": "line_below", "go to next line": "line_below", "add new line": "line_below", "insert new line": "line_below", "enter": "line_below", "comment out": "comment", "comment this line": "comment", "comment it out": "comment", "comment this out": "comment", "comment out this line": "comment", "next line": "line_below", "line below": "line_below", "new line below": "line_below", "line above": "line_above", "new line above": "line_above", "join lines": "join_lines",
 	"suggest": "suggest", "show suggestions": "suggest", "accept": "accept", "accept that": "accept", "accept suggestion": "accept_inline", "next suggestion": "next_suggestion", "previous suggestion": "previous_suggestion", "dismiss": "dismiss",
 	"go to definition": "definition", "definition": "definition", "show definition": "definition", "go to implementation": "implementation", "find references": "references", "show references": "references",
 	"quick fix": "quick_fix", "fix this": "quick_fix", "organize imports": "organize_imports", "next problem": "next_problem", "next error": "next_problem", "show problems": "problems", "hover": "hover", "what is this": "hover",
 	"go back": "back", "go forward": "forward", "next tab": "next_tab", "previous tab": "previous_tab", "last tab": "previous_tab", "close tab": "close_tab", "close this tab": "close_tab", "close file": "close_tab", "close this file": "close_tab", "reopen tab": "reopen_tab", "new file": "new_file",
-	"split editor": "split", "split": "split", "other side": "other_group", "show files": "explorer", "file explorer": "explorer", "explorer": "explorer", "toggle sidebar": "sidebar", "hide sidebar": "sidebar", "source control": "source_control",
+	"split editor": "split", "split": "split", "other side": "other_group", "show files": "explorer", "file explorer": "explorer", "explorer": "explorer", "toggle sidebar": "sidebar", "hide sidebar": "sidebar", "close sidebar": "sidebar", "close file explorer": "sidebar", "hide file explorer": "sidebar", "minimize file explorer": "sidebar", "close explorer": "sidebar", "hide explorer": "sidebar", "open file explorer": "explorer", "open file explorers": "explorer", "open explorer": "explorer", "show explorer": "explorer", "source control": "source_control",
 	"terminal": "terminal", "show terminal": "terminal", "open terminal": "terminal", "open the terminal": "terminal", "hide terminal": "terminal", "back to editor": "focus_editor", "focus editor": "focus_editor",
 	"start of line": "line_start", "beginning of line": "line_start", "end of line": "line_end", "go to end of line": "line_end", "go to start of line": "line_start",
 	"top of file": "file_start", "go to top": "file_start", "go to the top": "file_start", "start of file": "file_start", "bottom of file": "file_end", "end of file": "file_end", "go to bottom": "file_end", "go to the bottom": "file_end", "go to the end": "file_end",
@@ -102,9 +121,48 @@ var phrases = map[string]string{
 	"page up": "page_up", "page down": "page_down", "scroll up": "page_up", "scroll down": "page_down",
 }
 
+// loose has the phrases without their small words, so "format the document" and "go to a
+// new line" need no entries of their own.
+var loose = func() map[string]string {
+	m := map[string]string{}
+	for k, v := range phrases {
+		m[tight(k)] = v
+	}
+	return m
+}()
+
+func tight(s string) string {
+	var out []string
+	for _, w := range strings.Fields(s) {
+		if w != "the" && w != "a" && w != "an" && w != "my" {
+			out = append(out, w)
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+// Whole reports that this is a complete command that nothing longer starts with, so it
+// can be acted on without waiting for more.
+func Whole(said string, editor bool) bool {
+	s := tight(normal(said))
+	return editor && loose[s] != "" && !open[s]
+}
+
+// open holds phrases that may still go on: "save" before "save all", "delete line" before "ten".
+var open = func() map[string]bool {
+	m := map[string]bool{"select line": true, "delete line": true, "copy": true, "cut": true, "comment": true, "uncomment": true, "comment out": true, "accept": true, "debug": true, "terminal": true, "enter": true}
+	for k := range loose {
+		for i := strings.LastIndex(k, " "); i > 0; i = strings.LastIndex(k[:i], " ") {
+			m[k[:i]] = true
+		}
+	}
+	return m
+}()
+
 var (
 	gotoLine = regexp.MustCompile(`^(?:go to |goto |jump to )?line (?:number )?(\d+)$`)
-	lines    = regexp.MustCompile(`^(select|delete|copy|comment) lines? (\d+)(?: (?:to|through|till|until) (?:line )?(\d+))?$`)
+	lines    = regexp.MustCompile(`^(select|delete|remove|copy|comment|comment out|uncomment) lines? (?:number )?(\d+)(?: (?:to|through|till|until) (?:line )?(\d+))?$`)
+	linesEnd = regexp.MustCompile(`^(lines? (?:number )?\d+(?: (?:to|through|till|until) (?:line )?\d+)?) (select|delete|remove|copy|comment|commented|uncomment)(?: (?:out|it|them|that))?$`)
 	motion   = regexp.MustCompile(`^(?:go |move |cursor )?(up|down|left|right)(?: (\d+))?(?: (lines?|words?|characters?))?$`)
 	space    = regexp.MustCompile(`^(?:go to |switch to )?workspace (\d+)$`)
 	press    = regexp.MustCompile(`^(?:press|hit) (enter|return|escape|tab|space|backspace|delete)$`)
@@ -126,7 +184,10 @@ func Match(said string, editor bool) (Command, bool) {
 	num := func(x string) int { n, _ := strconv.Atoi(x); return n }
 	if editor {
 		ed := func(say string, req map[string]any) (Command, bool) { return Command{Code: req, Say: say}, true }
-		if name := phrases[s]; name != "" {
+		if m := linesEnd.FindStringSubmatch(s); m != nil { // "line 54 to 56, comment out"
+			s = strings.TrimSuffix(m[2], "ed") + " " + m[1]
+		}
+		if name := loose[tight(s)]; name != "" {
 			return ed(s, map[string]any{"op": "command", "name": name})
 		}
 		if s == "run it" || s == "yes run it" {
@@ -143,12 +204,16 @@ func Match(said string, editor bool) (Command, bool) {
 			if b < a {
 				return Command{}, false
 			}
-			if m[1] == "delete" {
+			verb := map[string]string{"remove": "delete", "comment out": "comment", "uncomment": "comment"}[m[1]]
+			if verb == "" {
+				verb = m[1]
+			}
+			if verb == "delete" {
 				return ed(s, map[string]any{"op": "edit", "from": a, "to": b, "text": ""})
 			}
 			req := map[string]any{"op": "select", "from": a, "to": b}
-			if m[1] != "select" {
-				req["then"] = m[1]
+			if verb != "select" {
+				req["then"] = verb
 			}
 			return ed(s, req)
 		}

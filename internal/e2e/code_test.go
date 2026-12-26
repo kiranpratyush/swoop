@@ -25,7 +25,7 @@ public class UserService {
 `
 
 // editor opens a private VS Code with the extension on a small project.
-func editor(t *testing.T) (*world, string) {
+func editor(t *testing.T, with ...string) (*world, string) {
 	const bin = "/usr/share/code/code"
 	if _, err := os.Stat(bin); err != nil {
 		t.Skip("VS Code is not installed")
@@ -37,11 +37,17 @@ func editor(t *testing.T) (*world, string) {
 	os.WriteFile(proj+"/src/UserService.java", []byte(javaFile), 0o600)
 	os.WriteFile(proj+"/.env", []byte("API_KEY=verysecret\n"), 0o600)
 	os.WriteFile(proj+"/notes.txt", []byte("one\ntwo\nthree\n"), 0o600)
+	os.WriteFile(proj+"/go.mod", []byte("module demo\n\ngo 1.22\n"), 0o600)
+	os.WriteFile(proj+"/main.go", []byte("package main\n\nimport (\n\t\"errors\"\n\t\"fmt\"\n)\n\nfunc load() error { return errors.New(\"x\") }\n\nfunc main() {\n\tuserName := \"ada\"\n\terr := load()\n\n}\n\nvar _ = fmt.Sprint\n"), 0o600)
 	os.MkdirAll(dir+"/data/User", 0o700)
-	os.WriteFile(dir+"/data/User/settings.json", []byte(`{"workbench.startupEditor":"none","security.workspace.trust.enabled":false,"telemetry.telemetryLevel":"off","update.mode":"none","chat.disableAIFeatures":true}`), 0o600)
+	os.MkdirAll(dir+"/ext", 0o700)
+	for _, e := range with { // the user's own copies, read only in effect: settings live in dir
+		os.Symlink(e, filepath.Join(dir, "ext", filepath.Base(e)))
+	}
+	os.WriteFile(dir+"/data/User/settings.json", []byte(`{"workbench.startupEditor":"none","security.workspace.trust.enabled":false,"telemetry.telemetryLevel":"off","update.mode":"none","chat.disableAIFeatures":true,"go.toolsManagement.checkForUpdates":"off","go.toolsManagement.autoUpdate":false,"go.survey.prompt":false,"go.showWelcome":false,"extensions.autoUpdate":false,"extensions.autoCheckUpdates":false,"editor.formatOnSave":false}`), 0o600)
 	ext, _ := filepath.Abs("../../vscode")
 	w.start(bin, "--user-data-dir="+dir+"/data", "--extensions-dir="+dir+"/ext", "--extensionDevelopmentPath="+ext, "--ozone-platform=wayland",
-		"--disable-gpu", "--no-sandbox", "--disable-extensions-except=x", "--skip-welcome", "--password-store=basic", proj)
+		"--disable-gpu", "--no-sandbox", "--skip-welcome", "--password-store=basic", proj)
 	w.until("the bridge", func() bool { m, _ := filepath.Glob(dir + "/swoop-code/*.sock"); return len(m) > 0 })
 	return w, proj
 }
@@ -135,7 +141,7 @@ func TestLiveDictation(t *testing.T) {
 		"public static with mainstream arcs (The other recogniser heard: \"public static void mainstream args\")",
 		"rename max retries to retry limit and save the file",
 	} {
-		w.swoop("-via", "claude", "-brain", "claude-opus-5-6", say)
+		w.swoop("-via", "claude", "-brain", "claude-sonnet-5-6", say)
 	}
 	b, _ := os.ReadFile(proj + "/src/UserService.java")
 	got := string(b)

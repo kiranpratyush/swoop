@@ -73,8 +73,15 @@ func (f *Refiner) load(words []string) (*sherpa.OfflineRecognizer, error) {
 
 // Hear transcribes one utterance.
 func (f *Refiner) Hear(samples []float32) string {
+	return f.hear(samples, func() bool { return false })
+}
+
+func (f *Refiner) hear(samples []float32, stale func() bool) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if stale() {
+		return ""
+	}
 	s := sherpa.NewOfflineStream(f.r)
 	defer sherpa.DeleteOfflineStream(s)
 	s.AcceptWaveform(rate, samples)
@@ -140,7 +147,7 @@ func mostlyIn(want, have []string) bool {
 }
 
 // base is what programmers say that ordinary speech models mishear.
-var base = strings.Split("public static void main,string args,for int i,i plus plus,private,protected,async function,await,const,boolean,nil,null,args,struct,enum,"+
+var base = strings.Split("fmt,fmt dot println,fmt dot printf,sprintf,errorf,if err not nil,open paren,close paren,colon equals,new line,cursor,snake case,camel case,public static void main,string args,for int i,i plus plus,private,protected,async function,await,const,boolean,nil,null,args,struct,enum,"+
 	"interface,extends,implements,try catch,import,return,else if,elif,def init,self dot,dot java,dot py,dot go,dot ts,dot js,dot json,go to line,delete lines,"+
 	"rename,define a class,constructor,array list,hash map,println,parse,config,boilerplate,refactor,breakpoint,debug,git commit,git status,npm,localhost,workspace,Omarchy,Hyprland,Brave,Spotify,VS Code", ",")
 
@@ -176,8 +183,20 @@ func unfinished(s string) bool {
 	if len(ws) == 0 {
 		return false
 	}
-	return dangling[ws[len(ws)-1]]
+	last, before := ws[len(ws)-1], ""
+	if len(ws) > 1 {
+		before = ws[len(ws)-2]
+	}
+	switch last {
+	case "line", "lines": // "go to line", but not "print line" or "new line"
+		return beforeLine[before]
+	case "that": // "write a function that", but not "undo that"
+		return len(ws) > 3
+	}
+	return dangling[last]
 }
+
+var beforeLine = map[string]bool{"to": true, "at": true, "from": true, "select": true, "delete": true, "remove": true, "copy": true, "comment": true, "and": true}
 
 var dangling = func() map[string]bool {
 	m := map[string]bool{}

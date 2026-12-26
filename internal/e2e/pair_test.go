@@ -72,7 +72,7 @@ func TestPlannerRescuesStuckHands(t *testing.T) {
 	w := paired(t, []reply{{text: "SIMPLE"}, {text: "PLAN: Click Submit instead."}, {text: "DONE: Finished."}},
 		nothing, nothing, nothing, nothing, nothing, reply{text: "done"})
 	w.swoop("do it")
-	if len(w.asked) < 2 || !strings.HasPrefix(said(w.asked[1]), "STUCK") {
+	if len(w.asked) < 2 || !strings.Contains(said(w.asked[1]), "STUCK") {
 		t.Fatalf("planner was asked %d times", len(w.asked))
 	}
 	found := false
@@ -108,6 +108,39 @@ func TestHandsAskPlanner(t *testing.T) {
 	}
 }
 
+// A hint helps the hands but costs no final check.
+func TestHintNeedsNoReview(t *testing.T) {
+	w := paired(t, []reply{{text: "HINT: They mean the Submit button."}},
+		reply{calls: []call{{name: "left_click", input: entry, delay: 400 * time.Millisecond}}},
+		reply{calls: []call{{name: "left_click", input: submit}}}, reply{text: "Sent."})
+	out, _ := w.swoop("the other one")
+	if len(w.asked) != 1 || !strings.Contains(out, "\nSent.\n") || !strings.Contains(said(w.requests()[1]), "Planner: They mean the Submit button.") {
+		t.Errorf("planner asked %d times", len(w.asked))
+	}
+}
+
+// If the planner knows the answer, nobody waits for the hands.
+func TestPlannerAnswersFirst(t *testing.T) {
+	w := paired(t, []reply{{text: "ANSWER: It is Tuesday."}}, reply{hang: true, calls: []call{}}, reply{text: "ok"})
+	out, _ := w.swoop("which day is it")
+	if !strings.Contains(out, "\nIt is Tuesday.\n") {
+		t.Error("no answer")
+	}
+}
+
+// Only trouble brings in the most expensive model, and it is told what this is about.
+func TestSeniorOnlyWhenStuck(t *testing.T) {
+	nothing := reply{calls: []call{{name: "mouse_move", input: `{"coordinate":[900,600]}`}}, after: 60 * time.Millisecond}
+	w := paired(t, []reply{{text: "HINT: x"}, {text: "PLAN: Click Submit instead."}, {text: "DONE: Finished."}},
+		nothing, nothing, nothing, nothing, nothing, reply{text: "done"})
+	w.swoop("do it")
+	if len(w.asked) != 3 || !strings.Contains(w.asked[0].Model, "sonnet") || !strings.Contains(w.asked[1].Model, "opus") || !strings.Contains(w.asked[2].Model, "sonnet") || !strings.Contains(said(w.asked[1]), "The user asked: do it") {
+		for _, q := range w.asked {
+			t.Error(q.Model, said(q)[:60])
+		}
+	}
+}
+
 // Without a planner (limit reached, offline) everything still works.
 func TestPlannerFailureIsHarmless(t *testing.T) {
 	w := paired(t, []reply{{text: ""}},
@@ -122,7 +155,7 @@ func TestRedirectAndStopDuringReview(t *testing.T) {
 		[]reply{{text: "PLAN: x"}, {hang: true, calls: []call{}}, {text: "PLAN: y"}, {hang: true, calls: []call{}}},
 		reply{calls: []call{{name: "left_click", input: entry, delay: 300 * time.Millisecond}}}, reply{text: "one"},
 		reply{calls: []call{{name: "type", input: `{"text":"b"}`, delay: 300 * time.Millisecond}, {name: "left_click", input: submit}}}, reply{text: "two"})
-	out, in := w.session("-via", "api", "-voice=false")
+	out, in := w.session("-via", "api", "-voice=false", "-brain", w.brain())
 	asked := func() int { w.mu.Lock(); defer w.mu.Unlock(); return len(w.asked) }
 	io.WriteString(in, "first\n")
 	w.until("review", func() bool { return asked() == 2 })

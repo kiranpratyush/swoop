@@ -124,7 +124,10 @@ type Listener struct {
 	Second     *Refiner // may be nil
 	// Echo reports whether swoop itself is speaking. Whatever is heard then is
 	// probably our own voice, so only "stop" gets through.
-	Echo  func() bool
+	Echo func() bool
+	// Whole reports that a sentence needs nothing more, so there is no point in waiting
+	// out the pause. May be nil.
+	Whole func(string) bool
 	Muted atomic.Bool
 }
 
@@ -136,6 +139,7 @@ func (l *Listener) Listen(audio io.Reader, out func(Event)) error {
 	raw := make([]byte, frame*2)
 	buf := make([]float32, frame)
 	var (
+		asked    atomic.Int64
 		room     noiseFloor
 		quiet    time.Duration
 		text     string
@@ -147,6 +151,8 @@ func (l *Listener) Listen(audio io.Reader, out func(Event)) error {
 		all      []float32     // the utterance so far, for the second model
 		second   chan string   // its answer, asked for as soon as speech pauses
 		better   string
+		whole    bool      // better is a whole command
+		flushed  bool      // the streaming models have already been given this pause
 		preroll  []float32 // the moment before speech, so its first sound is not cut off
 	)
 	const step = 20 * time.Millisecond
@@ -174,7 +180,7 @@ func (l *Listener) Listen(audio io.Reader, out func(Event)) error {
 		sherpa.DeleteOnlineStream(ks)
 		s, ks = sherpa.NewOnlineStream(l.Rec.r), sherpa.NewKeywordStream(l.Rec.stop)
 		text, speaking, echo, stopped, quiet, length, newest = "", false, false, false, 0, 0, 0
-		all, second, better = nil, nil, ""
+		all, second, better, whole, flushed = nil, nil, "", false, false
 	}
 	for {
 		if _, err := io.ReadFull(audio, raw); err != nil {
@@ -199,7 +205,7 @@ func (l *Listener) Listen(audio io.Reader, out func(Event)) error {
 		loud := level > max(room.update(level)*2.5, 0.004)
 		if loud {
 			quiet, speaking = 0, true
-			second, better = nil, "" // there is more to hear
+			second, better, whole, flushed = nil, "", false, false // there is more to hear
 		} else {
 			quiet += step
 		}
@@ -235,9 +241,30 @@ func (l *Listener) Listen(audio io.Reader, out func(Event)) error {
 		// The second model works through the pause that ends a sentence, so it adds no wait.
 		if l.Second != nil && second == nil && better == "" && quiet >= 160*time.Millisecond && quiet-step < 160*time.Millisecond && len(all) > 0 && !echo {
 			second = make(chan string, 1)
-			go func(out chan<- string, samples []float32) { out <- l.Second.Hear(samples) }(second, slices.Clone(all))
+			turn := asked.Add(1)
+			go func(out chan<- string, samples []float32) {
+				// Someone who hesitates asks several times over; only the last one counts.
+				out <- l.Second.hear(samples, func() bool { return asked.Load() != turn })
+			}(second, slices.Clone(all))
 		}
-		ended := quiet >= l.EndSilence
+		if second != nil {
+			select {
+			case better = <-second:
+				second = nil
+				whole = l.Whole != nil && l.Whole(better)
+			default:
+			}
+		}
+		// The streaming models lag by their lookahead. Silence pushes the last words out,
+		// and an early dose of it does no harm if the sentence goes on after all.
+		if !flushed && quiet >= 200*time.Millisecond {
+			flushed = true
+			pad := make([]float32, rate*6/10)
+			spot(pad)
+			s.AcceptWaveform(rate, pad)
+			decode()
+		}
+		ended := quiet >= l.EndSilence || whole && quiet >= 240*time.Millisecond
 		if ended && second != nil {
 			select {
 			case better = <-second:
@@ -245,7 +272,7 @@ func (l *Listener) Listen(audio io.Reader, out func(Event)) error {
 			}
 			second = nil
 		}
-		if ended && quiet < l.EndSilence+600*time.Millisecond && unfinished(better) {
+		if ended && !whole && quiet < l.EndSilence+600*time.Millisecond && unfinished(better) {
 			continue
 		}
 		// The backstop for noisy rooms, where the level never drops.
@@ -255,11 +282,11 @@ func (l *Listener) Listen(audio io.Reader, out func(Event)) error {
 		}
 		t0 := time.Now()
 		if ended {
-			// Push the last words through both models' lookahead instead of waiting for
-			// real silence to do it.
-			pad := make([]float32, rate*6/10)
-			spot(pad)
-			s.AcceptWaveform(rate, pad)
+			if !flushed {
+				pad := make([]float32, rate*6/10)
+				spot(pad)
+				s.AcceptWaveform(rate, pad)
+			}
 			s.InputFinished()
 			decode()
 		}

@@ -126,3 +126,45 @@ func start(name string, args ...string) error {
 	go c.Wait()
 	return nil
 }
+
+var nicknames = map[string]string{"vscode": "code", "visualstudiocode": "code", "vs": "code", "bravebrowser": "brave", "googlechrome": "chrome", "filemanager": "folio", "files": "folio"}
+
+func bare(s string) string {
+	s = strings.ToLower(s)
+	s = s[strings.LastIndex(s, ".")+1:]
+	s = strings.Map(func(r rune) rune {
+		if r == ' ' || r == '-' || r == '_' {
+			return -1
+		}
+		return r
+	}, s)
+	if n := nicknames[s]; n != "" {
+		s = n
+	}
+	if t := strings.TrimSuffix(s, "browser"); t != "" {
+		s = t
+	}
+	return s
+}
+
+// Called finds what the user means by an app's name: a window that is open, by id, or
+// else an installed app to launch. Only a full match counts.
+func (d *Desktop) Called(name string) (window, app string) {
+	want := bare(name)
+	if want == "" {
+		return "", ""
+	}
+	if ws, err := d.hypr.Windows(); err == nil {
+		for _, w := range ws { // most recently used first
+			if bare(w.Class) == want {
+				return w.Address, ""
+			}
+		}
+	}
+	for _, a := range installed() {
+		if bare(a.id) == want || bare(a.name) == want {
+			return "", a.id
+		}
+	}
+	return "", ""
+}

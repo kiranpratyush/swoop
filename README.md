@@ -7,7 +7,7 @@ A low-latency, voice-first computer-use agent for Hyprland, inspired by OpenAI's
     go build -o swoop .
     ./swoop                 # listen, act, answer in a panel at the side; typing works too
     ./swoop --dry-run       # the same, but only prints the actions
-    ./swoop -brain=off      # the fast model alone, without Opus planning alongside
+    ./swoop -brain=off      # the fast model alone, without a planner alongside
     ./swoop stop            # bind to a key: halt
     ./swoop mute            # bind to a key: microphone on/off
     ./swoop mics            # microphones and their levels; add a name to choose one
@@ -21,15 +21,34 @@ For web pages, switch on remote debugging once at `brave://inspect/#remote-debug
     microphone -> stop-word spotter --------------------------> halt
                -> streaming recogniser -> second recogniser --> fixed phrase? done in milliseconds
                                                               \-> hands (Haiku) act at once
-                                                              \-> planner (Opus) thinks alongside
+                                                              \-> planner (Sonnet) thinks alongside
     side panel <- reply                 what changed, as text or a screenshot <- actions
 
-- **Two models, no waiting.** Haiku starts on every request immediately. Unmistakably direct commands ("open Spotify", "go to line 40") never reach Opus, which is most of the cost. Anything else goes to Opus at the same moment: if it is simple after all, Opus steps aside in about a second; otherwise its plan rides along with Haiku's next look, and it checks the result before you get an answer. Haiku can also ask Opus for advice mid-task, and Opus is called in when Haiku gets nowhere.
+- **As little model as possible.** Each request stops at the first step that can handle it:
+  1. fixed phrases, spoken code, and apps called by name: no model, milliseconds;
+  2. *habits*: a request that a model carried out twice in the same way, with steps that are safe to repeat, is replayed without one. Say "no" or "undo" right after and it is forgotten. They are in `~/.local/state/swoop/habits.json`;
+  3. Haiku alone, for direct commands. It can ask for advice while it works;
+  4. Haiku with Sonnet beside it, for the rest. Haiku starts at once and never waits. Sonnet either steps aside, gives a one-line hint, answers outright (which cancels Haiku), or plans the work and checks the result;
+  5. Opus, only when no progress is being made or a result was sent back twice.
+- **Filler is ignored.** "Okay" and "wow" neither start work nor interrupt it, unless swoop just asked a question.
 - **Apps over pixels.** VS Code and the browser describe themselves in text and take exact commands, so no screenshot is sent. Windows, workspaces and monitors go through Hyprland's socket, and system settings through an allowlisted part of the `omarchy` command. Everything else is mouse, keyboard and screenshots.
 - **Speech stays local.** A streaming model shows words as you speak. A second one hears each sentence again, primed with the names in the open file or page. Where they disagree, Claude gets both versions.
 - **Fixed phrases skip the model**: "go to line forty two", "delete lines ten to fifteen", "undo", "save", "run it", "workspace three", "move this window to the other screen". See `internal/grammar`.
 
 ## Coding by voice
+
+Spoken code is turned into text inside VS Code, with names from the open file and the language server, mostly in under 0.1 s and without a model:
+
+| Say | Get |
+| --- | --- |
+| "fmt dot print line hello world" | `fmt.Println("hello world")` |
+| "if error is not nil" | the whole `if err != nil { return err }` |
+| "for i from zero to ten", "for each item in items" | the loop, with the cursor in its body |
+| "function add with a int and b int returning int" | `func add(a int, b int) int { }` |
+| "retry limit colon equals five" | `retryLimit := 5` |
+| "public static void main" (Java) | the whole method |
+
+A grey preview shows the code while you speak, and one "undo" takes a phrase back. If a member does not exist ("fmt dot format"), the list of those that do opens. Go, Python, Java, JavaScript and TypeScript are supported. What does not clearly read as code goes to Claude. "Start dictation" treats everything as code, new names included; begin with "Claude" for anything else, and end with "stop dictation". The parser is `vscode/dictate.js`.
 
 With VS Code focused you can dictate code ("public static void main"), navigate ("go to the greet method"), edit ("make max retries five"), create, find, search and rename, use the clipboard and suggestions, debug, and run commands in the terminal. Commands that can destroy or publish something are only typed in; say "run it" to run them.
 
@@ -41,7 +60,7 @@ With VS Code focused you can dictate code ("public static void main"), navigate 
 | `internal/agent` | the models (`Hands`, `Mind`) and the desktop (`World`) behind it |
 | `internal/apps` | programs driven through their own interface: `code`, `browser` |
 | `internal/ui` | the panel and pointer; a new system needs one new `Screen` |
-| `internal/voice`, `internal/grammar` | hearing, and commands that need no model |
+| `internal/voice`, `speech`, `grammar` | hearing, and commands that need no model |
 | `internal/wl`, `screen`, `input`, `hypr` | Wayland and Hyprland, in pure Go |
 | `vscode` | the bridge extension |
 
