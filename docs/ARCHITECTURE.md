@@ -666,9 +666,11 @@ flowchart LR
 - **List of shapes** ([`scene.go`](../internal/studio/scene.go)): boxes, lines, texts and pictures with their places. It is the middle of everything. Each kind of file has its own small writer, and all of them read the same list. This idea, *one description in the middle, several outputs*, is useful in many programs.
 - **`.pptx`** is nothing mysterious: it is a ZIP file full of XML text files. Rename one to `.zip` and look inside.
 
+**Whose design?** PowerPoint keeps a design on three levels: the *theme* has colours and fonts, the *master* what all slides share, and a *layout* the places for title and text. A slide should hold only what it says, because whatever it says itself wins over the levels above. swoop writes its decks that way ([`scheme.go`](../internal/studio/scheme.go) turns each colour into a reference to the theme), so you can apply another template later. And `make` can be given a `template`: [`template.go`](../internal/studio/template.go) picks the fitting layout for each slide and fills its places. [This postmortem](COMPANY-TEMPLATES.md) tells how we learned that.
+
 The studio knows nothing of models or desktops, so it also works alone: `swoop make` for people and scripts, and `swoop mcp` ([`serve.go`](../internal/tool/serve.go)) for other agents. MCP is a common way for agents to use tools of other programs: lines of JSON, in and out.
 
-**Drawing by hand** is the tool `draw`. The model describes lines as SVG, a text format for drawings, or picks a photo, of which swoop finds the outlines. The mouse then moves along the lines with the button pressed. As it is just mouse movement, it works in Paint, on a whiteboard, or in a drawing game.
+**Drawing by hand** is the tool `draw`. The model describes lines as SVG, a text format for drawings, or picks a picture, and [`trace.go`](../internal/studio/trace.go) finds the lines: it looks for places where brightness or colour changes suddenly, first in a blurred copy, which gives whole contours, then in the sharp one, for the details. Long, clear lines near the middle come first, until the time is used up. The mouse then moves along the lines with the button pressed. As it is just mouse movement, it works in Paint, on a whiteboard, or in a drawing game.
 
 ## 14. Being fast, cheap and safe
 
