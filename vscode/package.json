@@ -1,0 +1,14 @@
+{
+  "name": "swoop-bridge",
+  "displayName": "swoop bridge",
+  "description": "Lets swoop read and edit the open project directly instead of through the screen.",
+  "version": "0.1.0",
+  "publisher": "local",
+  "license": "MIT",
+  "engines": { "vscode": "^1.90.0" },
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "extensionKind": ["workspace"],
+  "contributes": {},
+  "capabilities": { "untrustedWorkspaces": { "supported": false } }
+}

@@ -1,0 +1,187 @@
+package agent
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/anthropics/anthropic-sdk-go/v2"
+
+	"swoop/internal/loop"
+)
+
+type cliMind struct {
+	model, effort, prompt, dir string
+	turn                       chan struct{} // held while a question is being answered
+
+	mu   sync.Mutex
+	proc *cliProc
+}
+
+func NewCLIMind(model, effort, prompt string) (loop.Mind, error) {
+	if _, err := exec.LookPath("claude"); err != nil {
+		return nil, errors.New("the claude CLI is not installed")
+	}
+	dir, err := os.MkdirTemp(os.Getenv("XDG_RUNTIME_DIR"), "swoop-")
+	if err != nil {
+		return nil, err
+	}
+	return &cliMind{model: model, effort: effort, prompt: prompt, dir: dir, turn: make(chan struct{}, 1)}, nil
+}
+
+func (m *cliMind) Warm(context.Context) error {
+	_, err := m.running()
+	return err
+}
+
+func (m *cliMind) running() (*cliProc, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.proc == nil {
+		p, err := startCLI(m.dir, m.model, m.effort, m.prompt)
+		if err != nil {
+			return nil, err
+		}
+		m.proc = p
+	}
+	return m.proc, nil
+}
+
+// drop discards a process that can no longer be trusted; the next question starts another.
+func (m *cliMind) drop(p *cliProc) {
+	m.mu.Lock()
+	mine := m.proc == p
+	if mine {
+		m.proc = nil
+	}
+	m.mu.Unlock()
+	if mine {
+		p.kill()
+	}
+}
+
+func (m *cliMind) Close() {
+	m.mu.Lock()
+	p := m.proc
+	m.mu.Unlock()
+	if p != nil {
+		m.drop(p)
+	}
+	os.RemoveAll(m.dir)
+}
+
+func (m *cliMind) Ask(ctx context.Context, question string, jpeg []byte) (string, error) {
+	select {
+	case m.turn <- struct{}{}:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	p, err := m.running()
+	if err == nil {
+		err = p.say(jpeg, question)
+	}
+	if err != nil {
+		if p != nil {
+			m.drop(p)
+		}
+		<-m.turn
+		return "", err
+	}
+	type answer struct {
+		text string
+		err  error
+	}
+	got := make(chan answer, 1)
+	finished := make(chan struct{})
+	go func() { // reads to the end even if nobody is waiting, so answers never shift by one
+		defer func() { <-m.turn }()
+		defer close(finished)
+		for e := range p.events {
+			switch {
+			case e.err != nil:
+				m.drop(p)
+				got <- answer{err: e.err}
+				return
+			case e.Type == "result" && e.IsError:
+				got <- answer{err: fmt.Errorf("claude: %s", clip(e.Result+e.Subtype, 200))}
+				return
+			case e.Type == "result":
+				got <- answer{text: strings.TrimSpace(e.Result)}
+				return
+			}
+		}
+		got <- answer{err: errors.New("the claude CLI exited")}
+	}()
+	select {
+	case a := <-got:
+		return a.text, a.err
+	case <-ctx.Done():
+		p.interrupt()
+		go func() {
+			select {
+			case <-finished:
+			case <-time.After(3 * time.Second):
+				m.drop(p)
+			}
+		}()
+		return "", ctx.Err()
+	}
+}
+
+type apiMind struct {
+	model, effort, prompt string
+	client                anthropic.Client
+	mu                    sync.Mutex
+	msgs                  []anthropic.MessageParam
+}
+
+func NewAPIMind(model, effort, prompt string, client anthropic.Client) loop.Mind {
+	if effort == "" {
+		effort = "low"
+	}
+	return &apiMind{model: model, effort: effort, prompt: prompt, client: client}
+}
+
+func (m *apiMind) Close()                     {}
+func (m *apiMind) Warm(context.Context) error { return nil } // shares the executor's connection
+
+func (m *apiMind) Ask(ctx context.Context, question string, jpeg []byte) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	blocks := []anthropic.ContentBlockParamUnion{anthropic.NewTextBlock(question)}
+	if jpeg != nil {
+		blocks = append(blocks, anthropic.NewImageBlockBase64("image/jpeg", base64.StdEncoding.EncodeToString(jpeg)))
+	}
+	ask := anthropic.NewUserMessage(blocks...)
+	p := anthropic.MessageNewParams{
+		Model: m.model, MaxTokens: 4000,
+		System:       []anthropic.TextBlockParam{{Text: m.prompt}},
+		Messages:     append(m.msgs[:len(m.msgs):len(m.msgs)], ask),
+		CacheControl: anthropic.NewCacheControlEphemeralParam(),
+	}
+	if !strings.Contains(m.model, "haiku") {
+		p.OutputConfig = anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffort(m.effort)}
+	}
+	stream := m.client.Messages.NewStreaming(ctx, p)
+	defer stream.Close()
+	msg := &anthropic.Message{}
+	for stream.Next() {
+		if err := msg.Accumulate(stream.Current()); err != nil {
+			return "", err
+		}
+	}
+	if err := stream.Err(); err != nil {
+		return "", err
+	}
+	if msg.StopReason == anthropic.StopReasonRefusal || text(msg) == "" {
+		return "", errors.New("the planner gave no answer")
+	}
+	m.msgs = append(p.Messages, msg.ToParam())
+	return strings.TrimSpace(text(msg)), nil
+}

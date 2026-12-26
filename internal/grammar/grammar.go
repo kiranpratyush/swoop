@@ -1,0 +1,199 @@
+// Package grammar recognises short fixed commands and carries them out without asking a
+// model, so they take milliseconds. Only a whole utterance that matches exactly counts;
+// everything else goes to the model.
+package grammar
+
+import (
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// Command is something to do at once. Exactly one of Code and Action is set.
+type Command struct {
+	Code   map[string]any // a request for the editor, valid only while it has focus
+	Action string         // a desktop action, with its input
+	Input  map[string]any
+	Say    string
+}
+
+var units = map[string]int{"zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+	"eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19}
+var tens = map[string]int{"twenty": 20, "thirty": 30, "forty": 40, "fourty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
+
+// numerals turns spoken numbers into digits: "one hundred and five" to "105", and
+// "one oh five" stays apart because nothing says it is one number.
+func numerals(ws []string) []string {
+	var out []string
+	total, cur, open := 0, 0, false
+	last := "" // unit, ten or hundred
+	flush := func() {
+		if open {
+			out = append(out, strconv.Itoa(total+cur))
+		}
+		total, cur, open, last = 0, 0, false, ""
+	}
+	for i, w := range ws {
+		u, isUnit := units[w]
+		t, isTen := tens[w]
+		switch {
+		case isUnit && (!open || last == "ten" && u > 0 && u < 10 || last == "hundred"):
+			cur, open, last = cur+u, true, "unit"
+		case isTen && (!open || last == "hundred"):
+			cur, open, last = cur+t, true, "ten"
+		case w == "hundred" && open && cur < 100:
+			cur, last = cur*100, "hundred"
+		case w == "thousand" && open:
+			total, cur, last = cur*1000, 0, "hundred"
+		case w == "and" && last == "hundred" && i+1 < len(ws) && (units[ws[i+1]] > 0 || tens[ws[i+1]] > 0):
+		case isUnit:
+			flush()
+			cur, open, last = u, true, "unit"
+		case isTen:
+			flush()
+			cur, open, last = t, true, "ten"
+		default:
+			flush()
+			out = append(out, w)
+		}
+	}
+	flush()
+	return out
+}
+
+var (
+	split  = regexp.MustCompile(`[^\p{L}\p{N}]+`)
+	polite = map[string]bool{"please": true, "okay": true, "ok": true, "now": true, "hey": true, "can": false}
+)
+
+func normal(s string) string {
+	ws := strings.Fields(split.ReplaceAllString(strings.ToLower(s), " "))
+	for len(ws) > 1 && polite[ws[0]] {
+		ws = ws[1:]
+	}
+	for len(ws) > 1 && polite[ws[len(ws)-1]] {
+		ws = ws[:len(ws)-1]
+	}
+	return strings.Join(numerals(ws), " ")
+}
+
+// phrases map to editor commands of the same meaning.
+var phrases = map[string]string{
+	"undo": "undo", "undo that": "undo", "redo": "redo", "redo that": "redo",
+	"save": "save", "save file": "save", "save the file": "save", "save it": "save", "save this": "save", "save all": "save_all", "save everything": "save_all",
+	"format": "format", "format file": "format", "format the file": "format", "format document": "format", "format this": "format",
+	"comment": "comment", "comment line": "comment", "comment this": "comment", "comment that": "comment", "uncomment": "comment", "uncomment this": "comment", "toggle comment": "comment",
+	"copy": "copy", "copy that": "copy", "copy this": "copy", "cut": "cut", "cut that": "cut", "cut this": "cut", "paste": "paste", "paste that": "paste", "paste it": "paste",
+	"select all": "select_all", "select line": "select_line", "select this line": "select_line", "select more": "select_more", "select less": "select_less", "select word": "select_more", "select next": "next_match",
+	"delete line": "delete_line", "delete this line": "delete_line", "delete the line": "delete_line", "duplicate line": "duplicate_line", "duplicate this line": "duplicate_line",
+	"move line up": "move_line_up", "move line down": "move_line_down", "indent": "indent", "outdent": "outdent", "unindent": "outdent", "dedent": "outdent",
+	"new line": "line_below", "next line": "line_below", "line below": "line_below", "new line below": "line_below", "line above": "line_above", "new line above": "line_above", "join lines": "join_lines",
+	"suggest": "suggest", "show suggestions": "suggest", "accept": "accept", "accept that": "accept", "accept suggestion": "accept_inline", "next suggestion": "next_suggestion", "previous suggestion": "previous_suggestion", "dismiss": "dismiss",
+	"go to definition": "definition", "definition": "definition", "show definition": "definition", "go to implementation": "implementation", "find references": "references", "show references": "references",
+	"quick fix": "quick_fix", "fix this": "quick_fix", "organize imports": "organize_imports", "next problem": "next_problem", "next error": "next_problem", "show problems": "problems", "hover": "hover", "what is this": "hover",
+	"go back": "back", "go forward": "forward", "next tab": "next_tab", "previous tab": "previous_tab", "last tab": "previous_tab", "close tab": "close_tab", "close this tab": "close_tab", "close file": "close_tab", "close this file": "close_tab", "reopen tab": "reopen_tab", "new file": "new_file",
+	"split editor": "split", "split": "split", "other side": "other_group", "show files": "explorer", "file explorer": "explorer", "explorer": "explorer", "toggle sidebar": "sidebar", "hide sidebar": "sidebar", "source control": "source_control",
+	"terminal": "terminal", "show terminal": "terminal", "open terminal": "terminal", "open the terminal": "terminal", "hide terminal": "terminal", "back to editor": "focus_editor", "focus editor": "focus_editor",
+	"start of line": "line_start", "beginning of line": "line_start", "end of line": "line_end", "go to end of line": "line_end", "go to start of line": "line_start",
+	"top of file": "file_start", "go to top": "file_start", "go to the top": "file_start", "start of file": "file_start", "bottom of file": "file_end", "end of file": "file_end", "go to bottom": "file_end", "go to the bottom": "file_end", "go to the end": "file_end",
+	"delete word": "delete_word", "delete that word": "delete_word", "backspace": "delete_left", "matching bracket": "bracket", "fold all": "fold_all", "unfold all": "unfold_all",
+	"start debugging": "debug", "debug": "debug", "stop debugging": "stop", "toggle breakpoint": "breakpoint", "breakpoint": "breakpoint", "step over": "step_over", "step into": "step_into", "step out": "step_out", "continue debugging": "continue",
+	"run tests": "run_tests", "run the tests": "run_tests", "run all tests": "run_tests", "run this test": "run_test_here", "zoom in": "bigger", "zoom out": "smaller", "zen mode": "zen",
+	"page up": "page_up", "page down": "page_down", "scroll up": "page_up", "scroll down": "page_down",
+}
+
+var (
+	gotoLine = regexp.MustCompile(`^(?:go to |goto |jump to )?line (?:number )?(\d+)$`)
+	lines    = regexp.MustCompile(`^(select|delete|copy|comment) lines? (\d+)(?: (?:to|through|till|until) (?:line )?(\d+))?$`)
+	motion   = regexp.MustCompile(`^(?:go |move |cursor )?(up|down|left|right)(?: (\d+))?(?: (lines?|words?|characters?))?$`)
+	space    = regexp.MustCompile(`^(?:go to |switch to )?workspace (\d+)$`)
+	press    = regexp.MustCompile(`^(?:press|hit) (enter|return|escape|tab|space|backspace|delete)$`)
+	other    = regexp.MustCompile(`^(?:move|send|throw) (?:this|it|this window|the window|window) to (?:the )?(?:other|next|second) (?:monitor|screen|display)$`)
+)
+
+func action(name, say string, in map[string]any) (Command, bool) {
+	if in == nil {
+		in = map[string]any{}
+	}
+	in["action"] = name
+	return Command{Action: name, Input: in, Say: say}, true
+}
+
+// Match finds the command for a whole utterance. editor says whether the code editor
+// has focus, which gives some phrases another meaning.
+func Match(said string, editor bool) (Command, bool) {
+	s := normal(said)
+	num := func(x string) int { n, _ := strconv.Atoi(x); return n }
+	if editor {
+		ed := func(say string, req map[string]any) (Command, bool) { return Command{Code: req, Say: say}, true }
+		if name := phrases[s]; name != "" {
+			return ed(s, map[string]any{"op": "command", "name": name})
+		}
+		if s == "run it" || s == "yes run it" {
+			return ed(s, map[string]any{"op": "confirm"})
+		}
+		if m := gotoLine.FindStringSubmatch(s); m != nil && num(m[1]) > 0 {
+			return ed(s, map[string]any{"op": "goto", "line": num(m[1])})
+		}
+		if m := lines.FindStringSubmatch(s); m != nil && num(m[2]) > 0 {
+			a, b := num(m[2]), num(m[3])
+			if b == 0 {
+				b = a
+			}
+			if b < a {
+				return Command{}, false
+			}
+			if m[1] == "delete" {
+				return ed(s, map[string]any{"op": "edit", "from": a, "to": b, "text": ""})
+			}
+			req := map[string]any{"op": "select", "from": a, "to": b}
+			if m[1] != "select" {
+				req["then"] = m[1]
+			}
+			return ed(s, req)
+		}
+		if m := motion.FindStringSubmatch(s); m != nil {
+			name := m[1]
+			if strings.HasPrefix(m[3], "word") && (name == "left" || name == "right") {
+				name = "word_" + name
+			}
+			return ed(s, map[string]any{"op": "command", "name": name, "count": max(1, num(m[2]))})
+		}
+	}
+	switch s {
+	case "scroll down", "page down":
+		return action("scroll", s, map[string]any{"scroll_direction": "down", "scroll_amount": 6})
+	case "scroll up", "page up":
+		return action("scroll", s, map[string]any{"scroll_direction": "up", "scroll_amount": 6})
+	case "next workspace":
+		return action("workspace", s, map[string]any{"to": "next"})
+	case "previous workspace":
+		return action("workspace", s, map[string]any{"to": "previous"})
+	case "volume up", "louder", "turn it up":
+		return action("omarchy", s, map[string]any{"command": "audio output volume raise"})
+	case "volume down", "quieter", "turn it down":
+		return action("omarchy", s, map[string]any{"command": "audio output volume lower"})
+	case "mute", "unmute", "mute the sound":
+		return action("omarchy", s, map[string]any{"command": "audio output volume mute-toggle"})
+	case "brightness up", "brighter":
+		return action("omarchy", s, map[string]any{"command": "brightness display +10%"})
+	case "brightness down", "dimmer":
+		return action("omarchy", s, map[string]any{"command": "brightness display 10%-"})
+	case "full screen", "fullscreen", "make it full screen":
+		return action("window", s, map[string]any{"op": "fullscreen"})
+	case "maximize", "maximize window", "maximize this":
+		return action("window", s, map[string]any{"op": "maximize"})
+	case "exit full screen", "leave full screen", "restore window":
+		return action("window", s, map[string]any{"op": "restore"})
+	}
+	if m := space.FindStringSubmatch(s); m != nil && num(m[1]) > 0 {
+		return action("workspace", s, map[string]any{"to": m[1]})
+	}
+	if m := press.FindStringSubmatch(s); m != nil {
+		return action("key", s, map[string]any{"text": m[1]})
+	}
+	if other.MatchString(s) {
+		return action("window", s, map[string]any{"op": "to_monitor", "to": "other"})
+	}
+	return Command{}, false
+}

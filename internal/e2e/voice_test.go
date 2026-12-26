@@ -1,0 +1,178 @@
+package e2e
+
+import (
+	"bytes"
+	"encoding/binary"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"swoop/internal/voice"
+)
+
+type safeBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *safeBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *safeBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// recording renders lines of speech, each preceded by a pause, as a 16 kHz wav.
+func recording(t *testing.T, path string, parts ...any) {
+	t.Helper()
+	spk, err := voice.LoadSpeaker()
+	if err != nil {
+		t.Skip(err)
+	}
+	const rate = 16000
+	var out []float32
+	for _, p := range parts {
+		switch p := p.(type) {
+		case time.Duration:
+			out = append(out, make([]float32, int(p.Seconds()*rate))...)
+		case string:
+			in, hz := spk.Synth(p)
+			for i := 0; ; i++ {
+				j := i * hz / rate
+				if j >= len(in) {
+					break
+				}
+				out = append(out, in[j]*0.6)
+			}
+		}
+	}
+	pcm := voice.PCM(out)
+	h := make([]byte, 44)
+	copy(h, "RIFF")
+	copy(h[8:], "WAVEfmt ")
+	binary.LittleEndian.PutUint32(h[40:], uint32(len(pcm)))
+	if err := os.WriteFile(path, append(h, pcm...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// realHome gives swoop the user's speech models and Claude sign-in, nothing else.
+func (w *world) realHome() {
+	w.env = append(w.env, "HOME="+os.Getenv("HOME"))
+}
+
+func (w *world) session(args ...string) (*safeBuffer, io.Writer) {
+	c := exec.Command(bin, args...)
+	c.Env = w.env
+	out := &safeBuffer{}
+	c.Stdout, c.Stderr = out, out
+	in, _ := c.StdinPipe()
+	if err := c.Start(); err != nil {
+		w.t.Fatal(err)
+	}
+	w.t.Cleanup(func() {
+		in.Close()
+		c.Process.Signal(os.Interrupt)
+		time.AfterFunc(3*time.Second, func() { c.Process.Kill() })
+		c.Wait()
+		w.t.Logf("session:\n%s", strings.ReplaceAll(out.String(), "\r\033[K", "\n"))
+	})
+	return out, in
+}
+
+func TestSpokenStopReleasesMouse(t *testing.T) {
+	w := setup(t, reply{hang: true, calls: []call{
+		{name: "mouse_move", input: `{"coordinate":[900,500]}`},
+		{name: "left_mouse_down", input: `{}`},
+	}})
+	w.realHome()
+	wav := filepath.Join(filepath.Dir(w.log), "say.wav")
+	recording(t, wav, 500*time.Millisecond, "Drag the box to the right.", 2500*time.Millisecond, "Okay, stop!", 2*time.Second)
+	out, _ := w.session("-via", "api", "-brain=off", "-mic", wav)
+	w.until("press", func() bool { return len(w.events("press")) == 1 })
+	w.until("release", func() bool { return len(w.events("release")) == 1 })
+	w.until("stopped", func() bool { return strings.Contains(out.String(), "stopped") })
+	if n := len(w.requests()); n != 1 {
+		t.Errorf("%d requests: the stop word was sent to the model", n)
+	}
+}
+
+// The live tests spend real usage on the signed-in Claude account.
+func live(t *testing.T) *world {
+	return liveApp(t, "app.py")
+}
+
+func liveApp(t *testing.T, script string) *world {
+	if os.Getenv("SWOOP_LIVE") == "" {
+		t.Skip("set SWOOP_LIVE=1 to run against the real Claude CLI")
+	}
+	w := setupApp(t, script)
+	w.realHome()
+	// Tests must neither read nor add to what the user has asked for.
+	w.env = append(w.env, "XDG_STATE_HOME="+filepath.Dir(w.log))
+	keep := w.env[:0]
+	for _, e := range w.env {
+		if !strings.HasPrefix(e, "ANTHROPIC_") {
+			keep = append(keep, e)
+		}
+	}
+	w.env = keep
+	return w
+}
+
+func TestLiveTyped(t *testing.T) {
+	w := live(t)
+	w.swoop("-via", "claude", "Type Ada Lovelace into the text field, then press the Submit button.")
+	if s := w.events("submit"); len(s) != 1 || s[0]["text"] != "Ada Lovelace" {
+		t.Errorf("submit events: %v", s)
+	}
+}
+
+func TestLiveSpoken(t *testing.T) {
+	w := live(t)
+	wav := filepath.Join(filepath.Dir(w.log), "say.wav")
+	recording(t, wav, 1500*time.Millisecond, "Type hello world in the text box and click submit.", 20*time.Second)
+	out, _ := w.session("-via", "claude", "-mic", wav, "-trace", w.log+".trace")
+	w.until("submit", func() bool { return len(w.events("submit")) > 0 })
+	// The synthetic voice is sometimes misheard ("Typologo world"); this is about the pipeline.
+	if s, _ := w.events("submit")[0]["text"].(string); !strings.Contains(strings.ToLower(s), "world") {
+		t.Errorf("submitted %q", s)
+	}
+	w.until("reply", func() bool { return strings.Contains(out.String(), "done in") })
+}
+
+func TestLiveRedirect(t *testing.T) {
+	w := live(t)
+	if d := os.Getenv("SWOOP_DEBUG_DIR"); d != "" {
+		w.env = append(w.env, "SWOOP_DEBUG="+filepath.Join(d, filepath.Base(filepath.Dir(w.log))))
+	}
+	out, in := w.session("-via", "claude", "-voice=false")
+	io.WriteString(in, "Use the wait action for 8 seconds, then type apple into the text field and click Submit.\n")
+	w.until("wait to begin", func() bool {
+		return strings.Contains(out.String(), "first token") || len(w.events("press")) > 0 || time.Since(started(w)) > 3*time.Second
+	})
+	io.WriteString(in, "Don't wait any more, and make it banana instead of apple.\n")
+	w.until("submit", func() bool { return len(w.events("submit")) > 0 })
+	if s := w.events("submit"); s[0]["text"] != "banana" {
+		t.Errorf("submit events: %v", s)
+	}
+	w.until("reply", func() bool { return strings.Contains(out.String(), "done in") })
+}
+
+func started(w *world) time.Time {
+	st, err := os.Stat(w.log)
+	if err != nil {
+		return time.Now()
+	}
+	return st.ModTime()
+}

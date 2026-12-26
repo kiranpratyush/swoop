@@ -1,0 +1,233 @@
+package ui
+
+import (
+	"fmt"
+	"image"
+	"sync"
+	"syscall"
+
+	"swoop/internal/wl"
+)
+
+// wayland is a Screen for compositors with layer shell: Hyprland, sway and others.
+type wayland struct {
+	c            *wl.Conn
+	comp, shell  uint32
+	region       uint32 // empty, so every click passes through
+	panel, arrow *layer
+}
+
+// Namespace identifies swoop's surfaces to the compositor.
+const Namespace = "swoop"
+
+func NewWayland() (Screen, error) {
+	c, err := wl.Connect() // its own connection: a drawing fault must not stop the agent
+	if err != nil {
+		return nil, err
+	}
+	w := &wayland{c: c}
+	if w.comp, err = c.Bind("wl_compositor", 4, nil); err == nil {
+		w.shell, err = c.Bind("zwlr_layer_shell_v1", 1, nil)
+	}
+	if err != nil {
+		c.Close()
+		return nil, err
+	}
+	w.region = c.NewID(nil)
+	c.Send(w.comp, 1, nil, w.region)
+	return w, nil
+}
+
+func (w *wayland) Close() { w.c.Close() }
+
+const (
+	top, bottom, left, right = 1, 2, 4, 8
+	margin                   = 14
+)
+
+func (w *wayland) Panel(monitor string, img *image.RGBA) error {
+	if img == nil {
+		w.panel = w.panel.remove()
+		return nil
+	}
+	if w.panel == nil {
+		l, err := w.layer(monitor, top|right, 0)
+		if err != nil {
+			return err
+		}
+		w.panel = l
+	}
+	return w.panel.show(img, margin, margin, 0, 0)
+}
+
+func (w *wayland) Pointer(monitor string, img *image.RGBA, x, y float64) error {
+	if img == nil {
+		w.arrow = w.arrow.remove()
+		return nil
+	}
+	if w.arrow == nil {
+		l, err := w.layer(monitor, top|left, -1)
+		if err != nil {
+			return err
+		}
+		w.arrow = l
+	}
+	l := w.arrow
+	return l.show(img, int(y*float64(l.h))-tip, 0, 0, int(x*float64(l.w))-tip)
+}
+
+// layer is one surface. Its buffers are reused, so moving it allocates nothing.
+type layer struct {
+	own           *wayland
+	surface, role uint32
+	w, h          int // logical size of the monitor
+
+	mu     sync.Mutex
+	ready  chan struct{} // closed by the first configure
+	closed bool
+
+	bufs [3]buffer
+	img  *image.RGBA // what is attached
+}
+
+type buffer struct {
+	id   uint32
+	mem  []byte
+	w, h int
+	busy bool
+}
+
+func (w *wayland) layer(monitor string, anchor, zone int) (*layer, error) {
+	l := &layer{own: w, ready: make(chan struct{})}
+	var out *wl.Output
+	for _, o := range w.c.Outputs {
+		if o.Name == monitor || monitor == "" {
+			out = o
+			break
+		}
+	}
+	if out == nil {
+		return nil, fmt.Errorf("no monitor %q", monitor)
+	}
+	l.w, l.h = out.LogicalSize()
+	l.surface = w.c.NewID(nil)
+	w.c.Send(w.comp, 0, nil, l.surface)
+	first := true
+	l.role = w.c.NewID(func(e *wl.Event) {
+		switch e.Op {
+		case 0:
+			w.c.Send(l.role, 6, nil, e.Uint())
+			if first {
+				first = false
+				close(l.ready)
+			}
+		case 1:
+			l.mu.Lock()
+			l.closed = true
+			l.mu.Unlock()
+		}
+	})
+	w.c.Send(w.shell, 0, nil, l.role, l.surface, out.ID, 3, Namespace) // 3: above everything
+	w.c.Send(l.role, 1, nil, anchor)
+	w.c.Send(l.role, 2, nil, zone)
+	w.c.Send(l.surface, 5, nil, w.region)
+	return l, nil
+}
+
+func (l *layer) remove() *layer {
+	if l != nil {
+		c := l.own.c
+		c.Send(l.role, 7, nil)
+		c.Send(l.surface, 0, nil)
+		for i := range l.bufs {
+			l.bufs[i].free(c)
+		}
+	}
+	return nil
+}
+
+func (b *buffer) free(c *wl.Conn) {
+	if b.id != 0 {
+		c.Send(b.id, 0, nil)
+		syscall.Munmap(b.mem)
+		*b = buffer{}
+	}
+}
+
+func (l *layer) show(img *image.RGBA, mt, mr, mb, ml int) error {
+	c := l.own.c
+	l.mu.Lock()
+	closed := l.closed
+	l.mu.Unlock()
+	if closed {
+		return fmt.Errorf("the compositor closed the surface")
+	}
+	w, h := img.Bounds().Dx(), img.Bounds().Dy()
+	c.Send(l.role, 3, nil, mt, mr, mb, ml)
+	if img == l.img {
+		return c.Send(l.surface, 6, nil)
+	}
+	c.Send(l.role, 0, nil, w, h)
+	if l.img == nil {
+		c.Send(l.surface, 6, nil) // the first commit asks to be configured
+		select {
+		case <-l.ready:
+		case <-c.Done():
+			return c.Err()
+		}
+	}
+	b, err := l.buffer(w, h)
+	if err != nil {
+		return err
+	}
+	for y := range h {
+		src, dst := img.Pix[y*img.Stride:], b.mem[y*w*4:]
+		for x := 0; x < w*4; x += 4 {
+			dst[x], dst[x+1], dst[x+2], dst[x+3] = src[x+2], src[x+1], src[x], src[x+3]
+		}
+	}
+	c.Send(l.surface, 1, nil, b.id, 0, 0)
+	c.Send(l.surface, 2, nil, 0, 0, w, h)
+	l.img = img
+	return c.Send(l.surface, 6, nil)
+}
+
+// buffer finds one the compositor is not reading.
+func (l *layer) buffer(w, h int) (*buffer, error) {
+	c := l.own.c
+	pick := &l.bufs[0]
+	l.mu.Lock()
+	for i := range l.bufs {
+		b := &l.bufs[i]
+		if !b.busy {
+			pick = b
+			if b.w == w && b.h == h {
+				break
+			}
+		}
+	}
+	pick.busy = true
+	l.mu.Unlock()
+	if pick.w == w && pick.h == h {
+		return pick, nil
+	}
+	pick.free(c)
+	fd, mem, err := wl.Memfd(w * h * 4)
+	if err != nil {
+		return nil, err
+	}
+	pool := c.NewID(nil)
+	c.Send(c.Shm, 0, []int{fd}, pool, w*h*4)
+	id := c.NewID(func(*wl.Event) { // release
+		l.mu.Lock()
+		pick.busy = false
+		l.mu.Unlock()
+	})
+	c.Send(pool, 0, nil, id, 0, w, h, w*4, 0)
+	c.Send(pool, 1, nil)
+	syscall.Close(fd)
+	l.mu.Lock()
+	*pick = buffer{id: id, mem: mem, w: w, h: h, busy: true}
+	l.mu.Unlock()
+	return pick, nil
+}

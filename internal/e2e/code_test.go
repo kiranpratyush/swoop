@@ -1,0 +1,117 @@
+package e2e
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"swoop/internal/apps"
+	"swoop/internal/apps/code"
+)
+
+const javaFile = `package demo;
+
+public class UserService {
+    private int maxRetries = 3;
+
+    public String greet(String name) {
+        return "hi " + name;
+    }
+}
+`
+
+// editor opens a private VS Code with the extension on a small project.
+func editor(t *testing.T) (*world, string) {
+	const bin = "/usr/share/code/code"
+	if _, err := os.Stat(bin); err != nil {
+		t.Skip("VS Code is not installed")
+	}
+	w := setupApp(t, "")
+	dir := filepath.Dir(w.log)
+	proj := filepath.Join(dir, "proj")
+	os.MkdirAll(proj+"/src", 0o700)
+	os.WriteFile(proj+"/src/UserService.java", []byte(javaFile), 0o600)
+	os.WriteFile(proj+"/.env", []byte("API_KEY=verysecret\n"), 0o600)
+	os.WriteFile(proj+"/notes.txt", []byte("one\ntwo\nthree\n"), 0o600)
+	os.MkdirAll(dir+"/data/User", 0o700)
+	os.WriteFile(dir+"/data/User/settings.json", []byte(`{"workbench.startupEditor":"none","security.workspace.trust.enabled":false,"telemetry.telemetryLevel":"off","update.mode":"none","chat.disableAIFeatures":true}`), 0o600)
+	ext, _ := filepath.Abs("../../vscode")
+	w.start(bin, "--user-data-dir="+dir+"/data", "--extensions-dir="+dir+"/ext", "--extensionDevelopmentPath="+ext, "--ozone-platform=wayland",
+		"--disable-gpu", "--no-sandbox", "--disable-extensions-except=x", "--skip-welcome", "--password-store=basic", proj)
+	w.until("the bridge", func() bool { m, _ := filepath.Glob(dir + "/swoop-code/*.sock"); return len(m) > 0 })
+	return w, proj
+}
+
+func TestCodeBridge(t *testing.T) {
+	w, proj := editor(t)
+	c := code.New()
+	c.Dir = filepath.Join(filepath.Dir(w.log), "swoop-code")
+	defer c.Close()
+	ctx := context.Background()
+	do := func(in map[string]any) (string, error) {
+		t.Helper()
+		b, _ := json.Marshal(in)
+		t0 := time.Now()
+		s, err := c.Do(ctx, b)
+		t.Logf("%5dms %s -> %.200q %v", time.Since(t0).Milliseconds(), b, s, err)
+		return s, err
+	}
+	must := func(in map[string]any) string {
+		t.Helper()
+		s, err := do(in)
+		if err != nil {
+			t.Error(err)
+		}
+		return s
+	}
+	file := func(p string) string { b, _ := os.ReadFile(filepath.Join(proj, p)); return string(b) }
+
+	must(map[string]any{"op": "open", "path": "user service"})
+	var see string
+	w.until("the editor to describe itself", func() bool { see = c.Describe(ctx, apps.Window{Class: "code"}); return see != "" })
+	t.Log(see)
+	must(map[string]any{"op": "edit", "from_line": 5, "text": "\n    public static void main(String[] args) {\n        System.out.println(\"x\");\n    }"})
+	must(map[string]any{"op": "edit", "from_line": 4, "to_line": 4, "text": "    private int maxRetries = 5;"})
+	must(map[string]any{"op": "goto", "query": "greet"})
+	must(map[string]any{"op": "command", "name": "save"})
+	got := file("src/UserService.java")
+	if !strings.Contains(got, "= 5;\n\n    public static void main(String[] args) {\n        System.out.println(\"x\");\n    }\n\n    public String greet") {
+		t.Errorf("file is now:\n%s", got)
+	}
+	must(map[string]any{"op": "create", "path": "src/model/BinaryTree.java", "text": "class BinaryTree {\n}\n"})
+	if file("src/model/BinaryTree.java") == "" {
+		t.Error("file not created")
+	}
+	must(map[string]any{"op": "insert", "text": "// end"})
+	must(map[string]any{"op": "command", "name": "undo"})
+	for _, bad := range []map[string]any{
+		{"op": "create", "path": "../outside.txt", "text": "x"}, {"op": "create", "path": "/tmp/swoop-outside.txt"}, {"op": "create", "path": "notes.txt"},
+		{"op": "edit", "from_line": 900, "text": "x"}, {"op": "command", "name": "workbench.action.quit"}, {"op": "constructor"},
+	} {
+		if _, err := do(bad); err == nil {
+			t.Errorf("%v was allowed", bad)
+		}
+	}
+	must(map[string]any{"op": "open", "path": ".env"})
+	if s := c.Describe(ctx, apps.Window{Class: "code"}); strings.Contains(s, "verysecret") || !strings.Contains(s, "withheld") {
+		t.Errorf("a secrets file was read out: %q", s)
+	}
+	if s := must(map[string]any{"op": "search", "query": "maxRetries"}); !strings.Contains(s, "UserService.java:4") {
+		t.Errorf("search found %q", s)
+	}
+	if s := must(map[string]any{"op": "terminal", "text": "rm -rf src"}); !strings.Contains(s, "NOT run") {
+		t.Errorf("a destructive command ran: %q", s)
+	}
+	if s := must(map[string]any{"op": "terminal", "text": "echo it-42; false"}); !strings.Contains(s, "it-42") || file("src/UserService.java") == "" {
+		t.Errorf("terminal said %q", s)
+	}
+	if s := must(map[string]any{"op": "terminal", "text": "rm notes.txt"}); !strings.Contains(s, "NOT run") || file("notes.txt") == "" {
+		t.Errorf("a destructive command ran: %q", s)
+	}
+	must(map[string]any{"op": "confirm"})
+	w.until("the confirmed command", func() bool { return file("notes.txt") == "" })
+}
