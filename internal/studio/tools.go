@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"swoop/internal/tool"
 )
@@ -20,8 +21,9 @@ import (
 // program: what is made is a file, shown by whichever program the user has for it.
 type Studio struct {
 	Finder *Finder
-	State  string // where the text of what was made is kept, so that it can be changed
-	Folder string // where files go whose folder is not said
+	State  string   // where the text of what was made is kept, so that it can be changed
+	Folder string   // where files go whose folder is not said
+	Around []string // where else the user may have presentations
 	// Later says that Finish will be called once the work is done.
 	Later bool
 	// Show opens a file in the user's program for it.
@@ -50,6 +52,7 @@ type Shot struct {
 // made is what is remembered of a piece of work.
 type made struct {
 	Text, Look, Sum string
+	Template        string // whose design it has
 	Now             string // where it went on, if it could not stay in the same file
 }
 
@@ -86,7 +89,8 @@ const makeHint = `
   :name: before a point, step, heading, table cell or in a node, as in "- :shield: **Safety**: ..." or A[:database: Orders], sets an icon; the names are those of Lucide, or a plain English word. Give all points of a list one, or none. "! " before a point, heading, row or node, as in "- ! **Safety**: ...", makes that one stand out: at most one a slide, where one matters most.
   ![what it shows] alone finds and places a picture; give 2 to 4 concrete English words, and use them on many slides. ![](id) takes one from pictures, ![](path) a file. "Notes:" begins what the speaker says.
   look sets the style in a few words; always name a design that suits the subject (clean, editorial, bold, technical, playful, minimal, or glow, which is dark and vivid), a colour (name or #hex), dark or light, serif, still, calm or lively (things appear one by one), and a size such as 1080x1350 for a picture.
-  To change what you made, give its file and page with the new text of that slide only (one past the last adds a slide, an empty text removes it), or a new look, or a whole new text. file alone gives you its text.`
+  template: a .pptx or .potx whose design it is to have, such as a company's: its layouts are filled, and what you make follows its colours and letters; look then hardly matters. It is found by its name alone in the user's folders for documents and downloads, so try that first, before looking for it on the screen or online. A deck that exists, whoever made it, is put into a template in one call with file and template and no text, never by hand: clicking through slides or changing the theme of a finished deck does not get there.
+  To change what you made, give its file and page with the new text of that slide only (one past the last adds a slide, an empty text removes it), or a new look, or a whole new text. file alone, by path or name, gives you its text, also of a .pptx that somebody else made, and says how far it follows its template.`
 
 // Hint tells any model or program how to write for make.
 const Hint = makeHint
@@ -96,9 +100,9 @@ const picturesHint = `
 
 func (s *Studio) Tools() []tool.Tool {
 	type what struct {
-		File, Text, Look string
-		Page             int
-		Open             bool
+		File, Text, Look, Template string
+		Page                       int
+		Open                       bool
 	}
 	type which struct {
 		Query, From, Save string
@@ -110,8 +114,8 @@ func (s *Studio) Tools() []tool.Tool {
 	}
 	return []tool.Tool{
 		tool.New("make", "Make a presentation, diagram, chart or poster from text.", hint, func(ctx context.Context, a what) (tool.Result, error) {
-			return s.make(ctx, a.File, a.Text, a.Look, a.Page, a.Open)
-		}, tool.Str("file", "name or full path, ending in .pptx, .png or .svg"), tool.Str("text?", "what it says, as Markdown"), tool.Str("look?", "such as: editorial dark #c0392b lively"), tool.Int("page?", "change only this slide"), tool.Bool("open?", "open it now, to go on in it yourself")),
+			return s.make(ctx, a.File, a.Text, a.Look, a.Template, a.Page, a.Open)
+		}, tool.Str("file", "name or full path, ending in .pptx, .png or .svg"), tool.Str("text?", "what it says, as Markdown"), tool.Str("look?", "such as: editorial dark #c0392b lively"), tool.Str("template?", "name or path of the .pptx or .potx to take the design from"), tool.Int("page?", "change only this slide"), tool.Bool("open?", "open it now, to go on in it yourself")),
 		tool.New("pictures", "Find pictures.", picturesHint, func(ctx context.Context, a which) (tool.Result, error) {
 			return s.pictures(ctx, a.Query, a.From, a.Save, a.Count)
 		}, tool.Str("query?", "what they show"), tool.OneOf("from?", "", "web", "page"), tool.Str("save?", "folder"), tool.Int("count?", "how many, 6 if not said")),
@@ -129,7 +133,72 @@ func (s *Studio) path(name string) string {
 	return filepath.Clean(name)
 }
 
-func (s *Studio) make(ctx context.Context, name, text, wish string, at int, open bool) (tool.Result, error) {
+// seek finds a presentation by its path, or by its name as somebody would say it, in the
+// folders where such files are. If there is none, the answer says what there is.
+func (s *Studio) seek(name string, exts ...string) (string, error) {
+	full := expand(name)
+	if filepath.IsAbs(full) {
+		if _, err := os.Stat(full); err == nil {
+			return full, nil
+		}
+	}
+	type one struct {
+		path string
+		at   time.Time
+	}
+	var all []one
+	for _, dir := range append([]string{s.Folder}, s.Around...) {
+		if f := filepath.Join(dir, full); !filepath.IsAbs(full) {
+			if i, err := os.Stat(f); err == nil && !i.IsDir() {
+				return f, nil
+			}
+		}
+		n := 0
+		filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+			if n++; err != nil || n > 5000 {
+				return filepath.SkipDir
+			}
+			if d.IsDir() {
+				if r, _ := filepath.Rel(dir, p); r != "." && (strings.HasPrefix(d.Name(), ".") || strings.Count(r, string(filepath.Separator)) > 1) {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if i, err := d.Info(); err == nil && slices.Contains(exts, strings.ToLower(filepath.Ext(p))) && !strings.HasPrefix(d.Name(), "~$") && !slices.ContainsFunc(all, func(o one) bool { return o.path == p }) {
+				all = append(all, one{p, i.ModTime()})
+			}
+			return nil
+		})
+	}
+	slices.SortFunc(all, func(a, b one) int { return b.at.Compare(a.at) }) // the newest is most likely meant
+	base := filepath.Base(filepath.ToSlash(full))
+	want := wordsOf(strings.TrimSuffix(base, filepath.Ext(base)))
+	best, much := "", 0
+	for _, o := range all {
+		have := wordsOf(strings.TrimSuffix(filepath.Base(o.path), filepath.Ext(o.path)))
+		in := func(all []string) func(string) bool { return func(w string) bool { return !slices.Contains(all, w) } }
+		if len(want) > 0 && !slices.ContainsFunc(want, in(have)) {
+			return o.path, nil
+		}
+		// "the quarterly review deck" is called quarterly review
+		if len(have) > much && 2*len(have) > len(want) && !slices.ContainsFunc(have, in(want)) {
+			best, much = o.path, len(have)
+		}
+	}
+	if best != "" && !filepath.IsAbs(full) {
+		return best, nil
+	}
+	say := fmt.Sprintf("there is no %q", name)
+	if len(all) > 0 {
+		say += "; there are, newest first:"
+		for _, o := range all[:min(12, len(all))] {
+			say += "\n" + o.path
+		}
+	}
+	return "", errors.New(say)
+}
+
+func (s *Studio) make(ctx context.Context, name, text, wish, design string, at int, open bool) (tool.Result, error) {
 	if strings.TrimSpace(name) == "" {
 		return tool.Result{}, errors.New("make needs a file name")
 	}
@@ -142,12 +211,47 @@ func (s *Studio) make(ctx context.Context, name, text, wish string, at int, open
 		file = old.Now
 		old, known = s.recall(file)
 	}
+	took := ""
+	if !known && at == 0 && strings.TrimSpace(text) == "" && Ext(file) == ".pptx" { // somebody else's
+		found, err := s.seek(name, ".pptx")
+		if err != nil {
+			return tool.Result{}, err
+		}
+		if _, mine := s.recall(found); mine && found != file {
+			return s.make(ctx, found, text, wish, design, at, open)
+		}
+		file = found
+		if b, err := os.ReadFile(file); err == nil {
+			say, about, err := readDeck(b)
+			if err != nil {
+				return tool.Result{}, err
+			}
+			if design == "" {
+				return tool.Result{Text: file + ": " + about + "\n" + say}, nil
+			}
+			// It is not replaced: write gives the new one a name of its own.
+			text = say
+			took = fmt.Sprintf("\nThis is what was read from %s, which stays as it is. Compare, and correct pages where something is missing. %s\n%s", file, about, say)
+		}
+	}
 	if !known && (at > 0 || strings.TrimSpace(text) == "") {
 		return tool.Result{}, fmt.Errorf("%s was not made with this tool, so it cannot be changed with it: give the whole text to make it anew", file)
 	}
 	if wish == "" {
 		wish = old.Look
 	}
+	switch design = strings.TrimSpace(design); design {
+	case "":
+		design = old.Template
+	case "none":
+		design = ""
+	default:
+		var err error
+		if design, err = s.seek(design, ".pptx", ".potx"); err != nil {
+			return tool.Result{}, err
+		}
+	}
+	same := wish == old.Look && design == old.Template
 	switch {
 	case at > 0:
 		pages := split(old.Text)
@@ -163,17 +267,24 @@ func (s *Studio) make(ctx context.Context, name, text, wish string, at int, open
 			pages[at-1] = text
 		}
 		text = strings.Join(pages, "\n\n---\n\n")
-	case strings.TrimSpace(text) == "" && wish == old.Look && open:
+	case strings.TrimSpace(text) == "" && same && open:
 		if _, err := os.Stat(file); err == nil {
 			return tool.Result{Text: "It is being opened."}, s.show(ctx, file, true)
 		}
 		text = old.Text
-	case strings.TrimSpace(text) == "" && wish == old.Look:
+	case strings.TrimSpace(text) == "" && same:
 		return tool.Result{Text: "The look is: " + old.Look + "\n" + old.Text}, nil
 	case strings.TrimSpace(text) == "":
 		text = old.Text
 	}
-	w, err := Make(ctx, s.Finder, text, wish, Ext(file))
+	var base []byte
+	if design != "" {
+		var err error
+		if base, err = os.ReadFile(design); err != nil {
+			return tool.Result{}, fmt.Errorf("the template cannot be read: %w", err)
+		}
+	}
+	w, err := MakeIn(ctx, s.Finder, text, wish, Ext(file), base)
 	if err != nil {
 		return tool.Result{}, err
 	}
@@ -193,7 +304,7 @@ func (s *Studio) make(ctx context.Context, name, text, wish string, at int, open
 		first = strings.TrimSuffix(file, e) + " 1" + e
 		say += " Each page is a file of its own, with its number at the end."
 	}
-	err = s.remember(file, made{Text: w.Text, Look: wish, Sum: sum(w.Files[""])})
+	err = s.remember(file, made{Text: w.Text, Look: wish, Template: design, Sum: sum(w.Files[""])})
 	if file != was && known && err == nil {
 		old.Now = file
 		err = s.remember(was, old)
@@ -208,9 +319,9 @@ func (s *Studio) make(ctx context.Context, name, text, wish string, at int, open
 		say += "\nPictures:\n" + strings.Join(w.Pictures, "\n")
 	}
 	if len(w.Missing) > 0 {
-		say += "\nNot found, so left out:\n" + strings.Join(w.Missing, "\n")
+		say += "\nLeft out, as it was not found or has no place:\n" + strings.Join(w.Missing, "\n")
 	}
-	return tool.Result{Text: say + "\nThis is how it looks. If a picture does not fit or a slide is thin or crowded, change that page.", Image: w.Preview}, nil
+	return tool.Result{Text: say + took + "\nThis is how it looks. If a picture does not fit or a slide is thin or crowded, change that page.", Image: w.Preview}, nil
 }
 
 // write saves the work. A file that someone else wrote or changed, or that a program holds

@@ -1,9 +1,19 @@
 package model
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"swoop/internal/dirs"
+	"swoop/internal/tool"
 )
 
 func TestScannerAnyChunking(t *testing.T) {
@@ -33,4 +43,41 @@ func TestSaysThatItIsWriting(t *testing.T) {
 	if !slices.Equal(told, []int{20, 30, 40}) {
 		t.Errorf("told after %v tenths of a second", told)
 	}
+}
+
+// A fault in a tool fails that action, and leaves a trace of where it was.
+func TestFaultInAToolIsAnError(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", dir)
+	t.Setenv("LOCALAPPDATA", dir)
+	env := &faulty{}
+	r := &runner{env: env, log: io.Discard}
+	b := newBatch(context.Background(), r, nil)
+	b.offer(0, json.RawMessage(`{"action":"draw","svg":"a secret"}`))
+	b.offer(1, json.RawMessage(`{"action":"draw"}`))
+	b.finish()
+	<-b.done
+	if len(b.errs) != 2 || b.errs[0] == nil || !strings.Contains(b.errs[0].Error(), "draw failed because of a fault") || !errors.Is(b.errs[1], errHalted) {
+		t.Fatal(b.errs)
+	}
+	if env.did == nil {
+		t.Error("the journal does not know of it")
+	}
+	s, err := os.ReadFile(filepath.Join(dirs.State(), "swoop", "crash.txt"))
+	if err != nil || !strings.Contains(string(s), "faulty") || strings.Contains(string(s), "a secret") {
+		t.Errorf("%v: %s", err, s)
+	}
+}
+
+type faulty struct {
+	tool.Env
+	did error
+}
+
+func (*faulty) Interrupted() error                           { return nil }
+func (*faulty) Settle(context.Context, string)               {}
+func (f *faulty) Did(_ string, _ json.RawMessage, err error) { f.did = err }
+func (*faulty) Do(context.Context, string, json.RawMessage) (tool.Result, error) {
+	var p *struct{ x int }
+	return tool.Result{Text: string(rune(p.x))}, nil
 }

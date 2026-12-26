@@ -423,7 +423,7 @@ func TestNumbers(t *testing.T) {
 }
 
 func TestStrokes(t *testing.T) {
-	ls, err := Strokes(`<svg viewBox="0 0 100 100"><g transform="translate(10 0)"><line x1="0" y1="50" x2="80" y2="50"/></g><rect x="20" y="20" width="60" height="60" fill="red"/></svg>`, 200, 400)
+	ls, err := Strokes(`<svg viewBox="0 0 100 100"><rect x="20" y="20" width="60" height="60" fill="red"/><g transform="translate(10 0)"><line x1="0" y1="50" x2="80" y2="50"/></g></svg>`, 200, 400)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,6 +440,10 @@ func TestStrokes(t *testing.T) {
 	}
 	if !flat || hatch < 30 {
 		t.Errorf("line %v, hatch of %d points", flat, hatch)
+	}
+	ls, _ = Strokes(`<svg viewBox="0 0 100 100"><line x1="0" y1="50" x2="100" y2="50"/><rect x="20" y="20" width="60" height="60" fill="white"/></svg>`, 100, 100)
+	if len(ls) != 3 { // the outline, and what sticks out of the line on both sides
+		t.Errorf("behind a shape: %v", ls)
 	}
 	for _, s := range []string{"", "hello", "<svg></svg>", `<path d="M 1"/>`, `<path d="L5 5"/>`} {
 		if _, err := Strokes(s, 100, 100); err == nil {

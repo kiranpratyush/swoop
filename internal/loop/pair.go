@@ -25,7 +25,7 @@ ANSWER: <what to tell the user>
 PLAN: <what the user really wants and how you will know it is done, one sentence>. Then up to 4 short steps.
   Work that takes judgement: comparing, researching, several dependent steps, or a result worth checking. You will be asked to check it. Add what the hands would miss: what "it" or "this" refers to, constraints that are implied (dates, budget, their earlier choices), what must be compared or checked before answering, and the most direct route.
 
-STUCK: the hands are not getting anywhere. Reply PLAN: with what is going wrong and a different way to do it.
+STUCK: the hands are not getting anywhere. Reply PLAN: with what is going wrong and a different way to do it. If you have been asked before on this job, do not mend the last step again: judge first whether the way as a whole can reach the goal at all, by hand and in minutes. If not, name one that can, or have the hands stop and tell the user what is possible.
 
 ASKED: the hands have a question in the middle of the work. Tell them what to do in one to three sentences, with no keyword in front.
 
@@ -148,6 +148,14 @@ func clip(s string, n int) string {
 }
 
 func isOngoing(reply string) bool { _, _, ok := Ongoing(reply); return ok }
+
+// againStuck asks for a look at the whole when mending single steps has not helped.
+func againStuck(before int) string {
+	if before == 0 {
+		return ""
+	}
+	return fmt.Sprintf("\n(You are asked for help on this job for the %d. time. Can this way reach the goal at all?)", before+1)
+}
 
 type outcome struct {
 	reply string
@@ -360,8 +368,8 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 				question = ""
 			case !working || thinking:
 			case still >= 2 && turns-rescuedAt >= 2, job == simple && turns-rescuedAt >= 4, turns-rescuedAt >= 8:
-				rescuedAt, job = turns, planned                                                                 // whatever it looked like, it was not simple
-				think("STUCK: what the hands did so far:\n"+p.world.Journal(), p.world.LastView(), rescues > 0) // the dearest model only once the planner's way failed too
+				rescuedAt, job = turns, planned                                                                                     // whatever it looked like, it was not simple
+				think("STUCK: what the hands did so far:\n"+p.world.Journal()+againStuck(rescues), p.world.LastView(), rescues > 0) // the dearest model only once the planner's way failed too
 				rescues++
 			}
 

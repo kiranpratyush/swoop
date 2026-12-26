@@ -12,13 +12,16 @@ import (
 
 // chart draws rows of "name, value[, value...]". A first row without numbers names the
 // series. kind is bar, column, line, area, pie or donut.
+var aYear = regexp.MustCompile(`^\s*(?:! )?(?:19|20)\d\d\s*$`)
+
 func chart(k *look, kind, src string, b Box) ([]shape, error) {
 	var names, series []string
 	var vals [][]float64
 	unit := [2]string{}
 	var keys []bool
 	hot := -1 // the series that matters most
-	for _, l := range strings.Split(src, "\n") {
+	lines := strings.Split(strings.TrimSpace(src), "\n")
+	for i, l := range lines {
 		l = strings.TrimSpace(l)
 		if l == "" || strings.HasPrefix(l, "#") {
 			continue
@@ -39,6 +42,9 @@ func chart(k *look, kind, src string, b Box) ([]shape, error) {
 			if unit == ([2]string{}) {
 				unit = around(c)
 			}
+		}
+		if i == 0 && len(lines) > 1 && len(f) > 2 && !slices.ContainsFunc(f[1:], func(c string) bool { return !aYear.MatchString(c) }) {
+			row, unit = nil, [2]string{} // years are what the series are called
 		}
 		if row == nil {
 			if len(vals) > 0 {

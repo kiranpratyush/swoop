@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"swoop/internal/studio"
 )
 
 // What is drawn arrives in a program that knows nothing of swoop, as the shapes meant.
@@ -95,12 +97,23 @@ func TestLiveVisuals(t *testing.T) {
 		"trace":   "draw the Eiffel Tower here, make it look real",
 		"trace2":  "draw a horse here for my daughter, a realistic one",
 		"trace3":  "sketch a bicycle here",
+		"company": "put the quarterly review deck from my documents into our company template, it's the file company template there",
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := liveApp(t, "canvas.py")
 			home := filepath.Dir(w.log)
 			docs := filepath.Join(home, "documents")
 			os.MkdirAll(docs, 0o700)
+			if name == "company" {
+				for file, x := range map[string][2]string{"company template.pptx": {"# Title\nname\n\n---\n## Sample\n- text\n- text", "bold #00695c"},
+					"quarterly review.pptx": {"# Quarterly review\nWhere we stand\n\n---\n## What we learned\n- Setup takes less than a day\n- Support tickets fell by a third\n\n---\n## Three bets\n- **Speed**: Answers in under a second.\n- **Privacy**: Nothing leaves the computer.\n- **Community**: Open source from day one.", "clean"}} {
+					m, err := studio.Make(t.Context(), studio.NewFinder(t.TempDir()), x[0], x[1], ".pptx")
+					if err != nil {
+						t.Fatal(err)
+					}
+					os.WriteFile(filepath.Join(docs, file), m.Files[""], 0o600)
+				}
+			}
 			os.WriteFile(home+"/user-dirs.dirs", []byte("XDG_DOCUMENTS_DIR=\""+docs+"\"\n"), 0o600)
 			os.WriteFile(home+"/bin/xdg-user-dir", []byte("#!/bin/sh\necho "+docs+"\n"), 0o700)
 			os.WriteFile(home+"/bin/xdg-open", []byte("#!/bin/sh\necho \"$1\" >> "+home+"/opened\n"), 0o700)

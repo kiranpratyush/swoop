@@ -14,6 +14,7 @@ type composer struct {
 	pics  map[pictureRef]*Picture
 	name  string // of the whole
 	steps int
+	lost  []string // what a template has no place for
 }
 
 func (c *composer) next() int { c.steps++; return c.steps }
@@ -78,6 +79,12 @@ func (c *composer) gallery(p *page, title string, pics []*Picture, refs []pictur
 		area.Y += h + 26
 		area.H -= h + 26
 	}
+	c.grid(p, area, pics, refs)
+}
+
+// grid shows pictures side by side, with what is said of each below it.
+func (c *composer) grid(p *page, area Box, pics []*Picture, refs []pictureRef) {
+	k := c.k
 	pics = pics[:min(len(pics), 9)]
 	n := len(pics)
 	cols := map[int]int{1: 1, 2: 2, 3: 3, 4: 2, 5: 3, 6: 3}[n]
@@ -225,7 +232,7 @@ func (c *composer) block(b block, box Box, s, more float64) ([]shape, float64, e
 	case prose:
 		ps := []para{{size: 23 * s, lead: 1.45, ink: k.ink, runs: b.runs}}
 		h := c.f.height(ps, box.W)
-		return []shape{{kind: words, Box: Box{box.X, box.Y, box.W, h}, text: ps, name: "Text", step: c.next()}}, h, nil
+		return []shape{{kind: words, Box: Box{box.X, box.Y, box.W, h}, text: ps, role: mainText, name: "Text", step: c.next()}}, h, nil
 	case quote:
 		ps := []para{{size: 24 * s, lead: 1.45, ink: k.ink, runs: b.runs}}
 		h := c.f.height(ps, box.W-60) + 36

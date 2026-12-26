@@ -29,6 +29,19 @@ var Kinds = []string{".pptx", ".png", ".jpg", ".svg"}
 
 // Make turns text into a piece of work. ext says which kind of file.
 func Make(ctx context.Context, f *Finder, text, wish, ext string) (*Work, error) {
+	return MakeIn(ctx, f, text, wish, ext, nil)
+}
+
+// MakeIn does so in the design of a presentation or template that somebody else made, if
+// one is given.
+func MakeIn(ctx context.Context, f *Finder, text, wish, ext string, design []byte) (*Work, error) {
+	var on *template
+	if design != nil {
+		var err error
+		if on, err = readTemplate(design); err != nil {
+			return nil, fmt.Errorf("the template cannot be used: %w", err)
+		}
+	}
 	if !slices.Contains(Kinds, ext) {
 		return nil, fmt.Errorf("cannot make %q; the name must end in %s", ext, strings.Join(Kinds, ", "))
 	}
@@ -54,9 +67,12 @@ func Make(ctx context.Context, f *Finder, text, wish, ext string) (*Work, error)
 		}
 	}
 	k := newLook(wish, seen)
+	if on != nil {
+		k.dress(on)
+	}
 	w.Missing = append(w.Missing, noIcons(text)...)
 	c := &composer{k: k, f: k.fonts, pics: pics, name: sheets[0].title}
-	alone := len(sheets) == 1 && sheets[0].title == "" && len(sheets[0].blocks) == 1 && k.pixels == [2]int{}
+	alone := on == nil && len(sheets) == 1 && sheets[0].title == "" && len(sheets[0].blocks) == 1 && k.pixels == [2]int{}
 	if alone && ext != ".pptx" && sheets[0].blocks[0].kind == graph { // the drawing sets the size
 		d, err := diagram(k, sheets[0].blocks[0].source, 1.6)
 		if err != nil {
@@ -67,7 +83,7 @@ func Make(ctx context.Context, f *Finder, text, wish, ext string) (*Work, error)
 		p := page{w: k.w, h: k.h, ground: k.ground, shapes: d.into(Box{40, 40, d.w * s, d.h * s}, s)}
 		return w, w.pictures(k, []page{p}, ext)
 	}
-	if len(sheets) == 1 && ext != ".pptx" && k.pixels == [2]int{} { // what is tall gets a tall page
+	if on == nil && len(sheets) == 1 && ext != ".pptx" && k.pixels == [2]int{} { // what is tall gets a tall page
 		for _, b := range sheets[0].blocks {
 			if b.kind == graph && len(sheets[0].blocks) == 1 {
 				if d, err := diagram(k, b.source, 1.6); err == nil {
@@ -89,6 +105,7 @@ func Make(ctx context.Context, f *Finder, text, wish, ext string) (*Work, error)
 		}
 		pages = append(pages, p)
 	}
+	w.Missing = append(w.Missing, c.lost...)
 	for ref, p := range pics {
 		if ref.src == "" && p.ID != "" {
 			w.Text = pin(w.Text, ref.want, p.ID)

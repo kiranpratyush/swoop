@@ -6,11 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"swoop/internal/dirs"
 	"swoop/internal/tool"
 )
 
@@ -56,7 +61,7 @@ func (r *runner) run(ctx context.Context, name string, input json.RawMessage) (t
 		r.env.Settle(ctx, r.last)
 	}
 	began := time.Now()
-	res, err := r.env.Do(ctx, name, input)
+	res, err := attempt(ctx, r.env, name, input)
 	r.env.Did(name, input, err)
 	if r.first == 0 {
 		r.first = ms(time.Since(r.start))
@@ -69,6 +74,40 @@ func (r *runner) run(ctx context.Context, name string, input json.RawMessage) (t
 	r.last = name
 	r.acts++
 	return res, nil
+}
+
+// attempt carries out an action. A fault in a tool is told to the model like any other
+// failure, so that it can go another way: it must not take the whole program down.
+func attempt(ctx context.Context, env tool.Env, name string, input json.RawMessage) (res tool.Result, err error) {
+	defer func() {
+		if what := recover(); what != nil {
+			res, err = tool.Result{}, fmt.Errorf("%s failed because of a fault in swoop itself (%v); do it another way", name, what)
+			if f := report(name, what, debug.Stack()); f != "" {
+				fmt.Fprintf(os.Stderr, "\r\033[KA fault in swoop: %v. Where it happened is in %s\n", what, f)
+			}
+		}
+	}()
+	return env.Do(ctx, name, input)
+}
+
+// report keeps where a fault happened, for whoever mends it. What the action was given
+// stays out, since that may be private.
+func report(name string, what any, stack []byte) string {
+	dir := filepath.Join(dirs.State(), "swoop")
+	if os.MkdirAll(dir, 0o700) != nil {
+		return ""
+	}
+	file := filepath.Join(dir, "crash.txt")
+	if s, err := os.Stat(file); err == nil && s.Size() > 1<<20 {
+		os.Remove(file)
+	}
+	f, err := os.OpenFile(file, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	fmt.Fprintf(f, "%s  %s/%s  %s: %v\n%s\n", time.Now().Format(time.DateTime), runtime.GOOS, runtime.GOARCH, name, what, stack)
+	return file
 }
 
 // finish is an action that is none: the model's reply, given along with the last actions

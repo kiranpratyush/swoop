@@ -18,7 +18,7 @@ import (
 // workshop gives the tools for making things to look at, and for drawing by hand in
 // whatever program is open.
 func (d *Desktop) workshop() []tool.Tool {
-	s := &studio.Studio{Finder: studio.NewFinder(filepath.Join(dirs.State(), "swoop", "pictures")), State: filepath.Join(dirs.State(), "swoop", "made"), Folder: dirs.Documents(), Later: true}
+	s := &studio.Studio{Finder: studio.NewFinder(filepath.Join(dirs.State(), "swoop", "pictures")), State: filepath.Join(dirs.State(), "swoop", "made"), Folder: dirs.Documents(), Around: dirs.Around(), Later: true}
 	d.studio = s
 	s.Show = func(ctx context.Context, file string) error {
 		if d.apart() { // it may come up in front of what the user is doing
@@ -50,7 +50,10 @@ func (d *Desktop) workshop() []tool.Tool {
 		SVG, Picture string
 	}
 	return append(s.Tools(), tool.New("draw", "Draw by hand with the mouse in the program that is open.", `
-- draw moves the mouse along lines, with the button held, in any program one can draw in: Paint, a whiteboard, a drawing game. region is where, inside the canvas on the latest screenshot. svg is what: path, line, polyline, polygon, rect, circle and ellipse, with a viewBox; it is fitted into region, and what has a fill is hatched. Or picture: an id from pictures, whose outlines are drawn. For anything that exists, such as a person, an animal, a building or a product, this comes out far better than your own svg, so begin with pictures, unless a simple or cartoon drawing is wanted. Ask for the thing itself ("horse side view"), not for an outline of it, and take a photo that shows all of it, large, before a calm background. Choose the pen or brush first, and a colour in the program before each draw: one call for each colour, with the same region and viewBox. Draw the whole thing, with many shapes and small details, not a rough hint of it; plan it to fill the region. Texts are typed, not drawn.`,
+- draw moves the mouse along lines, with the button held, in any program one can draw in: Paint, a whiteboard, a drawing game. region is where, inside the canvas on the latest screenshot; use most of the canvas, as more detail fits. There are two ways:
+  picture: an id from pictures; it is drawn as an artist would who looks at it, contours first, then details. For anything that exists, such as a person, an animal, a building or a product, this comes out far better than your own svg, so begin with pictures, unless a simple or cartoon drawing is wanted. Ask for the thing itself ("horse"), not for an outline of it, and take the photo that shows all of it, large and sharp, before a calm background.
+  svg: from memory, for what is simple, imagined or no picture was found of: path, line, polyline, polygon, rect, circle and ellipse, with a viewBox, fitted into region. Think of what makes the thing recognisable and of its true proportions, draw contours as few long smooth paths with curves rather than out of circles and boxes, then many small details. Shapes go from back to front, and one with a fill hides what is behind it. So put the far parts first, such as body, then head, then face, and give each closed shape fill="white"; any other fill is also hatched, which is for small dark parts.
+  Choose the pen or brush first, thin for a picture, and a colour in the program before each draw: one call for each colour, with the same region and viewBox. Texts are typed, not drawn. If a drawing has to be done again, undo or clear it in the same window; the program need not be started again for that.`,
 		func(ctx context.Context, a sketch) (tool.Result, error) {
 			if len(a.Region) != 4 || a.Region[2]-a.Region[0] < 8 || a.Region[3]-a.Region[1] < 8 {
 				return tool.Result{}, errors.New("draw needs region [x0, y0, x1, y1]")

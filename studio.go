@@ -19,7 +19,7 @@ import (
 // workshop is the studio on its own, for other programs: no model, no screen, no voice.
 func workshop(folder string) *studio.Studio {
 	state := filepath.Join(dirs.State(), "swoop")
-	return &studio.Studio{Finder: studio.NewFinder(filepath.Join(state, "pictures")), State: filepath.Join(state, "made"), Folder: folder,
+	return &studio.Studio{Finder: studio.NewFinder(filepath.Join(state, "pictures")), State: filepath.Join(state, "made"), Folder: folder, Around: dirs.Around(),
 		Show: func(_ context.Context, file string) error { return host.Show(file) }}
 }
 
@@ -27,6 +27,7 @@ func workshop(folder string) *studio.Studio {
 func makeFile(args []string, in io.Reader, out io.Writer) error {
 	fs := flag.NewFlagSet("swoop make", flag.ContinueOnError)
 	look := fs.String("look", "", "design, colour, size: \"editorial #8c2f39\"")
+	design := fs.String("template", "", "a .pptx or .potx to take the design from")
 	page := fs.Int("page", 0, "change only this page of a file made before")
 	open := fs.Bool("open", false, "open the result")
 	glance := fs.String("preview", "", "also save all pages at a glance, as this .jpg")
@@ -64,8 +65,13 @@ func makeFile(args []string, in io.Reader, out io.Writer) error {
 			return err
 		}
 	}
+	if *design != "" {
+		if *design, err = filepath.Abs(*design); err != nil {
+			return err
+		}
+	}
 	s := workshop(here)
-	ask, _ := json.Marshal(map[string]any{"file": name, "text": string(text), "look": *look, "page": *page, "open": *open})
+	ask, _ := json.Marshal(map[string]any{"file": name, "text": string(text), "look": *look, "template": *design, "page": *page, "open": *open})
 	r, err := tool.Find(s.Tools(), "make").Do(context.Background(), ask)
 	if err != nil {
 		return err

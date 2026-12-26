@@ -1,6 +1,7 @@
 package studio
 
 import (
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -106,9 +107,29 @@ func load(f file) *typeface {
 }
 
 func theFonts(st *style, serif bool) *fonts {
+	heads := st.head
+	if serif {
+		heads = book
+	}
+	return setWith(st.name+map[bool]string{true: " serif"}[serif], heads, st.body, st.heavy)
+}
+
+// fontsNamed are those that a template asks for. If this machine lacks them, others stand
+// in to measure with, and the file still names the right ones.
+func fontsNamed(head, body string, heavy bool) *fonts {
+	f := *setWith(fmt.Sprint("of ", head, "|", body, heavy), []string{head}, []string{body}, heavy)
+	if head != "" {
+		f.Head = head
+	}
+	if body != "" {
+		f.Body = body
+	}
+	return &f
+}
+
+func setWith(key string, heads, body []string, heavy bool) *fonts {
 	fontMu.Lock()
 	defer fontMu.Unlock()
-	key := st.name + map[bool]string{true: " serif"}[serif]
 	if f := setIn[key]; f != nil {
 		return f
 	}
@@ -123,13 +144,9 @@ func theFonts(st *style, serif bool) *fonts {
 		return or, families[0]
 	}
 	regular, bold := parse(goregular.TTF, 0), parse(gobold.TTF, 0)
-	f := &fonts{heavy: st.heavy}
-	f.plain, f.Body = find(regular, false, append(slices.Clone(st.body), sans...)...)
+	f := &fonts{heavy: heavy}
+	f.plain, f.Body = find(regular, false, append(slices.Clone(body), sans...)...)
 	f.strong, _ = find(bold, true, f.Body)
-	heads := st.head
-	if serif {
-		heads = book
-	}
 	or := regular
 	if f.heavy {
 		or = bold
@@ -235,9 +252,9 @@ func (f *fonts) lay(ps []para, width float64) (rows []row, height float64) {
 		if i > 0 {
 			y += p.gap
 		}
-		in := 0.0
+		in := p.deep
 		if p.bullet {
-			in = hang * p.size
+			in += hang * p.size
 		}
 		cur := row{size: p.size, para: p, first: true}
 		x := 0.0

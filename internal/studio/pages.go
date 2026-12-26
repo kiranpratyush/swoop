@@ -10,6 +10,9 @@ import (
 func (c *composer) page(t sheetText, i, n int) (page, error) {
 	k := c.k
 	c.steps = 0
+	if k.base != nil {
+		return c.templated(t, i, n)
+	}
 	p := page{w: k.w, h: k.h, ground: k.ground, notes: t.notes, title: t.title}
 	var pics []*Picture
 	var refs []pictureRef
@@ -89,7 +92,7 @@ func (c *composer) foot(p *page, title string, area Box, i int) {
 		}
 	}
 	ps := []para{{size: 13.5, ink: k.dim, align: a, runs: runs}}
-	p.add(shape{kind: words, Box: Box{area.X, k.h - 44, area.W, 20}, name: "Footer", text: ps})
+	p.add(shape{kind: words, Box: Box{area.X, k.h - 44, area.W, 20}, role: footer, name: "Footer", text: ps})
 }
 
 // top writes the title and returns the room below it, or beside it.
@@ -134,7 +137,8 @@ func (c *composer) top(p *page, t sheetText, area, free Box, i int, may bool) Bo
 		}
 		ps := c.heading(t.title, size*0.95, b.W, 2, k.onAccent)
 		h := c.f.height(ps, b.W)
-		p.add(shape{kind: rect, Box: Box{free.X, free.Y, free.W, h + 52}, fill: k.accent, name: "Band"})
+		// Behind everything, so that it goes into the layout.
+		p.shapes = slices.Insert(p.shapes, 0, shape{kind: rect, Box: Box{free.X, free.Y, free.W, h + 52}, fill: k.accent, name: "Band", still: true})
 		p.add(k.badge(plate{mark: k.onAccent, on: k.accent}, Box{x, free.Y + 26 + (h-sign)/2, sign, sign}, t.icon, "", 0)...)
 		p.add(shape{kind: words, Box: Box{b.X, free.Y + 26, b.W, h}, text: ps, title: true, name: "Title"})
 		end := free.Y + h + 52 + 36
@@ -183,6 +187,7 @@ func below(b Box, d float64) Box { return Box{b.X, b.Y + d, b.W, b.H - d} }
 // cover is a page that is mostly its title: the first, the last, or one that opens a part.
 func (c *composer) cover(p *page, t sheetText, rest []block, pics []*Picture, outer bool) {
 	k, m := c.k, c.margin()
+	p.cover = true
 	tall := k.h > k.w
 	text := Box{m, m, k.w - 2*m, k.h - 2*m} // where the words may stand
 	ink, soft, sign := white, white.thin(0.86), white
@@ -367,7 +372,7 @@ func (c *composer) cover(p *page, t sheetText, rest []block, pics []*Picture, ou
 		if front == printed { // it stands at the foot of the column
 			y = text.bottom() - sh - h + 8
 		}
-		p.add(shape{kind: words, Box: Box{text.X, y + h + 24, text.W, sh - 24}, text: sub, name: "Subtitle", step: c.next()})
+		p.add(shape{kind: words, Box: Box{text.X, y + h + 24, text.W, sh - 24}, text: sub, role: subtitle, name: "Subtitle", step: c.next()})
 	}
 }
 

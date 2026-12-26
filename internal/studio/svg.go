@@ -110,6 +110,7 @@ func svg(k *look, p *page, w, h int) []byte {
 			case right:
 				x, anchor = s.right(), "end"
 			}
+			x += r.para.deep
 			if r.para.bullet {
 				if r.first {
 					fmt.Fprintf(&b, `<circle cx="%.1f" cy="%.1f" r="%.1f" %s/>`, x+r.size*0.27, y+r.base-r.size*0.36, r.size*0.15, ink("fill", r.para.mark))

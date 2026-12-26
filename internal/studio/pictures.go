@@ -404,7 +404,12 @@ func (f *Finder) Open(name string) (*Picture, error) {
 	return p, p.read(b)
 }
 
-func (p *Picture) read(b []byte) error {
+func (p *Picture) read(b []byte) (err error) {
+	defer func() { // it comes from anywhere, and decoders have their faults
+		if recover() != nil {
+			err = errors.New("not a picture that can be used")
+		}
+	}()
 	c, _, err := image.DecodeConfig(bytes.NewReader(b))
 	if err != nil {
 		return errors.New("not a picture that can be used")

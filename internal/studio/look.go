@@ -12,6 +12,7 @@ import (
 // look is how everything in one piece of work is coloured and set. All of it follows from
 // one colour and from whether it is dark, so that whatever is asked for goes together.
 type look struct {
+	base              *template // or nil
 	style             *style
 	dark, serif       bool
 	motion            int // 0 still, 1 pages fade, 2 things appear one by one
@@ -126,6 +127,7 @@ func (k *look) colours(pick Ink) {
 		k.ground, k.card, k.hair = tint(0.15, 0.035), tint(0.235, 0.045), tint(0.37, 0.05)
 	}
 	k.apart = nil
+	l, c, h = k.accent.lch()
 	for _, s := range k.series {
 		if x, y, z := s.lch(); c < 0.03 || math.Hypot(l-x, 2*math.Hypot(c*math.Cos(h)-y*math.Cos(z), c*math.Sin(h)-y*math.Sin(z))) > 0.2 {
 			k.apart = append(k.apart, s)

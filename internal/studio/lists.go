@@ -298,34 +298,36 @@ func (c *composer) lit(b Box, step int) shape {
 
 func (c *composer) points(b block, box Box, s float64) (out []shape, y float64, _ error) {
 	k := c.k
-	for i, it := range b.items {
-		var rs []run
-		if len(it.lead) > 0 {
-			rs = append(slices.Clone(it.lead), run{text: "  "})
-		}
-		rs = append(rs, it.runs...)
+	var ps []para
+	for _, it := range b.items {
+		rs := it.all()
 		if it.key {
 			rs = strong(slices.Clone(rs))
 		}
-		ps := []para{{size: 24 * s, lead: 1.35, ink: k.ink, bullet: true, mark: k.accent, runs: rs}}
-		if i > 0 {
-			y += 15 * s
+		ps = append(ps, para{size: 24 * s, lead: 1.35, gap: 15 * s, ink: k.ink, bullet: true, mark: k.accent, runs: rs})
+		for _, kid := range it.kids {
+			ps = append(ps, para{size: 19.5 * s, lead: 1.35, gap: 6 * s, ink: k.dim, bullet: true, mark: k.dim, level: 1, deep: 28 * s, runs: kid.all()})
 		}
-		h := c.f.height(ps, box.W)
+	}
+	h := c.f.height(ps, box.W)
+	if !slices.ContainsFunc(b.items, func(i item) bool { return i.key }) && k.motion < 2 {
+		return []shape{{kind: words, Box: Box{box.X, box.Y, box.W, h}, text: ps, role: mainText, name: "Text", step: c.next()}}, h, nil
+	}
+	// Each on its own, as one stands out or as they appear one after the other.
+	n := 0
+	for i, it := range b.items {
+		own := ps[n : n+1+len(it.kids)]
+		n += len(own)
+		if i > 0 {
+			y += own[0].gap
+		}
+		h := c.f.height(own, box.W)
 		st := c.next()
 		if it.key {
-			out = append(out, c.lit(Box{box.X, box.Y + y, box.W, h}, st))
+			out = append(out, c.lit(Box{box.X, box.Y + y, box.W, c.f.height(own[:1], box.W)}, st))
 		}
-		out = append(out, shape{kind: words, Box: Box{box.X, box.Y + y, box.W, h}, text: ps, name: "Point", step: st})
+		out = append(out, shape{kind: words, Box: Box{box.X, box.Y + y, box.W, h}, text: own, name: "Point", step: st})
 		y += h
-		for _, kid := range it.kids {
-			ps := []para{{size: 19.5 * s, lead: 1.35, ink: k.dim, bullet: true, mark: k.dim, runs: kid.all()}}
-			in := 28 * s
-			h := c.f.height(ps, box.W-in)
-			y += 6 * s
-			out = append(out, shape{kind: words, Box: Box{box.X + in, box.Y + y, box.W - in, h}, text: ps, name: "Detail", step: st})
-			y += h
-		}
 	}
 	return out, y, nil
 }

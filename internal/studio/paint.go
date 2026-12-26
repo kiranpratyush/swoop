@@ -383,7 +383,7 @@ func (c *canvas) words(f *fonts, s *shape) {
 		base := y + r.base
 		if r.para.bullet && r.first {
 			d := r.size * 0.3
-			b := Box{x + r.size*0.12, base - r.size*0.36 - d/2, d, d}
+			b := Box{x + r.para.deep + r.size*0.12, base - r.size*0.36 - d/2, d, d}
 			c.fill(ellipse(b), solid(r.para.mark), b)
 		}
 		for _, p := range r.pieces {

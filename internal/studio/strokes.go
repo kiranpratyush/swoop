@@ -13,7 +13,8 @@ import (
 )
 
 // Strokes turns the shapes of an SVG drawing into lines for a pen, fitted into a w by h
-// area without changing their proportions. What is filled is hatched.
+// area without changing their proportions. What is filled is hatched, unless it is white,
+// and hides what was drawn before it.
 func Strokes(svg string, w, h float64) ([][]Pt, error) {
 	if !strings.Contains(svg, "<") {
 		svg = `<path d="` + svg + `"/>` // a bare path will do
@@ -27,7 +28,10 @@ func Strokes(svg string, w, h float64) ([][]Pt, error) {
 	at := []state{{m: [6]float64{1, 0, 0, 1, 0, 0}}}
 	var out [][]Pt
 	var view []float64
-	type area struct{ from, to int }
+	type area struct {
+		from, to int
+		white    bool
+	}
 	var filled []area
 	hidden := 0
 	for {
@@ -116,9 +120,10 @@ func Strokes(svg string, w, h float64) ([][]Pt, error) {
 			}
 			from := len(out)
 			b := bounds(segs)
-			out = append(out, flat(segs, max(0.2, max(b.W, b.H)/120))...)
-			if s.fill != "" && s.fill != "none" && s.fill != "transparent" && !strings.EqualFold(s.fill, "white") && e.Name.Local != "line" {
-				filled = append(filled, area{from, len(out)})
+			out = append(out, flat(segs, max(0.05, max(b.W, b.H)/300))...)
+			if s.fill != "" && s.fill != "none" && s.fill != "transparent" && e.Name.Local != "line" {
+				c, ok := colour(strings.ToLower(s.fill))
+				filled = append(filled, area{from, len(out), ok && c.R > 250 && c.G > 250 && c.B > 250})
 			}
 		}
 	}
@@ -144,11 +149,89 @@ func Strokes(svg string, w, h float64) ([][]Pt, error) {
 			l[i] = Pt{min(max(x+(l[i].X-b.X)*k, 0), w), min(max(y+(l[i].Y-b.Y)*k, 0), h)}
 		}
 	}
-	var hatch [][]Pt
-	for _, a := range filled {
-		hatch = append(hatch, hatched(out[a.from:a.to], 5)...)
+	var seen, hatch [][]Pt
+	at0 := 0
+	for i := 0; i <= len(filled); i++ { // each part is hidden by the filled shapes after it
+		end := len(out)
+		if i < len(filled) {
+			end = filled[i].from
+		}
+		var later [][][]Pt
+		for _, a := range filled[i:] {
+			later = append(later, out[a.from:a.to])
+		}
+		seen = append(seen, uncovered(out[at0:end], later)...)
+		if i < len(filled) {
+			a := filled[i]
+			seen = append(seen, uncovered(out[a.from:a.to], later[1:])...)
+			if !a.white {
+				hatch = append(hatch, uncovered(hatched(out[a.from:a.to], 5), later[1:])...)
+			}
+			at0 = a.to
+		}
 	}
-	return tidy(append(out, hatch...), 0.7), nil
+	return tidy(append(seen, hatch...), 0.3), nil
+}
+
+// uncovered is what can be seen of lines that lie under shapes.
+func uncovered(ls [][]Pt, shapes [][][]Pt) [][]Pt {
+	for _, s := range shapes {
+		x0, y0, x1, y1 := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
+		for _, l := range s {
+			for _, p := range l {
+				x0, y0, x1, y1 = min(x0, p.X), min(y0, p.Y), max(x1, p.X), max(y1, p.Y)
+			}
+		}
+		inside := func(p Pt) bool {
+			if p.X < x0 || p.X > x1 || p.Y < y0 || p.Y > y1 {
+				return false
+			}
+			in := false
+			for _, l := range s {
+				for i := range l {
+					a, b := l[i], l[(i+1)%len(l)]
+					if (a.Y > p.Y) != (b.Y > p.Y) && p.X < a.X+(p.Y-a.Y)/(b.Y-a.Y)*(b.X-a.X) {
+						in = !in
+					}
+				}
+			}
+			return in
+		}
+		var out [][]Pt
+		for _, l := range ls {
+			var cur []Pt
+			cut := false
+			step := func(p Pt) {
+				if inside(p) {
+					if len(cur) > 1 {
+						out = append(out, cur)
+					}
+					cur, cut = nil, true
+				} else {
+					cur = append(cur, p)
+				}
+			}
+			step(l[0])
+			for i := 1; i < len(l); i++ {
+				a, b := l[i-1], l[i]
+				n := 1
+				if max(a.X, b.X) > x0 && min(a.X, b.X) < x1 && max(a.Y, b.Y) > y0 && min(a.Y, b.Y) < y1 {
+					n += int(dist(a, b) / 2)
+				}
+				for k := 1; k <= n; k++ {
+					t := float64(k) / float64(n)
+					step(Pt{a.X + (b.X-a.X)*t, a.Y + (b.Y-a.Y)*t})
+				}
+			}
+			if !cut {
+				out = append(out, l)
+			} else if len(cur) > 1 {
+				out = append(out, cur)
+			}
+		}
+		ls = out
+	}
+	return ls
 }
 
 // hatched fills closed lines with one line that goes to and fro.
@@ -437,42 +520,6 @@ func tidy(ls [][]Pt, off float64) (out [][]Pt) {
 	return out
 }
 
-// Trace finds the lines a picture would be drawn with: its clearest edges, the long ones
-// first, as many as can be drawn in that time.
-func (p *Picture) Trace(w, h float64, most time.Duration) [][]Pt {
-	b := p.img.Bounds()
-	k := min(w/float64(b.Dx()), h/float64(b.Dy()))
-	pw, ph := float64(b.Dx())*k, float64(b.Dy())*k
-	gw := int(min(max(pw/1.6, 60), 420))
-	gh := max(8, int(float64(gw)*ph/pw))
-	g := tones(p.img, gw, gh)
-	g = g.blur().blur()
-	ls := g.edges()
-	length := func(l []Pt) (d float64) {
-		for i := 1; i < len(l); i++ {
-			d += dist(l[i-1], l[i])
-		}
-		return d
-	}
-	slices.SortStableFunc(ls, func(a, b []Pt) int { return int(length(b) - length(a)) })
-	x, y, s := (w-pw)/2, (h-ph)/2, pw/float64(gw)
-	var out [][]Pt
-	for _, l := range ls {
-		for i := range l {
-			l[i] = Pt{x + (l[i].X+0.5)*s, y + (l[i].Y+0.5)*s}
-		}
-		for range 4 {
-			l = smooth(l)
-		}
-		l = thin(l, 0.7)
-		if most -= time.Duration(len(l)+2) * Pace; most < 0 {
-			break
-		}
-		out = append(out, l)
-	}
-	return tidy(out, 0)
-}
-
 func smooth(l []Pt) []Pt {
 	o := slices.Clone(l)
 	for i := 1; i+1 < len(l); i++ {
@@ -499,22 +546,30 @@ func (t *toneMap) at(x, y int) float64 {
 	return t.v[min(max(y, 0), t.h-1)*t.w+min(max(x, 0), t.w-1)]
 }
 
-func tones(img image.Image, w, h int) *toneMap {
+// tones gives how light a picture is, and how much red, green and blue it has.
+func tones(img image.Image, w, h int) (light *toneMap, each []*toneMap) {
 	s := shrink(img, w, h)
-	t := &toneMap{w, h, make([]float64, w*h)}
+	for range 4 {
+		each = append(each, &toneMap{w, h, make([]float64, w*h)})
+	}
 	lo, hi := 1.0, 0.0
 	for y := range h {
 		for x := range w {
 			c := s.RGBAAt(min(x, s.Rect.Dx()-1), min(y, s.Rect.Dy()-1))
-			v := (0.3*float64(c.R) + 0.59*float64(c.G) + 0.11*float64(c.B)) / 255
-			t.v[y*w+x] = v
+			r, g, b := float64(c.R)/255, float64(c.G)/255, float64(c.B)/255
+			v := 0.3*r + 0.59*g + 0.11*b
 			lo, hi = min(lo, v), max(hi, v)
+			for i, v := range [4]float64{v, r, g, b} {
+				each[i].v[y*w+x] = v
+			}
 		}
 	}
-	for i := range t.v {
-		t.v[i] = (t.v[i] - lo) / max(hi-lo, 0.05)
+	for _, t := range each {
+		for i := range t.v {
+			t.v[i] = (t.v[i] - lo) / max(hi-lo, 0.05)
+		}
 	}
-	return t
+	return each[0], each[1:]
 }
 
 func (t *toneMap) blur() *toneMap {
@@ -533,19 +588,23 @@ func (t *toneMap) blur() *toneMap {
 	return o
 }
 
-// edges follows the ridges where light turns to dark.
-func (t *toneMap) edges() (out [][]Pt) {
-	w, h := t.w, t.h
-	mag, dir := make([]float64, w*h), make([]int, w*h)
+// edges follows the ridges where light turns to dark, or one colour to another.
+func edges(ts []*toneMap, low, high float64) (out [][]Pt, mag []float64) {
+	w, h := ts[0].w, ts[0].h
+	mag = make([]float64, w*h)
+	dir := make([]int, w*h)
 	for y := range h {
 		for x := range w {
-			gx := t.at(x+1, y-1) + 2*t.at(x+1, y) + t.at(x+1, y+1) - t.at(x-1, y-1) - 2*t.at(x-1, y) - t.at(x-1, y+1)
-			gy := t.at(x-1, y+1) + 2*t.at(x, y+1) + t.at(x+1, y+1) - t.at(x-1, y-1) - 2*t.at(x, y-1) - t.at(x+1, y-1)
-			mag[y*w+x] = math.Hypot(gx, gy)
-			dir[y*w+x] = (int(math.Round(math.Atan2(gy, gx)/(math.Pi/4))) + 8) % 4
+			for _, t := range ts { // the one that shows it best counts
+				gx := t.at(x+1, y-1) + 2*t.at(x+1, y) + t.at(x+1, y+1) - t.at(x-1, y-1) - 2*t.at(x-1, y) - t.at(x-1, y+1)
+				gy := t.at(x-1, y+1) + 2*t.at(x, y+1) + t.at(x+1, y+1) - t.at(x-1, y-1) - 2*t.at(x, y-1) - t.at(x+1, y-1)
+				if m := math.Hypot(gx, gy); m > mag[y*w+x] {
+					mag[y*w+x] = m
+					dir[y*w+x] = (int(math.Round(math.Atan2(gy, gx)/(math.Pi/4))) + 8) % 4
+				}
+			}
 		}
 	}
-	const low, high = 0.16, 0.42
 	keep := make([]bool, w*h)
 	for y := 1; y < h-1; y++ {
 		for x := 1; x < w-1; x++ {
@@ -588,5 +647,5 @@ func (t *toneMap) edges() (out [][]Pt) {
 			}
 		}
 	}
-	return out
+	return out, mag
 }
