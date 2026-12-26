@@ -31,7 +31,7 @@ What swoop gives up for being small and fast, and what does not work yet.
 
 ## Slides and drawings
 
-- Slides are laid out for you: you choose colour, mood and size, not the place of each thing. Your own PowerPoint templates are not used.
+- Slides are laid out for you: you choose colour, mood and size, not the place of each thing. Your own PowerPoint templates are not used, and a finished deck cannot be put into one either: its backgrounds and colours are fixed on every slide, so [the attempt fails](docs/COMPANY-TEMPLATES.md).
 - Pictures are free ones, so there are few of products and living people. For those, open a page that shows them; taking pictures from it needs the browser connection. Check the licence in the notes before you publish.
 - What an open file shows does not change under you: programs lock or keep what they have open, so a later change becomes a new file with a number.
 - Drawing takes the mouse, up to about 20 seconds for a photo. It draws outlines and hatching with the pen that is chosen, not shades, and a busy background is drawn as well.
