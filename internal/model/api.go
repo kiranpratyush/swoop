@@ -32,6 +32,13 @@ type Config struct {
 	Extra    string // appended to the system prompt
 	Trace    io.Writer
 	Log      io.Writer
+	Busy     func(what string) // told what the model is at when that takes long; may be nil
+}
+
+func (c Config) busy(format string, a ...any) {
+	if c.Busy != nil {
+		c.Busy(fmt.Sprintf(format, a...))
+	}
 }
 
 type Agent struct {

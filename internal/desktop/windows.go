@@ -15,7 +15,7 @@ import (
 // windows describes what is open and where, in screenshot coordinates. Without it the
 // model cannot tell a window it can already see from one it still has to bring up.
 func (d *Desktop) windows() string {
-	ws, err := d.sys.Windows()
+	ws, err := d.wins()
 	if err != nil || len(ws) == 0 {
 		return ""
 	}
@@ -43,6 +43,9 @@ func (d *Desktop) windows() string {
 			b.WriteString(", shown in the screenshot")
 		}
 		b.WriteString("\n")
+	}
+	if d.apart() {
+		fmt.Fprintf(&b, "You have monitor %s to yourself. The user is working on the other at the same time, and what is there is theirs: leave it alone unless the request is about it. Mouse and keyboard you share, and give back after every turn, so open a menu and choose from it in one turn. Say nothing of the windows on their screen.\n", d.co.on)
 	}
 	b.WriteString("Windows, most recently focused first, with their place in the screenshot:")
 	for i, w := range ws {
@@ -122,7 +125,12 @@ func (d *Desktop) stale() {
 func (d *Desktop) scene() string { return strings.TrimSpace(d.system() + "\n" + d.windows()) }
 
 func (d *Desktop) focus(id string) (tool.Result, error) {
-	ws, _ := d.sys.Windows()
+	ws, _ := d.wins()
+	for _, w := range ws {
+		if d.apart() && w.ID == id && w.Monitor != d.co.on {
+			return tool.Result{}, errTheirs
+		}
+	}
 	if len(ws) > 0 && ws[0].ID == id && ws[0].Focused {
 		return tool.Result{Text: "That window already had focus."}, nil
 	}
@@ -148,7 +156,7 @@ type windowArgs struct{ Op, To, ID string }
 
 // window manages one window; without an id, the focused one.
 func (d *Desktop) window(ctx context.Context, a windowArgs) (tool.Result, error) {
-	ws, err := d.sys.Windows()
+	ws, err := d.wins()
 	if err != nil {
 		return tool.Result{}, err
 	}

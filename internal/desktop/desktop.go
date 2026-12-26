@@ -41,6 +41,7 @@ type Desktop struct {
 	apps  []apps.App
 	tools []tool.Tool
 	*view
+	co sharing
 
 	// OnAction, if set, is told of each action as it starts, and OnPoint of each place
 	// the pointer goes, as fractions of the monitor. Neither may block.
@@ -100,6 +101,7 @@ func (d *Desktop) Close() { d.Leave() }
 
 // Leave lets go of every button and key, on every monitor.
 func (d *Desktop) Leave() {
+	defer d.giveBack()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, v := range d.views {
@@ -169,6 +171,9 @@ func (d *Desktop) watch(name string) error {
 }
 
 func (d *Desktop) followFocus() {
+	if d.co.on != "" { // swoop stays where it is
+		return
+	}
 	if name := d.focusedMonitor(); name != "" {
 		d.watch(name) // on failure the current one still works
 	}
@@ -176,7 +181,9 @@ func (d *Desktop) followFocus() {
 
 // Enter looks at the monitor the user is on, unless one was chosen with -output.
 func (d *Desktop) Enter() {
-	if d.cfg.Output == "" {
+	if d.co.on != "" {
+		d.watch(d.co.on)
+	} else if d.cfg.Output == "" {
 		d.followFocus()
 	}
 	d.ignore(d.cx, d.cy)
@@ -195,13 +202,15 @@ func (d *Desktop) Observe(ctx context.Context, acted, look bool) (*tool.Seen, er
 	o := &tool.Seen{}
 	opened := d.opening != ""
 	if acted {
+		defer d.lend()
 		d.awaitOpened(ctx)
+		d.claim(ctx)
 	}
 	private := ""
 	if acted && d.sight && !opened { // the app has not heard of a click or a key press yet
 		d.eye.WaitSettled(ctx, betweenActions, nil)
 	}
-	app, words := d.describe(ctx)
+	app, words := d.describe(ctx, d.at())
 	if app != nil && app.Private() {
 		private = "\n(No screenshot: a password or similar is readable on screen.)"
 	}
@@ -261,8 +270,7 @@ func (d *Desktop) Focused() apps.Window {
 	return apps.Window{Class: ws[0].Class, Title: ws[0].Title}
 }
 
-func (d *Desktop) describe(ctx context.Context) (apps.App, string) {
-	w := d.Focused()
+func (d *Desktop) describe(ctx context.Context, w apps.Window) (apps.App, string) {
 	if len(d.sys.Monitors()) > 0 && w == (apps.Window{}) {
 		return nil, "" // an empty workspace
 	}
@@ -278,7 +286,7 @@ func (d *Desktop) describe(ctx context.Context) (apps.App, string) {
 
 // Names are the names on show that speech recognition should expect.
 func (d *Desktop) Names(ctx context.Context) []string {
-	d.describe(ctx)
+	d.describe(ctx, d.Focused())
 	var out []string
 	for _, a := range d.apps {
 		out = append(out, a.Words()...)
@@ -296,6 +304,7 @@ func (d *Desktop) awaitOpened(ctx context.Context) {
 	}
 	for end := time.Now().Add(2500 * time.Millisecond); time.Now().Before(end) && ctx.Err() == nil; time.Sleep(15 * time.Millisecond) {
 		if d.windows() != before {
+			d.claim(ctx)
 			// The window exists before its contents do.
 			d.eye.WaitSettled(ctx, screen.Settle{Quiet: 150 * time.Millisecond, NoReact: 300 * time.Millisecond, Max: 1200 * time.Millisecond}, nil)
 			return
@@ -305,7 +314,7 @@ func (d *Desktop) awaitOpened(ctx context.Context) {
 
 // Look sees what there is to see now, without touching what Observe tracks.
 func (d *Desktop) Look(ctx context.Context) (loop.View, error) {
-	app, words := d.describe(ctx)
+	app, words := d.describe(ctx, d.at())
 	if words != "" {
 		return loop.View{Note: words + "\n\n" + d.scene()}, nil
 	}
@@ -336,7 +345,7 @@ func (d *Desktop) Settle(ctx context.Context, after string) {
 
 // Interrupted reports whether the pointer moved since the last observation.
 func (d *Desktop) Interrupted() error {
-	if !d.cfg.Takeover || !d.resting {
+	if !d.cfg.Takeover || !d.resting || d.co.on != "" { // on a screen of its own it waits instead
 		return nil
 	}
 	x, y, ok := d.sys.Cursor()
@@ -368,7 +377,30 @@ func (d *Desktop) Do(ctx context.Context, name string, raw json.RawMessage) (too
 			return tool.Result{}, err
 		}
 	}
+	tab := d.apart() && opensTab(name, raw)
+	if d.apart() && (shared[name] || tab) {
+		if d.in.Name() != d.co.on {
+			d.watch(d.co.on)
+			return tool.Result{}, errTheirs
+		}
+		if err := d.take(ctx, written[name]); err != nil {
+			return tool.Result{}, err
+		}
+		defer d.acted()
+	}
+	if tab { // like an address, it goes to the window used last
+		d.opening = d.windows()
+		d.expect()
+		if err := d.browse(ctx); err != nil {
+			return tool.Result{}, err
+		}
+	}
 	return t.Do(ctx, d.expand(raw))
+}
+
+func opensTab(name string, raw json.RawMessage) bool {
+	var a struct{ Op string }
+	return name == "browser" && json.Unmarshal(raw, &a) == nil && a.Op == "new_tab"
 }
 
 // kept stands for what an app has remembered for the model, which need not repeat it.
@@ -447,6 +479,9 @@ func (d *Desktop) ignore(x0, y0 int) {
 // swoop is done, unless they moved it meanwhile or it would land on another window and
 // take the focus with it.
 func (d *Desktop) Home() func() {
+	if d.co.on != "" {
+		return func() {} // it does so after every turn
+	}
 	x, y, ok := d.sys.Cursor()
 	return func() {
 		nx, ny, _ := d.sys.Cursor()

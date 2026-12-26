@@ -45,7 +45,7 @@ func (d *Desktop) Watch(ctx context.Context, earliest, latest time.Duration) (bo
 			x, y, moved = nx, ny, time.Now()
 		}
 		t := time.Since(start)
-		if (changed && t >= earliest || t >= latest) && time.Since(moved) > handsUp {
+		if (changed && t >= earliest || t >= latest) && (d.co.on != "" || time.Since(moved) > handsUp) {
 			return changed, nil
 		}
 		select {

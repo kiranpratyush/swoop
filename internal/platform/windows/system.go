@@ -18,6 +18,7 @@ import (
 	"unsafe"
 
 	win "golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 
 	"swoop/internal/platform"
 )
@@ -66,6 +67,16 @@ func (w *Windows) Launch(id string) error {
 		}
 	}
 	return fmt.Errorf("no program %q", id)
+}
+
+func (*Windows) Browser() string {
+	k, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice`, registry.QUERY_VALUE)
+	if err != nil {
+		return ""
+	}
+	defer k.Close()
+	id, _, _ := k.GetStringValue("ProgId") // such as BraveHTML, MSEdgeHTM
+	return id
 }
 
 func (*Windows) OpenURL(url string) error {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"image"
+	"time"
 
 	"swoop/internal/screen"
 	"swoop/internal/tool"
@@ -25,6 +26,9 @@ type Platform interface {
 	Windows() ([]Window, error)
 	Cursor() (x, y int, ok bool)
 	MoveCursor(x, y int)
+	// Idle is how long ago mouse or keyboard were last used, by the user or by swoop. It is
+	// not ok where a system does not tell.
+	Idle() (ago time.Duration, ok bool)
 
 	// Display opens a monitor by name; an empty name is any.
 	Display(monitor string) (Display, error)
@@ -42,6 +46,9 @@ type Platform interface {
 	Programs() []Program
 	Launch(id string) error
 	OpenURL(url string) error
+	// Browser is the name of the program that OpenURL uses, as the system has it; empty if
+	// unknown.
+	Browser() string
 
 	// Status is what a screenshot shows badly or not at all: volume, battery and so on.
 	Status() []string

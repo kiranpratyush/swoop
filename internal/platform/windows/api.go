@@ -45,6 +45,8 @@ var (
 	getCursor = entry(user32, "GetCursorPos")
 	setCursor = entry(user32, "SetCursorPos")
 	sendInput = entry(user32, "SendInput")
+	lastInput = entry(user32, "GetLastInputInfo")
+	tickCount = entry(kernel, "GetTickCount")
 	mapKey    = entry(user32, "MapVirtualKeyW")
 
 	createDC      = entry(gdi32, "CreateDCW")

@@ -213,6 +213,15 @@ func (*Windows) Cursor() (x, y int, ok bool) {
 
 func (*Windows) MoveCursor(x, y int) { setCursor.Call(uintptr(x), uintptr(y)) }
 
+func (*Windows) Idle() (time.Duration, bool) {
+	last := struct{ size, at uint32 }{size: 8}
+	if r, _, _ := lastInput.Call(ptr(&last)); r == 0 {
+		return 0, false
+	}
+	now, _, _ := tickCount.Call()
+	return time.Duration(uint32(now)-last.at) * time.Millisecond, true // both wrap around alike
+}
+
 func handle(id string) (uintptr, error) {
 	n, err := strconv.ParseUint(strings.TrimPrefix(id, "0x"), 16, 64)
 	if err != nil || !yes(isWindow, uintptr(n)) {

@@ -25,6 +25,7 @@ import (
 type Linux struct {
 	conn *wl.Conn
 	hypr *hypr.Client // nil on other compositors
+	rest *rest        // nil if the compositor does not tell
 }
 
 var _ platform.Platform = (*Linux)(nil)
@@ -34,7 +35,7 @@ func Open() (platform.Platform, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Linux{conn: conn, hypr: hypr.Connect()}, nil
+	return &Linux{conn: conn, hypr: hypr.Connect(), rest: watchRest(conn)}, nil
 }
 
 func (l *Linux) Close() { l.conn.Close() }
@@ -231,6 +232,19 @@ func (l *Linux) Workspace(to string) error {
 func (l *Linux) Programs() []platform.Program { return installed() }
 func (l *Linux) Launch(id string) error       { return launch(id) }
 func (l *Linux) OpenURL(url string) error     { return start("xdg-open", url) }
+
+func (l *Linux) Browser() string {
+	// On Omarchy the usual answer is a script that looks up the real one.
+	for _, c := range [][]string{{"omarchy-cmd-default-browser"}, {"xdg-settings", "get", "default-web-browser"}} {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		out, err := exec.CommandContext(ctx, c[0], c[1:]...).Output()
+		cancel()
+		if s := strings.TrimSpace(string(out)); err == nil && s != "" {
+			return strings.TrimSuffix(s, ".desktop")
+		}
+	}
+	return ""
+}
 
 func (l *Linux) Adjust(ctx context.Context, what, to string) error {
 	command := map[string]string{

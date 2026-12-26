@@ -314,3 +314,28 @@ func TestApps(t *testing.T) {
 		t.Error(a)
 	}
 }
+
+// TestIdle: working beside the user depends on knowing when they last did something.
+func TestIdle(t *testing.T) {
+	sys, err := Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	on, err := sys.Display("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(600 * time.Millisecond)
+	before, ok := sys.Idle()
+	if !ok {
+		t.Fatal("the system does not say")
+	}
+	for i := range 3 {
+		if err := on.Move(100+i*50, 100, 1000, 1000); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if after, _ := sys.Idle(); before < 300*time.Millisecond || after > 250*time.Millisecond {
+		t.Errorf("idle for %v, and for %v after a movement", before, after)
+	}
+}

@@ -114,3 +114,16 @@ func listen(heard func(string)) (func(), error) {
 	}()
 	return func() { signal.Stop(c); windows.SetEvent(over) }, nil
 }
+
+// parents returns a way to look up parents; 0 is none.
+func parents() func(pid int) int {
+	all := map[int]int{}
+	if snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0); err == nil {
+		defer windows.CloseHandle(snap)
+		e := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
+		for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
+			all[int(e.ProcessID)] = int(e.ParentProcessID)
+		}
+	}
+	return func(pid int) int { return all[pid] }
+}

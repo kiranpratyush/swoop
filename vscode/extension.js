@@ -427,8 +427,8 @@ const ops = {
 
   // terminal runs a shell command the user asked for and returns what it printed. One
   // that could destroy something is only typed in: it waits for "run it".
-  async terminal({ text }) {
-    const term = vscode.window.activeTerminal || vscode.window.createTerminal({ cwd: folders()[0]?.uri });
+  async terminal({ text, own }) {
+    const term = await terminalBeside(own || []);
     term.show(true);
     if (!text) return "terminal shown";
     if (/[\r\n]/.test(text)) throw new Error("one command at a time");
@@ -472,6 +472,17 @@ const ops = {
     return "done";
   },
 };
+
+let spare = null; // the terminal opened because swoop runs in the user's
+
+// terminalBeside is the active terminal, unless swoop itself runs in it: whatever is typed
+// there, swoop takes for a request. own are its process and those it was started from.
+async function terminalBeside(own) {
+  const active = vscode.window.activeTerminal;
+  if (active && !own.includes(await active.processId)) return active;
+  if (!spare || !vscode.window.terminals.includes(spare)) spare = vscode.window.createTerminal({ cwd: folders()[0]?.uri });
+  return spare;
+}
 
 async function answer(line) {
   let error, text = "";
