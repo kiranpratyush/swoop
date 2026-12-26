@@ -17,7 +17,7 @@ swoop's own source is under the [MIT licence](LICENSE). It builds on the work of
 
 `go.mod` lists them all, with the smaller ones that these bring along (MIT, BSD and Apache 2.0).
 
-The speech library has espeak-ng compiled into it. A program built and shared together with that library, such as the ready-made Windows package, is therefore passed on under the GPL 3.0 as a whole; swoop's source in this repository stays MIT. The package carries the licence texts, and its corresponding source is this repository at the commit it was built from, together with sherpa-onnx at the version in `go.mod`.
+The speech library has espeak-ng compiled into it. A program built and shared together with that library, such as the ready-made packages under Releases, is therefore passed on under the GPL 3.0 as a whole; swoop's source in this repository stays MIT. The packages carry the licence texts, and their corresponding source is this repository at the commit they were built from, together with sherpa-onnx at the version in `go.mod`.
 
 ## Speech models
 

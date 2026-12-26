@@ -177,4 +177,4 @@ On Windows, with [MinGW-w64](https://www.mingw-w64.org) and Git Bash, `.github/p
 
 ## Licence
 
-[MIT](LICENSE). The libraries and speech models it uses have their own licences, listed in [THIRD_PARTY.md](THIRD_PARTY.md).
+[MIT](LICENSE) for the source. The ready-made packages contain a GPL 3.0 library, and all libraries and speech models have their own licences, listed in [THIRD_PARTY.md](THIRD_PARTY.md).

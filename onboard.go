@@ -150,6 +150,9 @@ func (g guide) choose(all []found) map[string]string {
 		}
 	}
 	g.say("  using %s", act[n].name)
+	if !act[n].ready {
+		g.say("  Sign in to it before you start swoop: %s", strings.TrimPrefix(act[n].signIn, "run: "))
+	}
 	return set
 }
 

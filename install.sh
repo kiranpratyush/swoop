@@ -5,7 +5,7 @@
 set -euo pipefail
 
 main() {
-  local from=https://github.com/kiranpratyush/swoop/releases/latest/download
+  local from="${SWOOP_FROM:-https://github.com/kiranpratyush/swoop/releases/latest/download}" # another place, for tests
   local file=swoop-linux-x86_64.tar.gz
   local app="${XDG_DATA_HOME:-$HOME/.local/share}/swoop/app" bin="$HOME/.local/bin"
   fail() { echo "swoop: $*" >&2; exit 1; }

@@ -36,9 +36,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - run: |
-          gh run download "$RUN" -R "$REPO" -D in && mkdir all && mv in/*/* all/ && cd all && sha256sum * > SHA256SUMS
+          gh run download "$RUN" -R "$REPO" -D in
+          mkdir all; mv in/*/* all/; cd all; sha256sum * > SHA256SUMS
           gh release view "$TAG" -R "$REPO" >/dev/null 2>&1 || gh release create "$TAG" -R "$REPO" --verify-tag --title "swoop $TAG" --notes "Experimental: not production ready. Installing is described in the README."
           gh release upload "$TAG" -R "$REPO" --clobber *
         env: { GH_TOKEN: "${{ github.token }}", RUN: "${{ github.run_id }}", REPO: "${{ github.repository }}", TAG: "${{ github.ref_name }}" }
