@@ -172,6 +172,12 @@ func run() error {
 	if *keep && !*dry {
 		past = openHistory()
 	}
+	var busy func(string) // the panel, once there is one
+	acfg.Busy = func(what string) {
+		if busy != nil {
+			busy(what)
+		}
+	}
 	hands, name, err := open(*via, acfg, desk, *brain, *triage, *expert, past)
 	if err != nil {
 		return err
@@ -191,7 +197,7 @@ func run() error {
 			s.ui = ui.New(scr, desk.OutputName())
 			defer s.ui.Close()
 			desk.OnAction, desk.OnPoint = s.ui.Doing, s.ui.Point
-			backend.Tell = s.ui.Doing
+			backend.Tell, busy = s.ui.Doing, s.ui.Doing
 			if p, ok := hands.(*loop.Pair); ok {
 				p.Draft = s.ui.Doing
 			}
@@ -321,8 +327,6 @@ type event struct {
 	alt  string // what the other recogniser heard
 	stop bool
 	eof  bool
-
-	typed bool // rather than said
 }
 
 // session joins everything the user can say or type into one stream of instructions.
@@ -857,9 +861,6 @@ func (s *session) work(first event) error {
 					said = append(said, e.text)
 					s.desk.Heard(e.text)
 					s.ui.Working(e.text)
-					if e.typed {
-						s.backend.Typed(e.full())
-					}
 					select {
 					case steer <- e.full():
 					default:
@@ -922,7 +923,7 @@ func typed(line string) event {
 	if voice.OnlyStop(line) {
 		return event{stop: true}
 	}
-	return event{text: line, typed: true}
+	return event{text: line}
 }
 
 func readLines(r io.Reader, out chan<- event) {

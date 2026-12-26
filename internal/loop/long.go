@@ -116,7 +116,6 @@ type Long struct {
 
 	mu     sync.Mutex
 	asides []string
-	typed  string
 }
 
 // Stretches is how many the last job took.
@@ -131,24 +130,6 @@ func (l *Long) Aside(what string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.asides = keepLast(l.asides, clip(strings.Join(strings.Fields(what), " "), 100), 8)
-}
-
-// Typed announces that the words about to come were typed. Unlike what a microphone picks
-// up they are surely meant for the hands, in whatever language, so these hear them at once.
-func (l *Long) Typed(s string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.typed = s
-}
-
-func (l *Long) pressing(s string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if s == l.typed {
-		l.typed = ""
-		return true
-	}
-	return urgent.MatchString(s)
 }
 
 const asideMark = "\n(Since the last request, swoop itself did at once what the user asked for: "
@@ -321,7 +302,7 @@ var urgent = regexp.MustCompile(`(?i)\b(no|nope|not|never|stop|wait|hold on|canc
 
 // stretch lets the hands work once, noting what the user says to them meanwhile. During a
 // job that goes on, that need not disturb them in the middle of a step, nor does it
-// otherwise once they are at work, unless it was typed or sounds urgent.
+// otherwise once they are at work, unless it sounds urgent.
 func (l *Long) stretch(ctx context.Context, task string, steer <-chan string, goes bool) (reply string, heard []string, err error) {
 	type outcome struct {
 		reply string
@@ -344,7 +325,7 @@ func (l *Long) stretch(ctx context.Context, task string, steer <-chan string, go
 					continue
 				}
 				heard = append(heard, s)
-				if turns, _ := l.World.Progress(); goes || turns > 0 && !l.pressing(s) {
+				if turns, _ := l.World.Progress(); goes || turns > 0 && !urgent.MatchString(s) {
 					l.World.Overheard(s)
 					continue
 				}

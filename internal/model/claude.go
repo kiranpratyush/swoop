@@ -182,6 +182,7 @@ func (c *CLI) once(parent context.Context, task string, steer <-chan string) (re
 	scans := map[int]*scanner{}
 	open := map[int]*batch{}
 	counts := map[int]int{}
+	var long writing
 	interrupted := false
 	done := ctx.Done()
 	var giveUp <-chan time.Time
@@ -206,6 +207,7 @@ func (c *CLI) once(parent context.Context, task string, steer <-chan string) (re
 				fmt.Fprintf(c.cfg.Log, "  still waiting for %s to finish (%.0fs); say or type something to interrupt\n", acting, waited.Seconds())
 			} else if waited >= patience {
 				fmt.Fprintf(c.cfg.Log, "  still waiting for the model (%.0fs); say or type something to interrupt\n", waited.Seconds())
+				c.cfg.busy("still thinking (%.0f s)", waited.Seconds())
 			}
 			slow.Reset(patience)
 		case e, ok := <-proc.stream():
@@ -247,6 +249,7 @@ func (c *CLI) once(parent context.Context, task string, steer <-chan string) (re
 					c.ttft = ms(time.Since(c.asked))
 				}
 				c.mu.Unlock()
+				long = writing{since: time.Now()}
 				if v.ContentBlock.Name == toolName {
 					scans[v.Index], open[v.Index], counts[v.Index] = &scanner{}, c.batch(v.ContentBlock.ID), 0
 				}
@@ -255,6 +258,10 @@ func (c *CLI) once(parent context.Context, task string, steer <-chan string) (re
 					for _, a := range s.feed(v.Delta.PartialJSON) {
 						open[v.Index].offer(counts[v.Index], a)
 						counts[v.Index]++
+						long = writing{since: time.Now()}
+					}
+					if n := len(s.cur); long.due(time.Now()) && n > 0 {
+						c.cfg.busy("writing, %d characters so far", n)
 					}
 				}
 			case "content_block_stop":

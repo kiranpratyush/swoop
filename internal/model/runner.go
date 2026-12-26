@@ -141,6 +141,18 @@ func (b *batch) finish() {
 	}
 }
 
+// writing says when to tell the user that an action is still being written: a long text,
+// such as a program, takes the model many seconds, in which nothing else can be seen.
+type writing struct{ since, told time.Time }
+
+func (w *writing) due(now time.Time) bool {
+	if now.Sub(w.since) < 2*time.Second || now.Sub(w.told) < time.Second {
+		return false
+	}
+	w.told = now
+	return true
+}
+
 // scanner pulls complete objects out of {"actions":[{...},{...}]} as text streams in.
 type scanner struct {
 	depth    int
