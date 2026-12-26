@@ -99,7 +99,6 @@ func TestFilmWeb(t *testing.T) {
 		take, url, typed string
 		parts            []any
 	}{
-		{"flights", "https://www.google.com/travel/flights?hl=en&curr=EUR&q=one%20way%20flights%20from%20munich%20to%20madrid%20on%20april%205", "", []any{4 * time.Second, "Find me a nonstop flight from Berlin to Lisbon on the twelfth of March, one way. Which one is the cheapest?", 45 * time.Second}},
 		{"map", "https://www.openstreetmap.org/#map=13/52.5200/13.4050", "", []any{4 * time.Second, "Show me the walking route from the Brandenburg Gate to the Berlin TV tower. How long does it take?", 40 * time.Second}},
 		{"wiki", "https://en.wikipedia.org/wiki/Main_Page", "", []any{4 * time.Second, "Look up the Voyager one spacecraft and tell me how far away it is.", 25 * time.Second, "Now show me the picture it took of Earth.", 25 * time.Second}},
 		{"news", "https://news.ycombinator.com/", "", []any{4 * time.Second, "Which three stories on this page have the most comments? Open the discussion of the first one and tell me in one sentence what people say.", 40 * time.Second}},
@@ -148,7 +147,7 @@ func (w *world) browse(url, zoom string) {
 	dir := filepath.Dir(w.log)
 	os.WriteFile(dir+"/Local State", []byte(`{"brave":{"p3a":{"enabled":false,"notice_acknowledged":true}}}`), 0o600)
 	args := []string{"--user-data-dir=" + dir, "--remote-debugging-port=0", "--no-first-run", "--ozone-platform=wayland", "--disable-gpu", "--password-store=basic",
-		"--disable-extensions", "--lang=en", "--force-device-scale-factor=" + zoom,
+		"--disable-extensions", "--test-type", "--lang=en", "--force-device-scale-factor=" + zoom,
 		"--host-resolver-rules=MAP *.googlesyndication.com 0.0.0.0, MAP *.doubleclick.net 0.0.0.0, MAP *.adtrafficquality.google 0.0.0.0, MAP *.googletagservices.com 0.0.0.0"}
 	// Links open in this browser too, as they do on a desktop.
 	os.WriteFile(dir+"/bin/xdg-open", []byte("#!/bin/sh\nexec brave '"+strings.Join(args, "' '")+"' \"$1\" >/dev/null 2>&1\n"), 0o700)
@@ -196,6 +195,8 @@ func TestFilmGame(t *testing.T) {
 		t.Skip("set SWOOP_FILM to a directory to record the demo")
 	}
 	invite, joined := make(chan string, 1), make(chan bool, 1)
+	const tidy = `document.head.insertAdjacentHTML('beforeend','<style>iframe,ins,[id*=ad-],[class*=ad-]{display:none!important}</style>')`
+	const words = "house, tree, sun, car, snowman, flower, boat, ladder, cake, fish, umbrella, rainbow, pizza, cactus, glasses"
 	const enter = `(()=>{const n=document.querySelector('.input-name');n.value=%q;n.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector(%q).click()})()`
 	for _, name := range []string{"Ada", "Bob"} {
 		t.Run(name, func(t *testing.T) {
@@ -207,6 +208,7 @@ func TestFilmGame(t *testing.T) {
 				w.script(fmt.Sprintf(enter, "swoop Ada", ".button-create"))
 				time.Sleep(3 * time.Second)
 				w.script(`for(const [k,v] of [['slots','2'],['drawtime','100'],['rounds','2']]){const e=document.querySelector('#item-settings-'+k);e.value=v;e.dispatchEvent(new Event('change',{bubbles:true}))}`)
+				w.script(`const c=document.querySelector('#item-settings-customwords');c.value='` + words + `';c.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('#item-settings-customwordsonly').click()`)
 				invite <- w.script(`document.querySelector('#input-invite').value`)
 				go func() {
 					<-joined
@@ -220,6 +222,7 @@ func TestFilmGame(t *testing.T) {
 				time.Sleep(2 * time.Second)
 				joined <- true
 			}
+			w.script(tidy)
 			film(t, w, "game-"+name, 6*time.Minute, []string{"-planner", "claude-sonnet-5-6"}, "", 3*time.Second,
 				"Play this game until it ends. When it is your turn, choose a word and draw it well, in colour. When the other one draws, guess the word in the chat. Do not ask me.", 330*time.Second)
 		})

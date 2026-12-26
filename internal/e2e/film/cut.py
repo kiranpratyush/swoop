@@ -23,9 +23,9 @@ def run(*a):
 
 def backdrop(name, *draw):
     to = os.path.join(tmp, name + ".png")
-    run("magick", "-size", "%dx%d" % (W, H), "xc:#14141d",
-        "(", "-size", "1900x1300", "radial-gradient:#3d2b44-#14141d00", ")", "-geometry", "-700-600", "-compose", "over", "-composite",
-        "(", "-size", "2000x1500", "radial-gradient:#50322c-#14141d00", ")", "-geometry", "+950+400", "-composite", *draw, "-depth", "8", to)
+    # Two soft lights, drawn small and blown up, with grain against banding.
+    run("magick", "-size", "240x135", "xc:#14141d", "-fill", "#46304f", "-draw", "circle 20,5 60,30", "-fill", "#5c3a30", "-draw", "circle 230,135 185,110",
+        "-blur", "0x32", "-resize", "%dx%d!" % (W, H), "-attenuate", "0.04", "+noise", "Gaussian", *draw, "-depth", "8", to)
     return to
 
 
