@@ -605,6 +605,12 @@ func edges(ts []*toneMap, low, high float64) (out [][]Pt, mag []float64) {
 			}
 		}
 	}
+	return ridges(mag, dir, w, h, low, high, max(7, w/40)), mag
+}
+
+// ridges follows where mag is highest across the direction dir, in eighths of a turn. A line
+// begins over high and goes on over low; shorter ones than least are left out.
+func ridges(mag []float64, dir []int, w, h int, low, high float64, least int) (out [][]Pt) {
 	keep := make([]bool, w*h)
 	for y := 1; y < h-1; y++ {
 		for x := 1; x < w-1; x++ {
@@ -642,10 +648,10 @@ func edges(ts []*toneMap, low, high float64) (out [][]Pt, mag []float64) {
 			l := follow(x, y)
 			slices.Reverse(l)
 			l = append(append(l, Pt{float64(x), float64(y)}), follow(x, y)...)
-			if len(l) >= max(7, w/40) {
+			if len(l) >= least {
 				out = append(out, l)
 			}
 		}
 	}
-	return out, mag
+	return out
 }
