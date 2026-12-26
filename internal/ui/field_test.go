@@ -100,3 +100,10 @@ func TestTyping(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestDrawable(t *testing.T) {
+	p := newPainter(Look{})
+	if s := p.drawable("✓ Größe 5 €, 日本 ❤️"); s != " Größe 5 €, 日本 " {
+		t.Errorf("%q", s)
+	}
+}

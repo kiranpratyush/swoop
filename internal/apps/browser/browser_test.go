@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -67,7 +68,13 @@ func open(t *testing.T) (*Browser, string) {
 	}))
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
-	c := exec.Command(bin, "--headless=new", "--remote-debugging-port=0", "--user-data-dir="+dir, "--no-first-run", "--disable-gpu", "--window-size=1200,800", srv.URL)
+	args := []string{"--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + dir, "--no-first-run", "--disable-gpu", "--window-size=1200,800", srv.URL}
+	if os.Getenv("CI") != "" { // machines that build do not let Chrome set up its sandbox
+		args = append([]string{"--no-sandbox"}, args...)
+	}
+	c := exec.Command(bin, args...)
+	var said bytes.Buffer
+	c.Stderr = &said
 	c.Env = append(os.Environ(), "HOME="+dir)
 	if err := proc.Tether(c); err != nil {
 		t.Fatal(err)
@@ -84,7 +91,7 @@ func open(t *testing.T) (*Browser, string) {
 			}
 		}
 	}
-	t.Fatal("the browser did not come up")
+	t.Fatalf("the browser did not come up: %.2000s", said.String())
 	return nil, ""
 }
 

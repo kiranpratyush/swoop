@@ -8,10 +8,12 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/basicfont"
 	"golang.org/x/image/font/opentype"
+	"golang.org/x/image/font/sfnt"
 	"golang.org/x/image/math/fixed"
 	"golang.org/x/image/vector"
 )
@@ -28,6 +30,24 @@ type painter struct {
 	back, text, dim    color.RGBA
 	accent, good, bad  color.RGBA
 	pointer            []*image.RGBA // at rest, then the frames of a click
+	font               *sfnt.Font    // what the text is written in; nil for the built-in one
+}
+
+// drawable leaves out the symbols that the font lacks: ticks and smileys say nothing as
+// empty boxes. Letters stay, so that a script it lacks does not vanish without a trace.
+func (p *painter) drawable(s string) string {
+	var b sfnt.Buffer
+	return strings.Map(func(r rune) rune {
+		if r < 0x80 || !unicode.In(r, unicode.So, unicode.Sk, unicode.Variation_Selector) {
+			return r
+		}
+		if p.font != nil {
+			if i, err := p.font.GlyphIndex(&b, r); err == nil && i != 0 {
+				return r
+			}
+		}
+		return -1
+	}, s)
 }
 
 // Look is how the user's desktop looks. What is empty keeps its default; colours are
@@ -56,6 +76,9 @@ func newPainter(k Look) *painter {
 		if parsed, err := opentype.Parse(b); err == nil {
 			if x, err := opentype.NewFace(parsed, &opentype.FaceOptions{Size: f.size, DPI: 72, Hinting: font.HintingFull}); err == nil {
 				*f.to = x
+				if f.to == &p.body {
+					p.font = parsed
+				}
 			}
 		}
 	}
@@ -92,7 +115,7 @@ func (p *painter) panel(s state) *image.RGBA {
 	}
 	var ls []line
 	add := func(text string, face font.Face, col color.RGBA, limit, gap int) {
-		for i, l := range wrap(face, text, panelWidth-2*pad, limit) {
+		for i, l := range wrap(face, p.drawable(text), panelWidth-2*pad, limit) {
 			if i > 0 {
 				gap = 0
 			}

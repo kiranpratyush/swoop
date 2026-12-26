@@ -116,6 +116,17 @@ func live(t *testing.T) *world {
 	return liveApp(t, "app.py")
 }
 
+// real sends swoop to the real models instead of the scripted one.
+func (w *world) real() {
+	keep := w.env[:0]
+	for _, e := range w.env {
+		if !strings.HasPrefix(e, "ANTHROPIC_") {
+			keep = append(keep, e)
+		}
+	}
+	w.env = keep
+}
+
 func liveApp(t *testing.T, script string) *world {
 	if os.Getenv("SWOOP_LIVE") == "" {
 		t.Skip("set SWOOP_LIVE=1 to run against the real Claude CLI")
@@ -124,13 +135,7 @@ func liveApp(t *testing.T, script string) *world {
 	w.realHome()
 	// Tests must neither read nor add to what the user has asked for.
 	w.env = append(w.env, "XDG_STATE_HOME="+filepath.Dir(w.log), "SWOOP_DEBUG="+os.Getenv("SWOOP_DEBUG"))
-	keep := w.env[:0]
-	for _, e := range w.env {
-		if !strings.HasPrefix(e, "ANTHROPIC_") {
-			keep = append(keep, e)
-		}
-	}
-	w.env = keep
+	w.real()
 	if agy, err := exec.LookPath("agy"); err == nil { // it alone may use the session's keyring, to sign in
 		sh := fmt.Sprintf("#!/bin/sh\nXDG_RUNTIME_DIR='%s' DBUS_SESSION_BUS_ADDRESS='%s' exec '%s' \"$@\"\n", os.Getenv("XDG_RUNTIME_DIR"), os.Getenv("DBUS_SESSION_BUS_ADDRESS"), agy)
 		if err := os.WriteFile(filepath.Dir(w.log)+"/bin/agy", []byte(sh), 0o700); err != nil {
