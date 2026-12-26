@@ -29,7 +29,13 @@ func TestLooks(t *testing.T) {
 		{mode: Listening, heard: "What song is playing?", reply: "\u201cAjib Dastan Hai Yeh\u201d by Lata Mangeshkar, on Spotify. Want it on your main monitor?"},
 		{mode: Listening, reply: "Claude did not answer. Say it again.", failed: true},
 	} {
-		put(p.panel(s), 40+(i/3)*560, 36+(i%3)*[]int{110, 190}[i/3])
+		s.mic = i != 0
+		panel := p.panel(s)
+		x, y := 40+(i/3)*560, 36+(i%3)*[]int{110, 190}[i/3]
+		put(panel, x, y)
+		if s.mic {
+			put(p.mic(s.muted), x+panel.Bounds().Dx()-micInset-micSize, y+micInset)
+		}
 	}
 	for i, f := range p.pointer {
 		put(f, 60+i*90, 480)

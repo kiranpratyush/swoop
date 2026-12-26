@@ -11,10 +11,16 @@ import (
 	"time"
 )
 
-// Screen places small click-through images above all windows.
+// Screen places small images above all windows. Clicks pass through them.
 type Screen interface {
 	// Panel shows img at the right-hand side of a monitor; nil removes it.
 	Panel(monitor string, img *image.RGBA) error
+	// Button shows img on top of the panel, inset from its top right corner; nil removes
+	// it. This alone takes clicks. It is apart from the panel because that changes size,
+	// which would pull the button from under the mouse.
+	Button(monitor string, img *image.RGBA, right, top int) error
+	// Clicked sets who is told of those clicks. It must not block.
+	Clicked(func())
 	// Pointer shows img with its tip at (x, y), in fractions of the monitor; nil removes it.
 	Pointer(monitor string, img *image.RGBA, x, y float64) error
 	// Edge shows img along one side of a monitor; nil removes it.
@@ -59,6 +65,7 @@ type state struct {
 	monitor string
 	mode    Mode
 	muted   bool
+	mic     bool   // there is a microphone to mute
 	heard   string // the user's words
 	doing   string // the latest action or thought
 	reply   string
@@ -97,6 +104,14 @@ func (u *UI) poke() {
 
 func (u *UI) Monitor(name string) { u.change(func(s *state) { s.monitor = name }) }
 func (u *UI) Mute(on bool)        { u.change(func(s *state) { s.muted = on }) }
+
+// Mutable puts a microphone button on the panel; toggle is called when it is clicked.
+func (u *UI) Mutable(toggle func()) {
+	if u != nil {
+		u.scr.Clicked(toggle)
+		u.change(func(s *state) { s.mic = true })
+	}
+}
 
 // Hearing shows words as they are recognised.
 func (u *UI) Hearing(text string) {
@@ -161,6 +176,7 @@ func (u *UI) loop() {
 		u.mu.Unlock()
 		moved := s.monitor != shown.monitor
 		if moved && !first {
+			u.scr.Button(shown.monitor, nil, 0, 0)
 			u.scr.Panel(shown.monitor, nil)
 			u.scr.Pointer(shown.monitor, nil, 0, 0)
 			if lit {
@@ -172,6 +188,9 @@ func (u *UI) loop() {
 		p.x, p.y, p.pointer, p.clicks, q.x, q.y, q.pointer, q.clicks = 0, 0, false, 0, 0, 0, false, 0
 		if p != q || first {
 			u.scr.Panel(s.monitor, u.paint.panel(s))
+		}
+		if s.mic && (!shown.mic || moved || s.muted != shown.muted) {
+			u.scr.Button(s.monitor, u.paint.mic(s.muted), micInset, micInset)
 		}
 		if s.reply != "" {
 			expire.Reset(time.Until(s.until))

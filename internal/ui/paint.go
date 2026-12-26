@@ -141,6 +141,9 @@ func (p *painter) panel(s state) *image.RGBA {
 	w, h := panelWidth, 2*pad+head-6
 	if len(ls) == 0 {
 		w = pad + 2*orb + 12 + font.MeasureString(p.title, label).Ceil() + pad + 4
+		if s.mic {
+			w += 2*orb + 8
+		}
 	}
 	for _, l := range ls {
 		h += l.gap + lineHeight(l.face)
@@ -156,6 +159,46 @@ func (p *painter) panel(s state) *image.RGBA {
 	for _, l := range ls {
 		y += l.gap + lineHeight(l.face)
 		write(img, l.face, l.text, pad, y-descent(l.face), l.col)
+	}
+	return img
+}
+
+const (
+	micSize  = 36 // a little more than is drawn, to be easy to hit
+	micInset = 9
+)
+
+// mic is the button that mutes: a microphone, struck through and red while it is off.
+func (p *painter) mic(off bool) *image.RGBA {
+	img := image.NewRGBA(image.Rect(0, 0, micSize, micSize))
+	const x, y, r = float32(micSize / 2), float32(micSize / 2), float32(14)
+	ground, ink := mix(p.back, p.text, 0.14), p.text
+	if off {
+		ground, ink = p.bad, p.back
+	}
+	fill(img, func(z *vector.Rasterizer) { rounded(z, 0, 0, micSize, micSize, micSize/2) }, p.back)
+	bar := func(x0, y0, x1, y1, r float32, c color.RGBA) {
+		fill(img, func(z *vector.Rasterizer) { rounded(z, x+x0, y+y0, x+x1, y+y1, r) }, c)
+	}
+	fill(img, circle(x, y, r), ground)
+	bar(-5, -5, 5, 4.6, 4.8, ink) // the bracket, hollowed out and open at the top
+	bar(-3.7, -6, 3.7, 3.3, 3.6, ground)
+	bar(-6, -8, 6, -1.2, 0.5, ground)
+	bar(-2.5, -8, 2.5, 1.9, 2.5, ink)
+	bar(-0.7, 4, 0.7, 7, 0.6, ink)
+	bar(-3, 6.2, 3, 7.6, 0.7, ink)
+	if off {
+		slash := func(w float32, c color.RGBA) {
+			fill(img, func(z *vector.Rasterizer) {
+				z.MoveTo(x-7-w, y-7+w)
+				z.LineTo(x-7+w, y-7-w)
+				z.LineTo(x+7+w, y+7-w)
+				z.LineTo(x+7-w, y+7+w)
+				z.ClosePath()
+			}, c)
+		}
+		slash(1.9, ground)
+		slash(0.8, ink)
 	}
 	return img
 }

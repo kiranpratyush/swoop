@@ -233,3 +233,31 @@ func TestLiveFreshStart(t *testing.T) {
 	}
 	w.until("reply", func() bool { return strings.Count(out.String(), "done in") == 2 })
 }
+
+// The microphone on the panel takes clicks; the rest of the panel lets them through.
+func TestMuteButton(t *testing.T) {
+	click := func(x, y int) reply {
+		return reply{calls: []call{{name: "left_click", input: fmt.Sprintf(`{"coordinate":[%d,%d]}`, x, y)}}}
+	}
+	// The panel is 14 in from the top right corner; the model works at two thirds scale.
+	button := click((1920-14-9-18)*2/3, (14+9+18)*2/3)
+	w := setup(t, button, reply{text: "one"}, button, reply{text: "two"}, click((1920-14-200)*2/3, (14+28)*2/3), reply{text: "three"})
+	w.realHome()
+	wav := filepath.Join(filepath.Dir(w.log), "say.wav")
+	recording(t, wav, 25*time.Second)
+	out, in := w.session("-via", "api", "-brain=off", "-mic", wav)
+	w.until("listening", func() bool { return strings.Contains(out.String(), "Listening.") })
+	for i, want := range []string{"microphone muted", "microphone on"} {
+		io.WriteString(in, "press that little thing\n")
+		w.until(want, func() bool { return strings.Contains(out.String(), want) })
+		w.until("the reply", func() bool { return strings.Count(out.String(), "done in") > i })
+	}
+	if n := len(w.events("press")); n != 0 {
+		t.Errorf("the app got %d clicks meant for the button", n)
+	}
+	io.WriteString(in, "press that little thing\n")
+	w.until("a click through the panel", func() bool { return len(w.events("press")) == 1 })
+	if n := strings.Count(out.String(), "microphone "); n != 2 {
+		t.Errorf("toggled %d times", n)
+	}
+}

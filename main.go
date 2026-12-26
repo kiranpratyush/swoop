@@ -366,6 +366,12 @@ func (s *session) listen(source string, pause, patience time.Duration, muted, sp
 	go s.preview()
 	toggle := make(chan os.Signal, 1)
 	signal.Notify(toggle, syscall.SIGUSR1)
+	s.ui.Mutable(func() {
+		select {
+		case toggle <- syscall.SIGUSR1:
+		default:
+		}
+	})
 	go func() {
 		for range toggle {
 			m := !s.lis.Muted.Load()

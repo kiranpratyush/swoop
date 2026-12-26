@@ -16,6 +16,16 @@ type wayland struct {
 	region       uint32 // empty, so every click passes through
 	panel, arrow *layer
 	edges        [sides]*layer
+
+	shape  uint32
+	shapes uint32 // for the look of the cursor; 0 if the compositor has none
+	seat   uint32
+
+	mu        sync.Mutex
+	mice      bool // there is a mouse
+	following bool // and we hear of it
+	clicked   func()
+	button    *layer
 }
 
 // Namespace identifies swoop's surfaces to the compositor.
@@ -36,7 +46,67 @@ func NewWayland() (Screen, error) {
 	}
 	w.region = c.NewID(nil)
 	c.Send(w.comp, 1, nil, w.region)
+	w.shapes, _ = c.Bind("wp_cursor_shape_manager_v1", 1, nil)
+	w.seat, err = c.Bind("wl_seat", 1, func(e *wl.Event) {
+		if e.Op == 0 {
+			w.mu.Lock()
+			w.mice = e.Uint()&1 != 0
+			w.mu.Unlock()
+		}
+	})
+	if err != nil {
+		w.seat = 0 // the button cannot be clicked, the rest works
+	}
 	return w, nil
+}
+
+// follow asks for the user's pointer once there is one: asking earlier is an error. It is called
+// where surfaces are made, because the compositor wants new objects in the order of their numbers.
+func (w *wayland) follow() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.mice || w.following {
+		return
+	}
+	w.following = true
+	pointer := w.c.NewID(w.mouse())
+	w.c.Send(w.seat, 0, nil, pointer)
+	if w.shapes != 0 {
+		w.shape = w.c.NewID(nil)
+		w.c.Send(w.shapes, 1, nil, w.shape, pointer)
+	}
+}
+
+func (w *wayland) Clicked(f func()) {
+	w.mu.Lock()
+	w.clicked = f
+	w.mu.Unlock()
+}
+
+// mouse follows the user's pointer, which only ever tells us of itself over the button.
+func (w *wayland) mouse() func(*wl.Event) {
+	over := false
+	return func(e *wl.Event) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		switch e.Op {
+		case 0: // enter
+			serial, surface := e.Uint(), e.Uint()
+			over = w.button != nil && surface == w.button.surface
+			if w.shape != 0 {
+				const hand = 4
+				w.c.Send(w.shape, 1, nil, serial, hand)
+			}
+		case 1:
+			over = false
+		case 3: // button
+			_, _, which, down := e.Uint(), e.Uint(), e.Uint(), e.Uint()
+			const leftButton = 0x110
+			if over && which == leftButton && down == 1 && w.clicked != nil {
+				w.clicked()
+			}
+		}
+	}
 }
 
 func (w *wayland) Close() { w.c.Close() }
@@ -59,6 +129,32 @@ func (w *wayland) Panel(monitor string, img *image.RGBA) error {
 		w.panel = l
 	}
 	return w.panel.show(img, margin, margin, 0, 0)
+}
+
+func (w *wayland) Button(monitor string, img *image.RGBA, across, down int) error {
+	if img != nil {
+		w.follow()
+	}
+	w.mu.Lock()
+	l := w.button
+	w.mu.Unlock()
+	if img == nil || l == nil {
+		l = l.remove()
+	}
+	if img != nil && l == nil {
+		var err error
+		if l, err = w.layer(monitor, top|right, 0); err != nil {
+			return err
+		}
+		w.c.Send(l.surface, 5, nil, 0) // no region of its own: all of it takes clicks
+	}
+	w.mu.Lock()
+	w.button = l
+	w.mu.Unlock()
+	if img == nil {
+		return nil
+	}
+	return l.show(img, margin+down, margin+across, 0, 0)
 }
 
 func (w *wayland) Pointer(monitor string, img *image.RGBA, x, y float64) error {
@@ -115,6 +211,7 @@ type layer struct {
 	mu     sync.Mutex
 	ready  chan struct{} // closed by the first configure
 	closed bool
+	gone   bool // removed by us: what the compositor still says about it needs no answer
 
 	bufs [3]buffer
 	img  *image.RGBA // what is attached
@@ -146,7 +243,11 @@ func (w *wayland) layer(monitor string, anchor, zone int) (*layer, error) {
 	l.role = w.c.NewID(func(e *wl.Event) {
 		switch e.Op {
 		case 0:
-			w.c.Send(l.role, 6, nil, e.Uint())
+			l.mu.Lock()
+			if !l.gone { // answering for a removed surface ends the connection
+				w.c.Send(l.role, 6, nil, e.Uint())
+			}
+			l.mu.Unlock()
 			if first {
 				first = false
 				close(l.ready)
@@ -167,7 +268,10 @@ func (w *wayland) layer(monitor string, anchor, zone int) (*layer, error) {
 func (l *layer) remove() *layer {
 	if l != nil {
 		c := l.own.c
+		l.mu.Lock()
+		l.gone = true
 		c.Send(l.role, 7, nil)
+		l.mu.Unlock()
 		c.Send(l.surface, 0, nil)
 		for i := range l.bufs {
 			l.free(&l.bufs[i])
