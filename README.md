@@ -28,8 +28,9 @@ For web pages, switch on remote debugging once at `brave://inspect/#remote-debug
   1. fixed phrases, spoken code, and apps called by name: no model, milliseconds;
   2. *habits*: a request that a model carried out twice in the same way, with steps that are safe to repeat, is replayed without one. Say "no" or "undo" right after and it is forgotten. They are in `~/.local/state/swoop/habits.json`;
   3. Haiku alone, for direct commands. It can ask for advice while it works;
-  4. Haiku with Sonnet beside it, for the rest. Haiku starts at once and never waits. Sonnet either steps aside, gives a one-line hint, answers outright (which cancels Haiku), or plans the work and checks the result;
-  5. Opus, only when no progress is being made or a result was sent back twice.
+  4. Haiku, with a second Haiku that decides alongside whether the planner is needed. For most requests it is not, which makes them about three times cheaper;
+  5. Haiku with Sonnet beside it, for what needs judgement. Haiku starts at once and never waits. Sonnet either steps aside, gives a one-line hint, answers outright (which cancels Haiku), or plans the work and checks the result;
+  6. Opus, only when no progress is being made or a result was sent back twice.
 - **Filler is ignored.** "Okay" and "wow" neither start work nor interrupt it, unless swoop just asked a question.
 - **Apps over pixels.** VS Code and the browser describe themselves in text and take exact commands, so no screenshot is sent. Windows, workspaces and monitors go through Hyprland's socket, and system settings through an allowlisted part of the `omarchy` command. Everything else is mouse, keyboard and screenshots.
 - **Speech stays local.** A streaming model shows words as you speak. A second one hears each sentence again, primed with the names in the open file or page. Where they disagree, Claude gets both versions.
@@ -51,6 +52,23 @@ Spoken code is turned into text inside VS Code, with names from the open file an
 A grey preview shows the code while you speak, and one "undo" takes a phrase back. If a member does not exist ("fmt dot format"), the list of those that do opens. Go, Python, Java, JavaScript and TypeScript are supported. What does not clearly read as code goes to Claude. "Start dictation" treats everything as code, new names included; begin with "Claude" for anything else, and end with "stop dictation". The parser is `vscode/dictate.js`.
 
 With VS Code focused you can dictate code ("public static void main"), navigate ("go to the greet method"), edit ("make max retries five"), create, find, search and rename, use the clipboard and suggestions, debug, and run commands in the terminal. Commands that can destroy or publish something are only typed in; say "run it" to run them.
+
+## Models and cost
+
+`./swoop config` creates `~/.config/swoop/config` and shows it:
+
+| Setting | Default | Role |
+| --- | --- | --- |
+| `executor` | `claude-haiku-5-5` | acts |
+| `triage` | `claude-haiku-5-5` | decides whether the planner is needed; `off` always asks the planner |
+| `planner` | `claude-sonnet-5-6` | plans and checks; `off` for none |
+| `advisor` | `claude-opus-5-6` | only when the others are stuck; `off` for none |
+
+Every other flag works there too, and flags on the command line win. Any of the four can be `deepseek/deepseek-flash` (needs `DEEPSEEK_API_KEY`) or `openrouter/MODEL` (needs `OPENROUTER_API_KEY`); your screen is then sent to that provider. These two routes are only tested against a fake server so far.
+
+`./swoop usage` shows what your requests cost at list prices and how much of your Claude plan is used.
+
+To compare models: `SWOOP_LIVE=1 SWOOP_MINDS="claude-haiku-5-5 claude-sonnet-5-6" go test ./internal/agent -run 'LiveMinds|LiveAim|LiveChoose' -v`. `opencode/MODEL` goes through the OpenCode CLI, `gemini…` through agy, and `jev` (LiveChoose only) needs `TYPESAFE_API_KEY`.
 
 ## Layout
 

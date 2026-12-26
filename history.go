@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"swoop/internal/agent"
 )
 
 // entry is one instruction and how it went. It stays on this machine, except that the
@@ -18,6 +20,9 @@ type entry struct {
 	Outcome string    `json:"outcome"` // done, stopped or an error
 	Seconds float64   `json:"seconds"`
 	Actions []string  `json:"actions,omitempty"` // names only: never what was typed
+
+	Cost   map[string]float64 `json:"cost,omitempty"`   // dollars at list prices, by model
+	Limits *agent.Limits      `json:"limits,omitempty"` // of the Claude subscription, afterwards
 }
 
 type history struct{ path string }

@@ -16,6 +16,14 @@ var (
 		`send|reply|email|message|post|buy|order|book|pay|delete (the|all|my|this)|appropriate|need)\b`)
 )
 
+var thorny = regexp.MustCompile(`\b(best|better|cheap\w*|fastest|which|why|should|compare|decide|recommend|suggest\w*|find (me|out)|figure|fix|book|buy|order|plan|summar\w*|look into|research)\b`)
+
+// hard reports a request that calls for the planner whatever a cheaper model thinks of it.
+func hard(said string) bool {
+	s := speech.Clean(said)
+	return len(strings.Fields(s)) > 25 || thorny.MatchString(s)
+}
+
 // Plain reports a request so direct that planning it could only cost time and money.
 // It errs towards false; a plain job that goes badly still gets the planner's help.
 func Plain(said string) bool {

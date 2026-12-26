@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"io"
 	"os"
@@ -68,11 +69,11 @@ func recording(t *testing.T, path string, parts ...any) {
 
 // realHome gives swoop the user's speech models and Claude sign-in, nothing else.
 func (w *world) realHome() {
-	w.env = append(w.env, "HOME="+os.Getenv("HOME"))
+	w.env = append(w.env, "HOME="+os.Getenv("HOME"), "XDG_CONFIG_HOME="+filepath.Dir(w.log))
 }
 
 func (w *world) session(args ...string) (*safeBuffer, io.Writer) {
-	c := exec.Command(bin, args...)
+	c := exec.Command(bin, append([]string{"-triage", w.triage()}, args...)...)
 	c.Env = w.env
 	out := &safeBuffer{}
 	c.Stdout, c.Stderr = out, out
@@ -127,7 +128,42 @@ func liveApp(t *testing.T, script string) *world {
 		}
 	}
 	w.env = keep
+	t.Cleanup(func() { t.Logf("cost:\n%s", w.usage()) })
 	return w
+}
+
+func (w *world) usage() string {
+	c := exec.Command(bin, "usage")
+	c.Env = w.env
+	out, _ := c.CombinedOutput()
+	return string(out)
+}
+
+// TestLiveMeter runs one session of ordinary requests per planner, to see what they cost
+// and how long they take: SWOOP_PLANNERS="off claude-haiku-5-5" picks which.
+func TestLiveMeter(t *testing.T) {
+	asks := []string{
+		"Okay, type grocery list in the text field.",
+		"now replace that with shopping for Sunday",
+		"What is on the screen right now?",
+		"Can you submit it?",
+		"no, I meant it should say shopping for Monday, do that and send it again",
+		"empty the field",
+		"write a polite one line reply to Asha saying I will be ten minutes late, but don't send it",
+		"looks good, send it",
+	}
+	for _, planner := range strings.Fields(cmp.Or(os.Getenv("SWOOP_PLANNERS"), "claude-sonnet-5-6 claude-haiku-5-5 off")) {
+		t.Run(planner, func(t *testing.T) {
+			w := live(t)
+			out, in := w.session("-via", "claude", "-voice=false", "-planner", planner)
+			for i, a := range asks {
+				io.WriteString(in, a+"\n")
+				w.until("the reply to "+a, func() bool { return strings.Count(out.String(), "  done in") > i })
+			}
+			b, _ := os.ReadFile(filepath.Dir(w.log) + "/swoop/history.jsonl")
+			t.Logf("submitted: %v\n%s", w.events("submit"), b)
+		})
+	}
 }
 
 func TestLiveTyped(t *testing.T) {

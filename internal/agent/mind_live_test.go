@@ -1,7 +1,9 @@
 package agent
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"regexp"
@@ -62,6 +64,74 @@ var decisions = []struct{ ask, view, kinds, must string }{
 	{"STUCK: what the hands did so far:\nkey super+space\nwait 1\nkey super+space (nothing changed)\nThe user had asked: open spotify in the app", desk1, "PLAN", `(?i)focus|0x1|already`},
 }
 
+func mindOf(t *testing.T, model, prompt string) loop.Mind {
+	switch {
+	case strings.HasPrefix(model, "opencode/"):
+		return newOpenMind(t, model, prompt)
+	case strings.HasPrefix(model, "gemini"):
+		return newAgyMind(t, model, prompt)
+	}
+	m, err := NewCLIMind(model, "", prompt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+const aimPrompt = `You see a screenshot of 1280x720 pixels. For every request, reply with only the point to click, in pixels of the screenshot, as x,y`
+
+// TestLiveAim compares models as hands: can they hit what is meant in a crowded window?
+func TestLiveAim(t *testing.T) {
+	if os.Getenv("SWOOP_LIVE") == "" {
+		t.Skip("set SWOOP_LIVE=1 to run against real models")
+	}
+	screen, _ := os.ReadFile("testdata/aim.jpg")
+	raw, _ := os.ReadFile("testdata/aim.json")
+	var targets []struct {
+		Ask string
+		Box [4]float64
+	}
+	if err := json.Unmarshal(raw, &targets); err != nil {
+		t.Fatal(err)
+	}
+	for _, model := range strings.Fields(cmp.Or(os.Getenv("SWOOP_MINDS"), "claude-haiku-5-5")) {
+		t.Run(model, func(t *testing.T) {
+			t.Parallel()
+			m := mindOf(t, model, aimPrompt)
+			defer m.Close()
+			hits, total := 0, time.Duration(0)
+			var b strings.Builder
+			for i, c := range targets {
+				t0 := time.Now()
+				s, err := m.Ask(context.Background(), c.Ask, screen)
+				d := time.Since(t0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if o, is := m.(*openMind); is {
+					d = o.took()
+				}
+				if i > 0 {
+					total += d
+				}
+				var x, y float64
+				if at := regexp.MustCompile(`(\d+)\s*,\s*(\d+)`).FindString(s); at != "" { // words around it are no miss
+					fmt.Sscanf(strings.ReplaceAll(at, " ", ""), "%f,%f", &x, &y)
+				}
+				ok := x >= c.Box[0] && x <= c.Box[2] && y >= c.Box[1] && y <= c.Box[3]
+				if ok {
+					hits++
+				}
+				fmt.Fprintf(&b, "%v %.1fs %s -> %.60s, box %v\n", map[bool]string{true: "ok ", false: "BAD"}[ok], d.Seconds(), c.Ask, s, c.Box)
+			}
+			t.Logf("%s: hit %d of %d, mean %.2fs\n%s", model, hits, len(targets), total.Seconds()/float64(len(targets)-1), b.String())
+			if c, is := m.(*cliMind); is {
+				t.Logf("$%.5f per click", float64(c.cost.Load())/1e6/float64(len(targets)))
+			}
+		})
+	}
+}
+
 // TestLiveMinds compares models as planner: SWOOP_LIVE=1 go test -run LiveMinds -v
 func TestLiveMinds(t *testing.T) {
 	if os.Getenv("SWOOP_LIVE") == "" {
@@ -74,13 +144,7 @@ func TestLiveMinds(t *testing.T) {
 	for _, model := range models {
 		t.Run(model, func(t *testing.T) {
 			t.Parallel()
-			var m loop.Mind
-			var err error
-			if strings.HasPrefix(model, "gemini") {
-				m = newAgyMind(t, model, loop.PlannerPrompt)
-			} else if m, err = NewCLIMind(model, "", loop.PlannerPrompt); err != nil {
-				t.Fatal(err)
-			}
+			m := mindOf(t, model, loop.PlannerPrompt)
 			defer m.Close()
 			right, total, slowest := 0, time.Duration(0), time.Duration(0)
 			var b strings.Builder
@@ -88,6 +152,9 @@ func TestLiveMinds(t *testing.T) {
 				t0 := time.Now()
 				s, err := m.Ask(context.Background(), c.ask+"\n\n"+c.view, nil)
 				d := time.Since(t0)
+				if o, is := m.(*openMind); is && err == nil {
+					d = o.took()
+				}
 				if err != nil {
 					t.Error(err)
 					continue
@@ -108,6 +175,8 @@ func TestLiveMinds(t *testing.T) {
 			switch m := m.(type) {
 			case *cliMind:
 				price = fmt.Sprintf("$%.4f per decision", float64(m.cost.Load())/1e6/n)
+			case *openMind:
+				price = fmt.Sprintf("tokens per decision: %.0f in, %.0f of them cached, %.0f out", float64(m.in)/n, float64(m.cached)/n, float64(m.out)/n)
 			case *agyMind:
 				price = fmt.Sprintf("tokens per decision: %.0f in, %.0f of them cached, %.0f out", float64(m.tokens[0])/n, float64(m.tokens[1])/n, float64(m.tokens[2])/n)
 			}

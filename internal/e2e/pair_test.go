@@ -187,7 +187,7 @@ func TestLiveJudgement(t *testing.T) {
 		return strings.Contains(out[strings.LastIndex(out[:i-1], "\n"):i], "Prashanti")
 	}
 	t.Run("pair", func(t *testing.T) {
-		if !right(liveApp(t, "trains.py"), "claude-opus-5-6") {
+		if !right(liveApp(t, "trains.py"), "claude-sonnet-5-6") {
 			t.Error("wrong train")
 		}
 	})

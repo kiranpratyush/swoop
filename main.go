@@ -44,6 +44,8 @@ const usage = `swoop: a low-latency computer-use agent
   swoop stop               halt a running swoop (bind this to a key)
   swoop mute               turn its microphone off or on (bind this too)
   swoop mics [NAME]        show microphones and levels, or choose one
+  swoop usage              what your requests cost, and how much of your plan is used
+  swoop config             show the settings file, creating it if needed
   swoop bench              measure capture, encode and input on this machine
   swoop shot FILE.jpg      save exactly what the model would see
 
@@ -65,6 +67,7 @@ func run() error {
 	model := flag.String("model", "claude-haiku-5-5", "model that acts; speed matters most here")
 	brain := flag.String("brain", "claude-sonnet-5-6", "stronger model that plans and checks alongside; off for none")
 	expert := flag.String("expert", "claude-opus-5-6", "strongest model, asked only when the others are stuck; off for none")
+	triage := flag.String("triage", "claude-haiku-5-5", "cheap model that decides whether the planner is needed; off to always ask the planner")
 	keep := flag.Bool("history", true, "remember requests and replies on this machine, so the planner learns what you usually mean")
 	effort := flag.String("effort", "", "thinking effort of the acting model (low, medium, ...); empty is the fastest it allows")
 	speech := flag.Bool("voice", true, "listen to the microphone; -voice=false for typing only")
@@ -82,6 +85,12 @@ func run() error {
 	dry := flag.Bool("dry-run", false, "print actions without performing them")
 	takeover := flag.Bool("takeover", true, "stop when you move the mouse")
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage); flag.PrintDefaults() }
+	flag.StringVar(model, "executor", *model, "same as -model")
+	flag.StringVar(brain, "planner", *brain, "same as -brain")
+	flag.StringVar(expert, "advisor", *expert, "same as -expert")
+	if err := loadConfig(configPath(), flag.CommandLine); err != nil {
+		return err
+	}
 	flag.Parse()
 
 	dcfg := agent.DesktopConfig{Output: *output, MaxLong: *size, Quality: *quality, Takeover: *takeover, DryRun: *dry}
@@ -92,6 +101,10 @@ func run() error {
 		return signalRunning(syscall.SIGUSR1)
 	case "mics":
 		return mics(flag.Arg(1))
+	case "usage":
+		return usageReport(os.Stdout, openHistory().recent(1<<30), time.Now())
+	case "config":
+		return showConfig(os.Stdout, configPath())
 	case "bench":
 		return bench(dcfg)
 	case "shot":
@@ -124,7 +137,7 @@ func run() error {
 	if *keep && !*dry {
 		past = openHistory()
 	}
-	backend, name, err := open(*via, acfg, desk, *brain, *expert, past)
+	backend, name, err := open(*via, acfg, desk, *brain, *triage, *expert, past)
 	if err != nil {
 		return err
 	}
@@ -175,7 +188,7 @@ const voiceHint = `
 - Two speech recognisers listen. When they disagree you get both versions: neither is reliable, so work out from the open file, the page and common sense what was said ("mainstream arcs" is "main string args").
 - Your replies appear in a small panel: at most 12 words, no markdown.`
 
-func open(via string, cfg agent.Config, desk *agent.Desktop, brain, expert string, past *history) (loop.Hands, string, error) {
+func open(via string, cfg agent.Config, desk *agent.Desktop, brain, triage, expert string, past *history) (loop.Hands, string, error) {
 	think := brain != "" && brain != "off"
 	prompt := loop.PlannerPrompt + past.prompt()
 	if via == "auto" {
@@ -184,35 +197,57 @@ func open(via string, cfg agent.Config, desk *agent.Desktop, brain, expert strin
 			via = "api"
 		}
 	}
-	switch via {
-	case "claude":
-		b, err := agent.NewClaudeCLI(cfg, desk)
-		if err != nil || !think {
-			return b, "the claude CLI", err
-		}
-		m, err := agent.NewCLIMind(brain, "", prompt)
+	if via != "claude" && via != "api" {
+		return nil, "", fmt.Errorf("unknown -via %q", via)
+	}
+	hands := func() (loop.Hands, error) {
+		name, client, elsewhere, err := agent.Elsewhere(cfg.Model)
 		if err != nil {
-			b.Close()
+			return nil, err
+		}
+		if !elsewhere {
+			if via == "claude" {
+				return agent.NewClaudeCLI(cfg, desk)
+			}
+			client = anthropic.NewClient()
+		}
+		cfg.Model = name
+		return agent.New(cfg, client, desk), nil
+	}
+	mind := func(model string) (loop.Mind, error) {
+		name, client, elsewhere, err := agent.Elsewhere(model)
+		if err != nil {
+			return nil, err
+		}
+		if !elsewhere {
+			if via == "claude" {
+				return agent.NewCLIMind(name, "", prompt)
+			}
+			client = anthropic.NewClient()
+		}
+		return agent.NewAPIMind(name, "", prompt, client), nil
+	}
+	name := map[string]string{"claude": "the claude CLI", "api": "the API"}[via]
+	b, err := hands()
+	if err != nil || !think {
+		return b, name, err
+	}
+	m, err := mind(brain)
+	if err != nil {
+		b.Close()
+		return nil, "", err
+	}
+	p := loop.NewPair(b, m, desk, cfg.Log)
+	if expert != "" && expert != "off" && expert != brain {
+		p.Senior = func() (loop.Mind, error) { return mind(expert) }
+	}
+	if triage != "" && triage != "off" && triage != brain {
+		if p.Triage, err = mind(triage); err != nil {
+			p.Close()
 			return nil, "", err
 		}
-		p := loop.NewPair(b, m, desk, cfg.Log)
-		if expert != "" && expert != "off" && expert != brain {
-			p.Senior = func() (loop.Mind, error) { return agent.NewCLIMind(expert, "", prompt) }
-		}
-		return p, "the claude CLI", nil
-	case "api":
-		client := anthropic.NewClient()
-		b := agent.New(cfg, client, desk)
-		if !think {
-			return b, "the API", nil
-		}
-		p := loop.NewPair(b, agent.NewAPIMind(brain, "", prompt, client), desk, cfg.Log)
-		if expert != "" && expert != "off" && expert != brain {
-			p.Senior = func() (loop.Mind, error) { return agent.NewAPIMind(expert, "", prompt, client), nil }
-		}
-		return p, "the API", nil
 	}
-	return nil, "", fmt.Errorf("unknown -via %q", via)
+	return p, name, nil
 }
 
 type event struct {
@@ -602,6 +637,7 @@ func (s *session) work(first event) error {
 		done := make(chan outcome, 1)
 		t0 := time.Now()
 		s.desk.Heard(strings.Join(said, " "))
+		s.desk.Begin()
 		go func() {
 			reply, err := s.backend.Run(ctx, task, steer)
 			done <- outcome{reply, err}
@@ -641,6 +677,9 @@ func (s *session) work(first event) error {
 		}
 		note := entry{At: t0, Said: strings.Join(said, " / "), Reply: strings.TrimSpace(out.reply), Outcome: "done",
 			Seconds: math.Round(time.Since(t0).Seconds()*10) / 10, Actions: s.desk.Deeds()}
+		if cost, l := agent.Spent(); len(cost) > 0 {
+			note.Cost, note.Limits = cost, &l
+		}
 		switch {
 		case stopped:
 			note.Outcome = "stopped"

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -20,7 +21,7 @@ SIMPLE
 HINT: <one sentence the hands need>
   A short job whose result the hands can see for themselves, but where a literal reading would go wrong: what "this" or "it" refers to, a misheard word, which window or monitor is meant, the direct route. Nobody checks the result afterwards.
 ANSWER: <what to tell the user>
-  Nothing needs doing: you can answer reliably from the screen, the conversation or stable knowledge.
+  Nothing needs doing and nothing is left to check: the screen, the conversation or stable knowledge settles it. If you would have to add "I haven't checked whether", and the hands could check, it is a PLAN.
 PLAN: <what the user really wants and how you will know it is done, one sentence>. Then up to 4 short steps.
   Work that takes judgement: comparing, researching, several dependent steps, or a result worth checking. You will be asked to check it. Add what the hands would miss: what "it" or "this" refers to, constraints that are implied (dates, budget, their earlier choices), what must be compared or checked before answering, and the most direct route.
 
@@ -66,6 +67,11 @@ type Pair struct {
 	Senior func() (Mind, error)
 	expert Mind
 
+	// Triage is a cheap model that sees new requests first. Most turn out to need no
+	// planning, and then the planner is never asked, which is where the money goes.
+	Triage Mind
+	unseen map[Mind][]string // requests a mind was not asked about, so does not know of
+
 	told string // an answer the hands did not give themselves, so do not know of
 }
 
@@ -96,6 +102,9 @@ func NewPair(hands Hands, mind Mind, world World, log io.Writer) *Pair {
 func (p *Pair) Close() {
 	p.hands.Close()
 	p.mind.Close()
+	if p.Triage != nil {
+		p.Triage.Close()
+	}
 	if p.expert != nil {
 		p.expert.Close()
 	}
@@ -103,15 +112,22 @@ func (p *Pair) Close() {
 
 func (p *Pair) Warm(ctx context.Context) error {
 	go p.mind.Warm(ctx)
+	if p.Triage != nil {
+		go p.Triage.Warm(ctx)
+	}
 	return p.hands.Warm(ctx)
 }
 
 type thought struct {
 	id   int
-	kind string // SIMPLE, ANSWER, PLAN, DONE, NEXT
+	kind string // SIMPLE, HINT, ANSWER, PLAN, DONE, NEXT
+	by   []Mind // who was asked
 	text string
 	err  error
 }
+
+// unchecked finds the admission that an answer is a guess: "I haven't checked whether".
+var unchecked = regexp.MustCompile(`(?i)\b(haven.t|have not|not yet|didn.t|did not|without|not) (been )?(check|confirm|verif|look)\w*`)
 
 func parseThought(s string) (kind, text string) {
 	s = strings.TrimSpace(s)
@@ -136,18 +152,34 @@ type outcome struct {
 }
 
 func (p *Pair) Run(parent context.Context, task string, steer <-chan string) (string, error) {
-	reply, own, err := p.run(parent, task, steer)
+	asked := map[Mind]bool{}
+	reply, own, err := p.run(parent, task, steer, asked)
+	if p.unseen == nil {
+		p.unseen = map[Mind][]string{}
+	}
+	for _, m := range []Mind{p.mind, p.Triage} {
+		if m == nil {
+			continue
+		}
+		if asked[m] {
+			p.unseen[m] = nil
+		} else if reply != "-" {
+			first, _, _ := strings.Cut(task, "\n")
+			l := append(p.unseen[m], fmt.Sprintf("%q -> %s", clip(first, 200), clip(reply, 200)))
+			p.unseen[m] = l[max(0, len(l)-6):]
+		}
+		if r, ok := m.(Rester); ok {
+			r.Rest()
+		}
+	}
 	if p.told = ""; err == nil && !own {
 		p.told = reply
-	}
-	if r, ok := p.mind.(Rester); ok {
-		r.Rest()
 	}
 	return reply, err
 }
 
 // run reports in own whether the reply is in the hands' own words.
-func (p *Pair) run(parent context.Context, task string, steer <-chan string) (reply string, own bool, err error) {
+func (p *Pair) run(parent context.Context, task string, steer <-chan string, asked map[Mind]bool) (reply string, own bool, err error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	p.world.Begin()
@@ -183,16 +215,43 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string) (re
 			who = "senior"
 			q = "The user asked: " + task + "\n\n" + q // it was not there from the start
 		}
+		type seat struct {
+			mind     Mind
+			who, ask string
+		}
+		catchUp := func(m Mind) string { // what it missed while others dealt with it
+			if l := p.unseen[m]; len(l) > 0 && !asked[m] {
+				return "(Since you were last asked, this was done without you:\n" + strings.Join(l, "\n") + ")\n\n" + q
+			}
+			return q
+		}
+		seats := []seat{{mind, who, catchUp(mind)}}
+		if new, ok := strings.CutPrefix(q, "NEW:"); ok && p.Triage != nil && mind == p.mind && !hard(new) {
+			seats = append([]seat{{p.Triage, "triage", catchUp(p.Triage)}}, seats...)
+		}
 		c, stop := context.WithTimeout(ctx, mindPatience)
 		quit, thinking = stop, true
 		go func(id int) {
 			defer stop()
-			t0 := time.Now()
-			s, err := mind.Ask(c, q+"\n\n"+view.Note, view.JPEG)
-			t := thought{id: id, err: err}
-			t.kind, t.text = parseThought(s)
-			if err == nil {
-				fmt.Fprintf(p.log, "  %s (%.1fs): %s\n", who, time.Since(t0).Seconds(), clip(strings.Join(strings.Fields(s), " "), 400))
+			var t thought
+			for i, x := range seats {
+				t0 := time.Now()
+				s, err := x.mind.Ask(c, x.ask+"\n\n"+view.Note, view.JPEG)
+				t.id, t.err = id, err
+				t.kind, t.text = parseThought(s)
+				if err == nil {
+					t.by = append(t.by, x.mind)
+					fmt.Fprintf(p.log, "  %s (%.1fs): %s\n", x.who, time.Since(t0).Seconds(), clip(strings.Join(strings.Fields(s), " "), 400))
+				}
+				if t.kind == "ANSWER" && strings.HasPrefix(q, "NEW:") && unchecked.MatchString(t.text) {
+					t.kind, t.text = "PLAN", "Do not answer yet. This is only a first guess, so look up what it says is unchecked, and the alternatives if it falls through: "+t.text
+				}
+				if x.mind == p.Triage && t.kind == "HINT" {
+					t.kind, t.text = "SIMPLE", "" // it knows no more than the hands do
+				}
+				if i == len(seats)-1 || err == nil && (t.kind == "SIMPLE" || t.kind == "ANSWER") || c.Err() != nil {
+					break
+				}
 			}
 			thoughts <- t
 		}(id)
@@ -309,6 +368,9 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string) (re
 			}
 
 		case t := <-thoughts:
+			for _, m := range t.by {
+				asked[m] = true
+			}
 			if t.id != id {
 				continue
 			}

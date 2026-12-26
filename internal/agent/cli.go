@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -55,7 +56,7 @@ func startCLI(dir, model, effort, prompt string, extra ...string) (*cliProc, err
 			raw = io.TeeReader(out, f)
 		}
 	}
-	go read(raw, errs, p.events)
+	go read(raw, errs, p.events, model)
 	return p, nil
 }
 
@@ -113,13 +114,34 @@ func (t *tail) String() string {
 	return strings.TrimSpace(string(t.b))
 }
 
-func read(r io.Reader, errs *tail, out chan<- cliEvent) {
+func read(r io.Reader, errs *tail, out chan<- cliEvent, model string) {
 	defer close(out)
+	paid := 0.0
 	br := bufio.NewReaderSize(r, 1<<20)
 	for {
 		line, err := br.ReadBytes('\n')
 		var e cliEvent
+		if bytes.Contains(line, []byte("rate_limit_event")) {
+			var l struct {
+				Info struct {
+					Windows struct {
+						Five struct{ Utilization float64 } `json:"five_hour"`
+						Week struct{ Utilization float64 } `json:"seven_day"`
+					} `json:"unifiedWindows"`
+				} `json:"rate_limit_info"`
+			}
+			if w := &l.Info.Windows; json.Unmarshal(line, &l) == nil && w.Five.Utilization+w.Week.Utilization > 0 {
+				spent.Lock()
+				spent.limits = Limits{w.Five.Utilization, w.Week.Utilization}
+				spent.Unlock()
+			}
+			continue
+		}
 		if json.Unmarshal(line, &e) == nil && (e.Type == "stream_event" || e.Type == "result") {
+			if e.Type == "result" && e.Cost > paid {
+				spend(model, e.Cost-paid)
+				paid = e.Cost
+			}
 			out <- e
 		}
 		if err != nil {

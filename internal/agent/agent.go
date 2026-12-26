@@ -195,12 +195,15 @@ func (a *Agent) params() anthropic.MessageNewParams {
 		// Automatic breakpoint on the last block: each turn only pays for its new screenshot.
 		CacheControl: anthropic.NewCacheControlEphemeralParam(),
 	}
+	if !isClaude(a.cfg.Model) {
+		p.Tools = append(plainTools(), p.Tools[1:]...)
+	}
 	for _, app := range a.desk.apps {
 		p.Tools = append(p.Tools, anthropic.ToolUnionParam{OfTool: &anthropic.ToolParam{Name: app.Name(),
 			Description: anthropic.String("See the instructions about " + app.Name() + "."),
 			InputSchema: anthropic.ToolInputSchemaParam{Properties: app.Inputs()}}})
 	}
-	if strings.HasPrefix(a.cfg.Model, "claude-haiku-5-5") && a.cfg.Effort == "" {
+	if a.cfg.Effort == "" && (strings.HasPrefix(a.cfg.Model, "claude-haiku-5-5") || !isClaude(a.cfg.Model)) {
 		p.Thinking = anthropic.ThinkingConfigParamUnion{OfDisabled: &anthropic.ThinkingConfigDisabledParam{}}
 	} else {
 		effort := a.cfg.Effort
@@ -266,6 +269,7 @@ func (a *Agent) step(ctx context.Context, t *Turn) (*anthropic.Message, []*anthr
 		t.Tail = ms(time.Since(end))
 	}
 	t.Actions = len(out.results)
+	bill(a.cfg.Model, msg.Usage, time.Now())
 	t.In = msg.Usage.InputTokens + msg.Usage.CacheCreationInputTokens + msg.Usage.CacheReadInputTokens
 	t.Cached, t.Out = msg.Usage.CacheReadInputTokens, msg.Usage.OutputTokens
 

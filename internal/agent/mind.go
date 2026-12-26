@@ -204,7 +204,9 @@ func (m *apiMind) Ask(ctx context.Context, question string, jpeg []byte) (string
 		Messages:     append(m.msgs[:len(m.msgs):len(m.msgs)], ask),
 		CacheControl: anthropic.NewCacheControlEphemeralParam(),
 	}
-	if !strings.Contains(m.model, "haiku") {
+	if !isClaude(m.model) {
+		p.Thinking = anthropic.ThinkingConfigParamUnion{OfDisabled: &anthropic.ThinkingConfigDisabledParam{}}
+	} else if !strings.Contains(m.model, "haiku") {
 		p.OutputConfig = anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffort(m.effort)}
 	}
 	stream := m.client.Messages.NewStreaming(ctx, p)
@@ -218,6 +220,7 @@ func (m *apiMind) Ask(ctx context.Context, question string, jpeg []byte) (string
 	if err := stream.Err(); err != nil {
 		return "", err
 	}
+	bill(m.model, msg.Usage, time.Now())
 	if msg.StopReason == anthropic.StopReasonRefusal || text(msg) == "" {
 		return "", errors.New("the planner gave no answer")
 	}

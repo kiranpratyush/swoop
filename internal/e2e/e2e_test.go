@@ -51,7 +51,10 @@ type reply struct {
 }
 
 type request struct {
+	key      string
 	Model    string
+	Thinking struct{ Type string }
+	Tools    []struct{ Type, Name string }
 	Messages []struct {
 		Role    string
 		Content []struct {
@@ -95,6 +98,7 @@ func (w *world) serve(rw http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
 		w.t.Errorf("bad request body: %v", err)
 	}
+	q.key = r.Header.Get("Authorization") + r.Header.Get("X-Api-Key")
 	w.checkHistory(q)
 	w.mu.Lock()
 	seen, script := &w.reqs, w.replies
@@ -119,7 +123,7 @@ func (w *world) serve(rw http.ResponseWriter, r *http.Request) {
 	for n, c := range rep.calls {
 		time.Sleep(c.delay)
 		ts := `,"toolset_name":"computer"`
-		if custom(c.name) {
+		if custom(c.name) || !strings.HasPrefix(q.Model, "claude") {
 			ts = ""
 		}
 		send("content_block_start", fmt.Sprintf(`,"index":%d,"content_block":{"type":"tool_use","id":"toolu_%d_%d","name":%q,"input":{}%s}`, n, i, n, c.name, ts))
@@ -281,10 +285,20 @@ func (w *world) brain() string {
 	return "claude-sonnet-5-6"
 }
 
+// Scripted tests know two models, told apart by name; live ones use swoop's own setup.
+func (w *world) triage() string {
+	for _, e := range w.env {
+		if strings.HasPrefix(e, "ANTHROPIC_BASE_URL=") {
+			return "off"
+		}
+	}
+	return "claude-haiku-5-5"
+}
+
 func (w *world) swoop(args ...string) (string, []map[string]float64) {
 	w.t.Helper()
 	trace := w.log + ".trace"
-	c := exec.Command(bin, append([]string{"-trace", trace, "-brain", w.brain()}, args...)...)
+	c := exec.Command(bin, append([]string{"-trace", trace, "-brain", w.brain(), "-triage", w.triage()}, args...)...)
 	c.Env = w.env
 	out, err := c.CombinedOutput()
 	w.t.Logf("swoop:\n%s", out)

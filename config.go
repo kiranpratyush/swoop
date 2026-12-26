@@ -1,0 +1,81 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+func configPath() string {
+	dir := os.Getenv("XDG_CONFIG_HOME")
+	if dir == "" {
+		dir = filepath.Join(os.Getenv("HOME"), ".config")
+	}
+	return filepath.Join(dir, "swoop", "config")
+}
+
+const starter = `# swoop settings, read at every start. Any flag of swoop works here (see swoop -h),
+# written as name = value. Flags on the command line win over this file.
+
+# Acts on the screen. Speed matters most here.
+executor = claude-haiku-5-5
+
+# Plans and checks beside it, for requests that need judgement. The most expensive part:
+# claude-haiku-5-5 is far cheaper but misses more; off is cheapest.
+planner = claude-sonnet-5-6
+
+# Decides whether the planner is needed at all. off: always ask the planner.
+triage = claude-haiku-5-5
+
+# Asked only when the other two are stuck.
+advisor = claude-opus-5-6
+
+# DeepSeek, for any of these, needs DEEPSEEK_API_KEY in the environment. Your screen
+# is then sent to DeepSeek.
+# planner = deepseek/deepseek-flash
+`
+
+// loadConfig sets flags from the file. A missing file is fine; a mistake in it is not.
+func loadConfig(path string, flags *flag.FlagSet) error {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for i, l := range strings.Split(string(b), "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || l[0] == '#' {
+			continue
+		}
+		name, value, ok := strings.Cut(l, "=")
+		if !ok {
+			return fmt.Errorf("%s:%d: want name = value", path, i+1)
+		}
+		if err := flags.Set(strings.TrimSpace(name), strings.TrimSpace(value)); err != nil {
+			return fmt.Errorf("%s:%d: %w", path, i+1, err)
+		}
+	}
+	return nil
+}
+
+func showConfig(w io.Writer, path string) error {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return err
+		}
+		b, err = []byte(starter), os.WriteFile(path, []byte(starter), 0o600)
+	}
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "%s\n\n%s", path, b)
+	return err
+}
