@@ -25,6 +25,7 @@ type pair struct {
 	input    time.Time
 	typed    map[string]string
 	launches func(*pair)
+	stuck    bool // windows cannot be moved
 }
 
 func newPair() *pair {
@@ -67,6 +68,9 @@ func (p *pair) Tools(func(...string) bool) []tool.Tool {
 }
 func (p *pair) Arrange(_ context.Context, w platform.Window, _, to string) error {
 	defer p.lock()()
+	if p.stuck {
+		return errors.New("no")
+	}
 	for i := range p.ws {
 		if p.ws[i].ID == w.ID {
 			p.ws[i].Monitor = to
@@ -237,5 +241,36 @@ func TestLends(t *testing.T) {
 	time.Sleep(150 * time.Millisecond)
 	if p.focused() != "mail" {
 		t.Error("kept the focus from the user")
+	}
+}
+
+// With nothing on its own screen, what swoop types must not end up in the user's window.
+func TestNothingToTypeInto(t *testing.T) {
+	p, d, do := beside(t)
+	p.ws = p.ws[:1]
+	for name, in := range map[string]string{"type": `{"text":"x"}`, "key": `{"text":"Return"}`, "hold_key": `{"text":"a","duration":0.01}`} {
+		if err := do(name, in); !errors.Is(err, errNoWindow) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if len(p.typed) != 0 || p.focused() != "mail" {
+		t.Errorf("typed %q, focus on %s", p.typed, p.focused())
+	}
+	if err := do("left_click", `{"coordinate":[100,100]}`); err != nil {
+		t.Errorf("the mouse needs no window: %v", err)
+	}
+	d.Leave()
+}
+
+// A window that cannot be moved is not on swoop's screen, whatever it was meant to be.
+func TestClaimsOnlyWhatMoved(t *testing.T) {
+	p, d, _ := beside(t)
+	d.expect()
+	p.ws = append(p.ws, platform.Window{ID: "new", Class: "app", Monitor: "A"})
+	if p.stuck = true; d.claim(context.Background()) {
+		t.Error("claimed a window that stayed where it was")
+	}
+	if p.stuck = false; !d.claim(context.Background()) {
+		t.Error("did not try again")
 	}
 }

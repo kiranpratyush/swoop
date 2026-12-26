@@ -52,12 +52,17 @@ var tooBusy = 45 * time.Second // variable for tests
 // ErrBusy means that the user did not pause for long enough.
 var ErrBusy = errors.New("the user is busy with mouse and keyboard, which you share, so this was not done. Try again, or reply ONGOING 20 to wait for them")
 
+var errNoWindow = errors.New("there is no window on your screen that could take the keyboard, so nothing was typed: it would have gone to the user's. Open what you need first, with launch_app or open_url")
+
 var errTheirs = errors.New(`that is on the user's screen, where they are working. Open what you need on your own screen. Only if the request is about that very window, bring it over with window (op: to_monitor, to: your screen, id)`)
 
 // shared are the actions that need the pointer or the focus.
 var shared = map[string]bool{"left_click": true, "right_click": true, "middle_click": true, "double_click": true, "triple_click": true, "left_click_drag": true,
 	"mouse_move": true, "left_mouse_down": true, "left_mouse_up": true, "scroll": true, "type": true, "key": true, "hold_key": true,
 	"focus_window": true, "launch_app": true, "open_url": true, "window": true, "workspace": true}
+
+// written are those of them that go to whatever window has the focus.
+var written = map[string]bool{"type": true, "key": true, "hold_key": true}
 
 // Sharable lists the monitors to choose from, if swoop can work beside the user here: that
 // takes two of them, and a system that says when the user is at work.
@@ -177,8 +182,9 @@ func (d *Desktop) acted() {
 	}
 }
 
-// take waits for its turn and takes pointer and focus.
-func (d *Desktop) take(ctx context.Context) error {
+// take waits for its turn and takes pointer and focus. If it is to write, it must have the
+// focus for certain: else the words end up with the user.
+func (d *Desktop) take(ctx context.Context, writes bool) error {
 	d.co.mu.Lock()
 	defer d.co.mu.Unlock()
 	d.co.turn++
@@ -224,7 +230,11 @@ func (d *Desktop) take(ctx context.Context) error {
 	}
 	ws, _ := d.sys.Windows()
 	if n := d.own(ws); n < 0 {
-		d.sys.FocusMonitor(d.co.on) // an empty one, which not every system can focus
+		// An empty one, which not every system can focus.
+		if err := d.sys.FocusMonitor(d.co.on); err != nil && writes {
+			d.back()
+			return errNoWindow
+		}
 	} else if !ws[n].Focused {
 		if err := d.sys.Focus(ws[n].ID); err != nil {
 			d.back()
@@ -344,9 +354,10 @@ func (d *Desktop) claim(ctx context.Context) bool {
 		if d.co.known[w.ID] || w.Minimized {
 			continue
 		}
-		if any = true; w.Monitor != d.co.on && d.sys.Arrange(ctx, w, platform.ToMonitor, d.co.on) != nil {
-			continue
+		if w.Monitor != d.co.on && d.sys.Arrange(ctx, w, platform.ToMonitor, d.co.on) != nil {
+			continue // it may not be ready to be moved
 		}
+		any = true
 		d.co.known[w.ID], d.co.win = true, w.ID
 		if d.co.held {
 			d.mark()
@@ -410,7 +421,7 @@ func (d *Desktop) typeOut(ctx context.Context, text string) error {
 		}
 		d.acted()
 		if r = r[n:]; len(r) > 0 {
-			if err := d.take(ctx); err != nil {
+			if err := d.take(ctx, true); err != nil {
 				return err
 			}
 		}

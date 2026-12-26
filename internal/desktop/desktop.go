@@ -382,7 +382,7 @@ func (d *Desktop) Do(ctx context.Context, name string, raw json.RawMessage) (too
 			d.watch(d.co.on)
 			return tool.Result{}, errTheirs
 		}
-		if err := d.take(ctx); err != nil {
+		if err := d.take(ctx, written[name]); err != nil {
 			return tool.Result{}, err
 		}
 		defer d.acted()
