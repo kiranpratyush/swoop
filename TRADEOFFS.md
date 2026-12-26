@@ -29,6 +29,13 @@ What swoop gives up for being small and fast, and what does not work yet.
 - Outside VS Code and the browser it goes by sight, and in turns, so it cannot follow moving targets.
 - Passwords and card numbers in web forms are recognised by the field's type and name, so an oddly named field can slip through. This needs the browser connection.
 
+## Slides and drawings
+
+- Slides are laid out for you: you choose colour, mood and size, not the place of each thing. Your own PowerPoint templates are not used.
+- Pictures are free ones, so there are few of products and living people. For those, open a page that shows them; taking pictures from it needs the browser connection. Check the licence in the notes before you publish.
+- What an open file shows does not change under you: programs lock or keep what they have open, so a later change becomes a new file with a number.
+- Drawing takes the mouse, up to about 20 seconds for a photo. It draws outlines and hatching with the pen that is chosen, not shades, and a busy background is drawn as well.
+
 ## Models
 
 - **agy** plans, but cannot act. It cannot see either, so Haiku describes the screen to it in words. In our tests it was as accurate as Sonnet, but slower. The screen's text and your recent requests go to Google, and `agy` keeps its conversations under `~/.gemini`. It runs in an empty folder with its commands, files, web and browser denied.

@@ -19,6 +19,7 @@ import (
 	"swoop/internal/loop"
 	"swoop/internal/platform"
 	"swoop/internal/screen"
+	"swoop/internal/studio"
 	"swoop/internal/tool"
 )
 
@@ -41,7 +42,8 @@ type Desktop struct {
 	apps  []apps.App
 	tools []tool.Tool
 	*view
-	co sharing
+	co     sharing
+	studio *studio.Studio
 
 	// OnAction, if set, is told of each action as it starts, and OnPoint of each place
 	// the pointer goes, as fractions of the monitor. Neither may block.
@@ -102,6 +104,10 @@ func (d *Desktop) Close() { d.Leave() }
 // Leave lets go of every button and key, on every monitor.
 func (d *Desktop) Leave() {
 	defer d.giveBack()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	d.studio.Finish(ctx)
+	d.opening = ""
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, v := range d.views {
@@ -333,7 +339,7 @@ func (d *Desktop) Look(ctx context.Context) (loop.View, error) {
 var touches = map[string]bool{
 	"left_click": true, "right_click": true, "middle_click": true, "double_click": true, "triple_click": true,
 	"left_click_drag": true, "left_mouse_up": true, "key": true, "hold_key": true, "launch_app": true, "open_url": true, "focus_window": true,
-	"window": true, "workspace": true, "monitor": true, "omarchy": true, "media": true, "adjust": true,
+	"window": true, "workspace": true, "monitor": true, "omarchy": true, "media": true, "adjust": true, "make": true, "draw": true,
 }
 
 func (d *Desktop) Settle(ctx context.Context, after string) {

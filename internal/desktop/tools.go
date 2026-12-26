@@ -200,6 +200,7 @@ func (d *Desktop) makeTools() []tool.Tool {
 	for _, t := range d.sys.Tools(d.asked) {
 		add(refreshing{t, d.stale})
 	}
+	ts = append(ts, d.workshop()...)
 	add(d.AskPlanner())
 	for _, a := range d.apps {
 		add(appTool{a})

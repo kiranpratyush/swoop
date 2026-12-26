@@ -70,6 +70,8 @@ Things to say:
 - "Fill in this form with the details from the other window."
 - "Go through all pages of this list and save name, price and link to a file."
 - "Tell me when the build is done."
+- "Make a short presentation about black holes, with pictures." "Turn slide four into a diagram."
+- "Draw the Eiffel Tower in Paint."
 - "Move Spotify to the laptop screen", "volume to forty", "workspace three".
 
 ## How it works
@@ -87,6 +89,15 @@ Things to say:
 - **Jobs that go on.** "Tell me when the build is done", "keep playing until it ends". Between steps no model runs: swoop compares the screen and wakes the model when something changes. You can talk to it meanwhile. Moving the mouse only pauses such a job, "stop" ends it, and "continue" takes it up again. It ends by itself after two hours (`max-job = 5h`) or at 95% of your Claude plan's 5-hour limit.
 - **Work side by side.** With two screens, swoop asks at every start which one it may have; you keep the other. There is only one pointer and one keyboard focus, so you take turns: swoop acts when you have paused for a second, then puts both back where you had them. Moving the mouse makes it wait instead of stopping it; "stop" still ends it. Say "work on the other screen" or "stop co-working" to change that. `cowork = off` in the settings skips the question.
 - **Speech stays on your machine.** A streaming model shows words as you speak, and a second one hears each sentence again, primed with names from the open file or page.
+
+## Slides, diagrams and drawings
+
+New since v0.2.0, so not in a release yet.
+
+- **Made in one step.** The model writes a short text; swoop does the design: layout, colours, fonts, charts, diagrams, pictures and animations. A login diagram took Haiku 5 seconds from request to file, a six-slide deck with pictures 22 to 33. The model sees the result and corrects single slides.
+- **Ordinary files.** Presentations are `.pptx`, with real text, shapes and speaker notes that you can edit in PowerPoint, LibreOffice or Google Slides. Pictures are `.png`, `.jpg` or `.svg`. They go to your Documents folder. No office program is needed to make them, and swoop never overwrites a file you have changed.
+- **Pictures** come from Wikimedia Commons, Openverse and Wikipedia, with author and licence in the slide's notes, or from the web page you have open.
+- **Drawn by hand** in any program with a canvas, such as Paint, a whiteboard or a drawing game: swoop moves the mouse along lines that the model describes, or along the outlines of a photo.
 
 ## Coding by voice
 
@@ -147,6 +158,7 @@ Each knows only the one below it through an interface, so the loop can be put on
 | Agent loop | `internal/loop` | how models, tools and the user take turns; no model, app or system |
 | Models | `internal/model` | Claude CLI, Copilot CLI, API, agy |
 | Tools | `internal/tool`, `internal/desktop`, `internal/apps/{browser,code}` | what an agent can do |
+| Studio | `internal/studio` | slides, diagrams, charts, picture search and strokes, on any system |
 | Platform | `internal/platform`, and under it `linux` and `windows` | screens, input, windows, panel, sound |
 | Hearing | `internal/voice`, `speech`, `grammar` | speech, and commands that need no model |
 | Panel | `internal/ui` | what the panel and pointer look like, on any system |
@@ -165,7 +177,7 @@ Enforced in code:
 
 Asked of the model, but not enforced: asking before sending, buying or deleting. Actions run before a reply is complete, so one that is cut off may already have acted.
 
-What leaves the machine: your words as text, and what is on show, to Claude, and to any other provider you choose above. What stays: audio, which is not kept unless you set `record = true` (then the last 500 recordings are in `~/.local/state/swoop/voice`, and `swoop voice` lists them), and a list of your requests and replies in `~/.local/state/swoop/history.jsonl`, of which the planner is shown the last 30 (`-history=false` turns this off).
+What leaves the machine: your words as text, and what is on show, to Claude, and to any other provider you choose above. Searching for pictures sends the search words to Wikimedia and Openverse. What stays: audio, which is not kept unless you set `record = true` (then the last 500 recordings are in `~/.local/state/swoop/voice`, and `swoop voice` lists them), and a list of your requests and replies in `~/.local/state/swoop/history.jsonl`, of which the planner is shown the last 30 (`-history=false` turns this off).
 
 ## Build it yourself
 

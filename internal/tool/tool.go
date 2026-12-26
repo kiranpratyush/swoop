@@ -111,9 +111,10 @@ func New[A any](name, about, hint string, do func(context.Context, A) (Result, e
 func field(name, kind, about string) Input {
 	return Input{name, map[string]any{"type": kind, "description": about}}
 }
-func Str(name, about string) Input { return field(name, "string", about) }
-func Int(name, about string) Input { return field(name, "integer", about) }
-func Num(name, about string) Input { return field(name, "number", about) }
+func Str(name, about string) Input  { return field(name, "string", about) }
+func Int(name, about string) Input  { return field(name, "integer", about) }
+func Bool(name, about string) Input { return field(name, "boolean", about) }
+func Num(name, about string) Input  { return field(name, "number", about) }
 func OneOf(name, about string, values ...string) Input {
 	return Input{name, map[string]any{"type": "string", "description": about, "enum": values}}
 }

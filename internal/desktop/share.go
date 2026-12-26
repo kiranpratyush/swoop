@@ -60,7 +60,7 @@ var errTheirs = errors.New(`that is on the user's screen, where they are working
 // shared are the actions that need the pointer or the focus.
 var shared = map[string]bool{"left_click": true, "right_click": true, "middle_click": true, "double_click": true, "triple_click": true, "left_click_drag": true,
 	"mouse_move": true, "left_mouse_down": true, "left_mouse_up": true, "scroll": true, "type": true, "key": true, "hold_key": true,
-	"focus_window": true, "launch_app": true, "open_url": true, "window": true, "workspace": true}
+	"draw": true, "focus_window": true, "launch_app": true, "open_url": true, "window": true, "workspace": true}
 
 // written are those of them that go to whatever window has the focus.
 var written = map[string]bool{"type": true, "key": true, "hold_key": true}
