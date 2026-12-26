@@ -144,7 +144,8 @@ func TestDesktop(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	combo("ctrl+a")
+	combo("ctrl+Home") // this kind of text box does not know ctrl+a
+	combo("ctrl+shift+End")
 	h.Type(context.Background(), "Grüße {x} \U0001F600\nzwei!")
 	combo("shift+Home")
 	h.Type(context.Background(), "two")

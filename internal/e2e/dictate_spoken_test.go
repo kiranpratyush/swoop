@@ -16,6 +16,9 @@ import (
 // The whole way: a voice, the recognisers, the editor. No model is reachable.
 func TestSpokenDictation(t *testing.T) {
 	m, _ := filepath.Glob(os.Getenv("HOME") + "/.vscode/extensions/golang.go-*")
+	if len(m) == 0 {
+		t.Skip("needs VS Code with the Go extension")
+	}
 	w, proj := editor(t, m[0])
 	w.realHome()
 	w.env = append(w.env, "SWOOP_FOCUS=code")
