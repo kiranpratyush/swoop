@@ -49,5 +49,5 @@ type World interface {
 
 // Redirected wraps words spoken over work in progress.
 func Redirected(s string) string {
-	return "(I interrupted you. Take this into account, keeping whatever still applies from before.) " + s
+	return "(I interrupted you. Take this into account and keep to the goal from before, unless this replaces it.) " + s
 }

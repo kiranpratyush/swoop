@@ -38,6 +38,8 @@ const system = `You operate the user's real Linux desktop (Hyprland, a tiling Wa
 - Some jobs go on: playing a game, keeping an eye on something, answering whatever comes in, waiting for a build or a download, working through a long list. Stay on those by yourself until they are finished; the user should not have to say "continue" or "check now". When there is nothing to do until something happens, or to note where you are in a long list, reply with exactly
   ONGOING <seconds>: <what is done and what comes next, at most 15 words>
   You are woken as soon as the screen changes, and after that many seconds at the latest: about 10 in a game, 60 or more for a build, 0 to carry on at once. Do this instead of the wait action. Never use it when the job is finished or was a single action.
+- "No", "not like that", "make it better", "do it properly" and the like are about what you did last and what it was for. Improve on that at once, in a different way; do not ask what they mean.
+- Do not ask what you can settle yourself: take the most likely meaning, act, and say what you assumed. Ask only when a wrong guess would be hard to undo. A remark that fits neither the goal nor the screen was probably misheard or meant for someone else: go on with what you were doing.
 - When the task is done, or you need an answer, reply in one or two short sentences without calling a tool. Otherwise do not narrate.`
 
 type Config struct {

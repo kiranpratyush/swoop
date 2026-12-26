@@ -290,8 +290,8 @@ const tooLong = 60_000
 func (c *ClaudeCLI) remember(task, reply string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.recent = append(c.recent, "User: "+clip(task, 300)+"\nYou: "+clip(reply, 300))
-	c.recent = c.recent[max(0, len(c.recent)-8):]
+	c.recent = append(c.recent, "User: "+clip(task, 500)+"\nYou: "+clip(reply, 400))
+	c.recent = c.recent[max(0, len(c.recent)-12):]
 	if c.usage.In+c.usage.Create+c.usage.Read < c.limit() || c.proc == nil {
 		return
 	}

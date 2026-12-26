@@ -52,7 +52,7 @@ func keepAt(h Hands, w Watcher) *Long {
 
 func TestLongKeepsAtIt(t *testing.T) {
 	retry = []time.Duration{0, 0, 0}
-	h := &script{says: []string{"ONGOING 10: guessed snake; next drawing", "ONGOING 10s: nothing new", "error timeout", "error turns", "ONGOING 0: guessed cat", "-", "We won."}}
+	h := &script{says: []string{"ONGOING 100: guessed snake; next drawing", "ONGOING 100s: nothing new", "error timeout", "error turns", "ONGOING 0: guessed cat", "-", "We won."}}
 	w := &watched{}
 	l := keepAt(h, w)
 	r, err := l.Run(context.Background(), "play until it ends", nil)
@@ -64,7 +64,7 @@ func TestLongKeepsAtIt(t *testing.T) {
 			t.Errorf("message %d lacks the job or the notes: %s", i+1, q)
 		}
 	}
-	if len(w.waits) < 2 || w.waits[1][0] <= w.waits[0][0] || w.waits[0][1] != 10*time.Second {
+	if len(w.waits) < 2 || w.waits[1][0] <= w.waits[0][0] || w.waits[0][1] != 100*time.Second {
 		t.Errorf("looking in vain must get rarer: %v", w.waits)
 	}
 }
@@ -141,13 +141,118 @@ func TestSteady(t *testing.T) {
 		{"open Spotify", "Spotify is open. I'll wait for you to choose.", false},
 		{"keep an eye on it", "Which window do you mean?", false},
 	} {
-		r, err := Steady{Hands: &script{says: []string{x.says}}}.Run(context.Background(), x.task, nil)
+		r, err := Steady{&script{says: []string{x.says, x.says}}}.Run(context.Background(), x.task, nil)
 		if err != nil || isOngoing(r) != x.ongoing {
 			t.Errorf("%q -> %q %v", x.says, r, err)
 		}
 	}
 	h := &script{says: []string{"Archived two.", "ONGOING 0: two of nine archived"}}
-	if r, _ := (Steady{h, true}).Run(context.Background(), "go through all my emails", nil); !isOngoing(r) {
+	if r, _ := (Steady{h}).Run(context.Background(), "go through all my emails", nil); !isOngoing(r) {
 		t.Errorf("not asked whether it is done: %q", r)
+	}
+}
+
+// talk runs a job in which the user says something in each pause.
+func talk(t *testing.T, says []string, task string, during ...string) (string, *script, *watched, *Long) {
+	t.Helper()
+	h, w := &script{says: says}, &watched{block: true}
+	l := keepAt(h, w)
+	steer := make(chan string)
+	go func() {
+		for _, s := range during {
+			time.Sleep(5 * time.Millisecond)
+			steer <- s
+		}
+	}()
+	r, err := l.Run(context.Background(), task, steer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r, h, w, l
+}
+
+// What people really say while a job runs: "check now" over and over, half sentences, and
+// words that were never said. None of it may end the job or crowd out what it is for.
+func TestLongSurvivesTalk(t *testing.T) {
+	says := []string{"ONGOING 40: entered 1", "What do you mean by from family?", "ONGOING 40: entered 2", "ONGOING 40: entered 3", "ONGOING 40: entered 4", "ONGOING 40: entered 5", "All entered."}
+	r, h, w, _ := talk(t, says, "keep entering the codes until the list is empty", "From family.", "don't ask me anything", "check now", "Okay, check it now.", "Try again.", "use capital letters")
+	if r != "All entered." {
+		t.Fatal(r)
+	}
+	last := h.heard[len(h.heard)-1]
+	for _, want := range []string{"keep entering the codes", "holds throughout:\n- don't ask me anything", "use capital letters", "entered 5"} {
+		if !strings.Contains(last, want) {
+			t.Errorf("lost %q:\n%s", want, last)
+		}
+	}
+	if strings.Contains(strings.ToLower(last), "check it now") {
+		t.Errorf("nudges fill the note:\n%s", last)
+	}
+	if !strings.Contains(h.heard[2], "You had asked them") {
+		t.Errorf("the answer came without its question:\n%s", h.heard[2])
+	}
+	if a, b := w.waits[2][1], w.waits[len(w.waits)-1][1]; b >= a {
+		t.Errorf("nudged, but no quicker: %v, then %v", a, b)
+	}
+}
+
+func TestLongEndsWhenItShould(t *testing.T) {
+	// The user ends an open job, not the hands.
+	r, h, _, l := talk(t, []string{"I added eight.", "Added nine more.", "Stopped, 17 in all."}, "go on adding jobs until I tell you to stop", "that is enough")
+	if r != "Added nine more." && r != "Stopped, 17 in all." || len(h.heard) < 2 {
+		t.Error(r, len(h.heard))
+	}
+	// "Continue" afterwards means that job, and not some new one.
+	h.says = []string{"Again at it."}
+	l.World = &watched{}
+	steer := make(chan string, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(20*time.Millisecond, cancel)
+	l.World = &watched{block: true}
+	l.Run(ctx, "Okay, continue.", steer)
+	if q := h.heard[len(h.heard)-1]; !strings.HasPrefix(q, Resumed) || !strings.Contains(q, "go on adding jobs") {
+		t.Errorf("continue lost the job: %s", q)
+	}
+	// An ordinary question still ends an ordinary request.
+	if r, _, _, _ := talk(t, []string{"Which one?"}, "open the file"); r != "Which one?" {
+		t.Error(r)
+	}
+}
+
+func TestAsidesReachTheModels(t *testing.T) {
+	h := &script{says: []string{"ok", "ok"}}
+	l := keepAt(h, &watched{})
+	l.Aside("close Spotify")
+	l.Aside("next song")
+	l.Run(context.Background(), "open it again", nil)
+	l.Run(context.Background(), "thanks, now the other", nil)
+	if !strings.Contains(h.heard[0], "close Spotify; next song") || strings.Contains(h.heard[1], "Spotify") {
+		t.Errorf("%q", h.heard)
+	}
+}
+
+func TestNudge(t *testing.T) {
+	for s, want := range map[string]bool{"Check now.": true, "Okay, continue.": true, "Try again now": true, "keep going": true, "Continue doing it.": true, "check it": true,
+		"check my mail": false, "try the other one": false, "continue with the second list": false, "do the drawing": false, "yes": false, "no": false, "look at the other window": false} {
+		if isNudge(s) != want {
+			t.Errorf("%q", s)
+		}
+	}
+}
+
+func TestRemarks(t *testing.T) {
+	for s, want := range map[string]bool{"No, this doesn't look good.": true, "It does not look like a rose.": true, "Make it look good.": true, "make it better": true, "Draw it properly": true, "That is wrong": true, "not like that": true, "No, that does not look good. Do it again": true,
+		"open Spotify": false, "no": false, "make a new folder": false, "do not disturb": false, "write a letter to Asha": false, "the bad debt report": false} {
+		if isRemark(s) != want {
+			t.Errorf("%q", s)
+		}
+	}
+	h := &script{says: []string{"Drew a flower.", "Redrew it.", "Third."}}
+	l := keepAt(h, &watched{})
+	for _, s := range []string{"draw a rose", "No, that does not look good", "still not. make it better"} {
+		l.Run(context.Background(), s, nil)
+	}
+	if !strings.Contains(h.heard[1], `for "draw a rose"`) || !strings.Contains(h.heard[1], "Drew a flower.") {
+		t.Error(h.heard[1])
 	}
 }

@@ -21,6 +21,7 @@ SIMPLE
 HINT: <one sentence the hands need>
   A short job whose result the hands can see for themselves, but where a literal reading would go wrong: what "this" or "it" refers to, a misheard word, which window or monitor is meant, the direct route. Nobody checks the result afterwards.
 ANSWER: <what to tell the user>
+  Never to ask what they meant: the hands know the conversation better, so that is SIMPLE.
   Nothing needs doing and nothing is left to check: the screen, the conversation or stable knowledge settles it. If you would have to add "I haven't checked whether", and the hands could check, it is a PLAN.
 PLAN: <what the user really wants and how you will know it is done, one sentence>. Then up to 4 short steps.
   Work that takes judgement: comparing, researching, several dependent steps, or a result worth checking. You will be asked to check it. Add what the hands would miss: what "it" or "this" refers to, constraints that are implied (dates, budget, their earlier choices), what must be compared or checked before answering, and the most direct route.
@@ -145,6 +146,8 @@ func parseThought(s string) (kind, text string) {
 	return "", s
 }
 
+func firstLine(s string) string { s, _, _ = strings.Cut(strings.TrimSpace(s), "\n"); return s }
+
 func clip(s string, n int) string {
 	if r := []rune(s); len(r) > n {
 		return string(r[:n]) + "…"
@@ -173,7 +176,15 @@ func (p *Pair) Run(parent context.Context, task string, steer <-chan string) (st
 			p.unseen[m] = nil
 		} else if reply != "-" && !isOngoing(reply) {
 			first, _, _ := strings.Cut(task, "\n")
-			l := append(p.unseen[m], fmt.Sprintf("%q -> %s", clip(first, 200), clip(reply, 200)))
+			if again := strings.HasPrefix(task, Resumed); again {
+				_, first, _ = strings.Cut(task, "\n")
+			}
+			first = clip(first, 200)
+			if i := strings.Index(task, asideMark); i >= 0 {
+				aside, _, _ := strings.Cut(task[i+1:], "\n")
+				first += " " + aside
+			}
+			l := append(p.unseen[m], fmt.Sprintf("%q -> %s", first, clip(reply, 200)))
 			p.unseen[m] = l[max(0, len(l)-6):]
 		}
 		if r, ok := m.(Rester); ok {
@@ -234,7 +245,7 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 			return q
 		}
 		seats := []seat{{mind, who, catchUp(mind)}}
-		if new, ok := strings.CutPrefix(q, "NEW:"); ok && p.Triage != nil && mind == p.mind && !hard(new) {
+		if new, ok := strings.CutPrefix(q, "NEW:"); ok && p.Triage != nil && mind == p.mind && !hard(firstLine(new)) {
 			seats = append([]seat{{p.Triage, "triage", catchUp(p.Triage)}}, seats...)
 		}
 		c, stop := context.WithTimeout(ctx, mindPatience)
@@ -257,6 +268,9 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 				if x.mind == p.Triage && t.kind == "HINT" {
 					t.kind, t.text = "SIMPLE", "" // it knows no more than the hands do
 				}
+				if x.mind == p.Triage && t.kind == "ANSWER" && strings.HasSuffix(t.text, "?") {
+					t.kind, t.text = "SIMPLE", "" // nor is it the one to ask what was meant
+				}
 				if i == len(seats)-1 || err == nil && (t.kind == "SIMPLE" || t.kind == "ANSWER") || c.Err() != nil {
 					break
 				}
@@ -277,9 +291,10 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 	// user said, without the second recogniser's version.
 	question := "NEW: " + task
 	again := strings.HasPrefix(task, Resumed)
+	long := again || strings.Contains(task, reminder)
 	if first, _, _ := strings.Cut(task, "\n"); again {
 		question, job = "", planned // the thinking was done at the start; the result is still checked
-	} else if Plain(first) {
+	} else if Plain(first) || strings.Contains(task, remarkMark) { // the hands know best what they did last
 		question, job = "", simple
 	}
 	consulted := make(chan struct{}, 64)
@@ -332,10 +347,16 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 			}
 			forget()
 			job, answer, followUps, rescuedAt, rescues = unknown, "", 0, 0, 0
+			did := ""
+			if working && len(p.world.Deeds()) > 0 {
+				did = "\n(Of the work you were in the middle of, this has been carried out, so do not do it twice:\n" + p.world.Journal() + ")"
+			}
 			p.world.Begin()
-			question = "NEW: the user interrupted, changing or adding to the last request: " + s
+			if question = "NEW: the user interrupted, changing or adding to the last request: " + s; long {
+				question, job = "", planned // a remark within a job, which the hands know best
+			}
 			if working {
-				inner <- s
+				inner <- s + did
 			} else {
 				work(Redirected(s))
 			}
@@ -371,7 +392,7 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 				return "", true, o.err
 			case strings.TrimSpace(o.reply) == "-":
 				return o.reply, true, nil
-			case isOngoing(o.reply): // nothing to check yet
+			case isOngoing(o.reply), long && strings.HasSuffix(strings.TrimSpace(o.reply), "?"): // nothing to check yet
 				return o.reply, true, nil
 			case question != "": // finished before we could even ask
 				think(question, p.world.LastView(), false)

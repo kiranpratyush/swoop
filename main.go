@@ -265,7 +265,7 @@ func open(via string, cfg agent.Config, desk *agent.Desktop, brain, triage, expe
 	if err != nil {
 		return nil, "", err
 	}
-	b = loop.Steady{Hands: b, Ask: !think}
+	b = loop.Steady{Hands: b}
 	if !think {
 		return b, name, nil
 	}
@@ -436,6 +436,9 @@ func (s *session) loop() error {
 				continue
 			}
 			if s.quick(e) || s.dictate(e) || s.app(e) || s.habit(e) {
+				if !s.dictating.Load() {
+					s.backend.Aside(e.text)
+				}
 				continue
 			}
 			if err := s.work(e); err != nil {
@@ -780,7 +783,7 @@ func (s *session) work(first event) error {
 					cancel()
 				case e.eof:
 					eof = true
-				case speech.Filler(e.text, false): // "okay", "wow": not worth interrupting work for
+				case speech.Filler(e.text, s.backend.Asking()): // "okay", "wow": not worth interrupting work for
 				case e.text != "":
 					said = append(said, e.text)
 					s.desk.Heard(e.text)

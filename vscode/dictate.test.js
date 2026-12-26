@@ -16,7 +16,7 @@ const run = async (lang, said, more = {}) => {
 
 const cases = {
   go: {
-    "fmt dot print line": "fmt.Println($0)", "Fmt.Println": "fmt.Println($0)", "FMT dot println hello world.": 'fmt.Println("hello world")', "format dot print ln quote Hello World": 'fmt.Println("Hello World")',
+    "fmt dot print line": "fmt.Println($0)", "f and t dot print line": "fmt.Println($0)", "F M T dot print line": "fmt.Println($0)", "Fmt.Println": "fmt.Println($0)", "FMT dot println hello world.": 'fmt.Println("hello world")', "format dot print ln quote Hello World": 'fmt.Println("Hello World")',
     "fmt dot print line user name": "fmt.Println(userName)", "fmt dot print f open paren": "fmt.Printf($0)", "fmt dot print lane": "fmt.Println($0)", "write fmt dot print line": "fmt.Println($0)",
     "only write fmt dot print ln": "fmt.Println($0)", "and print Hello World inside it": 'fmt.Println("Hello World")', "print user name": "fmt.Println(userName)", "print max retries": "fmt.Println(maxRetries)",
     "if error is not nil": "if err != nil {\n\treturn err$0\n}", "if err not equal to nil": "if err != nil {\n\treturn err$0\n}", "if max retries is greater than five": "if maxRetries > 5 {\n\t$0\n}",

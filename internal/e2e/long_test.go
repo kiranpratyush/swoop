@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"cmp"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -41,4 +42,51 @@ func TestLiveLong(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestLiveInbox is an ordinary job that goes on, with what a voice session is like around
+// it: words that were never said, impatience, and a wish that has to hold to the end.
+func TestLiveInbox(t *testing.T) {
+	for _, planner := range strings.Fields(cmp.Or(os.Getenv("SWOOP_PLANNERS"), "claude-sonnet-5-6")) {
+		t.Run(planner, func(t *testing.T) {
+			w := liveApp(t, "inbox.py")
+			out, in := w.session("-via", "claude", "-voice=false", "-planner", planner, "-advisor", "off", "-triage", "claude-haiku-5-5")
+			say := func(s string) { io.WriteString(in, s+"\n") }
+			n := func(k int) func() bool { return func() bool { return len(w.events("save")) >= k } }
+			say("Type each new item number into the field and save it, until it says closed")
+			w.until("the first code", n(1))
+			say("From family.")
+			w.until("the second code", n(2))
+			say("don't ask me anything, and from now on type them in lower case")
+			time.Sleep(time.Second)
+			say("check now")
+			w.until("the fourth code", n(4))
+			say("check now")
+			w.until("the end", func() bool { return strings.Contains(out.String(), "  done in") })
+			var got []string
+			for _, e := range w.events("save") {
+				got = append(got, e["text"].(string))
+			}
+			t.Logf("saved %q", got)
+			if len(got) != 5 || got[0] != "4821" || got[3] != "tr88" || got[4] != "6062" {
+				t.Error("not every item was saved as asked")
+			}
+		})
+	}
+}
+
+// TestLiveCorrections: a remark on the last result must improve it, not raise a question,
+// and what was done without a model is known to it.
+func TestLiveCorrections(t *testing.T) {
+	w := live(t)
+	out, in := w.session("-via", "claude", "-voice=false", "-planner", cmp.Or(os.Getenv("SWOOP_PLANNER"), "claude-sonnet-5-6"), "-advisor", "off", "-triage", "claude-haiku-5-5")
+	for i, a := range []string{"write a two line poem about rain in the text field, don't submit it", "No, that does not look good.", "make it funnier", "now press submit"} {
+		io.WriteString(in, a+"\n")
+		w.until("the reply to "+a, func() bool { return strings.Count(out.String(), "  done in") > i })
+		if n := strings.Count(out.String(), `"action": "type"`) + strings.Count(out.String(), `"action":"type"`); n < min(i, 2)+1 {
+			t.Errorf("%q changed nothing", a)
+			break
+		}
+	}
+	t.Log(w.events("submit"))
 }

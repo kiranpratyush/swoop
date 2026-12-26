@@ -133,7 +133,8 @@ const nameable = (ws) => ws.length > 0 && ws.length <= 5 && /^[\p{L}_]/u.test(ws
 const prose = /^(that|which|to|for|this|it|its|the|a|an|my|our|all|every|each|some|with|out|what|whatever|everything|something|here|there|these|those|and|from|on|if|when|so|you|me)$/;
 
 function tokens(said) {
-  const s = said.replace(/\(\)/g, " parens ").replace(/([\p{L}\p{N}_)])\.(?=[\p{L}_])/gu, "$1 dot ").replace(/(\d)\.(\d)/g, "$1 point $2").replace(/:=/g, " colon equals ").replace(/==/g, " double equals ").replace(/=/g, " equals ")
+  // "fmt" said letter by letter, or heard as words.
+  const s = said.replace(/\b(?:f,? and t|f,? m,? t|f empty|eff em tee)(?=[\s.]+(?:dot|\w+\())/gi, "fmt").replace(/\(\)/g, " parens ").replace(/([\p{L}\p{N}_)])\.(?=[\p{L}_])/gu, "$1 dot ").replace(/(\d)\.(\d)/g, "$1 point $2").replace(/:=/g, " colon equals ").replace(/==/g, " double equals ").replace(/=/g, " equals ")
     .replace(/["“”`]/g, " ").replace(/[^\p{L}\p{N}_' ]+/gu, " ").replace(/(^|\s)'|'(?=\s|$)/g, " ");
   return s.trim().split(/\s+/).filter(Boolean).filter((w) => !/^(uh|um|hmm|uhm|er)$/i.test(w));
 }
