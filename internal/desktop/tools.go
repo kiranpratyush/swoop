@@ -105,7 +105,11 @@ func (d *Desktop) makeTools() []tool.Tool {
 		return tool.OK, d.in.Scroll(n, a.Direction == "left" || a.Direction == "right", mods)
 	}, tool.Input{Name: "coordinate?", Schema: at.Schema}, tool.OneOf("scroll_direction", "", "up", "down", "left", "right"), tool.Int("scroll_amount", "wheel notches"), tool.Str("text?", "modifiers held meanwhile")))
 	add(tool.New("type", "Type text.", "", func(ctx context.Context, a key) (tool.Result, error) {
-		return tool.OK, d.typeOut(ctx, a.Text)
+		seen, err := d.typeOut(ctx, a.Text)
+		if err == nil && !seen {
+			return tool.Result{Text: "Typed, but nothing on the screen changed, so it may not have arrived. Look whether the cursor is in the field before you go on."}, nil
+		}
+		return tool.OK, err
 	}, tool.Str("text", "the text")))
 	press := func(ctx context.Context, a key, hold time.Duration) (tool.Result, error) {
 		c, err := keys.ParseCombo(a.Text)

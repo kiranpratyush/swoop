@@ -623,7 +623,7 @@ Both mean: *only include this file when building for Windows*. So a Linux build 
 
 ### Two real problems, as a taste
 
-- **Notepad.** Windows 11's Notepad garbled text that was typed very fast: "types ....." The cause was found by measuring: with 1 ms between characters not one of 40 texts arrived whole; with 12 ms all did. So swoop types with 12 ms between characters, in every program, rather than keeping a list of slow ones.
+- **Notepad.** Windows 11's Notepad garbled text that was typed very fast: "types ....." The cause was found by measuring: with 1 ms between characters not one of 40 texts arrived whole; with 12 ms all did. So swoop types with 20 ms between characters, to be on the safe side, in every program, rather than keeping a list of slow ones. A field may also open late, as in a whiteboard after a double click, where the first letters would then be taken for shortcuts. So before typing swoop waits until the screen has come to rest, and it types in pieces of 24 characters and looks after each whether it has.
 - **The stuck button.** If swoop is stopped in the middle of dragging, the mouse button would stay pressed. So [`Hands`](../internal/platform/hands.go) notes everything it holds down, and `ReleaseAll` lets go of all of it, however the work ends.
 
 ## 13. The panel, and making slides and drawings
