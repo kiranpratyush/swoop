@@ -120,7 +120,12 @@ func TestCodeBridge(t *testing.T) {
 	if s := must(map[string]any{"op": "terminal", "text": "rm notes.txt"}); !strings.Contains(s, "NOT run") || file("notes.txt") == "" {
 		t.Errorf("a destructive command ran: %q", s)
 	}
-	must(map[string]any{"op": "confirm"})
+	if _, err := do(map[string]any{"op": "confirm"}); err == nil || file("notes.txt") == "" {
+		t.Error("a model can release a command by itself")
+	}
+	if err := c.Confirm(ctx); err != nil {
+		t.Error(err)
+	}
 	w.until("the confirmed command", func() bool { return file("notes.txt") == "" })
 }
 

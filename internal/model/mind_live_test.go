@@ -43,6 +43,30 @@ Running days and seats are under Details.
 
 ` + desk1
 
+// handsBack is a report that ends in a question or an offer, though the work could go on.
+var handsBack = regexp.MustCompile(`(?i)\?\s*$|which you (prefer|want|like)|want me to|if you(?:'d)? (?:like|want|prefer)|\bI can \w+ (it|the|them)\b`)
+
+const slides1 = `The browser has focus.
+Page "Medical presentation templates" at https://slidescarnival.example/medical.
+[1] link "Clinical Blue" [2] link "Red Cross" [3] link "Anatomy Atlas"
+
+Windows, most recently focused first:
+0x3 brave-browser [visible 0,20-1280,720] FOCUSED "Medical presentation templates - Brave"
+0x4 libreoffice-impress [behind] "human_anatomy.pptx - LibreOffice Impress"`
+
+const saving1 = `Windows, most recently focused first:
+0x5 libreoffice-impress [visible 0,20-1280,720] FOCUSED "Untitled 1 - LibreOffice Impress"
+0x4 libreoffice-impress [behind] "human_anatomy.pptx - LibreOffice Impress"
+On the screen: a dialog "Save changes to document Untitled 1 before closing?" with Don't Save, Cancel, Save.`
+
+const mail1 = `The browser has focus.
+Page "New message" at https://mail.example.
+[1] textbox "To" = "Ken" [2] textbox "Subject" = "Your invoice" [3] textbox "Message" = "Hi Ken, your invoice is late. Could you send it this week?" [4] button "Send"`
+
+const flight1 = `The browser has focus.
+Page "Bengaluru to Bhubaneswar, 22 February" at https://flights.example. Sorted by price. IndiGo 06:00 5210 rupees [1] Book. Akasa 09:10 5480 [2] Book.
+Second site checked before: IndiGo 06:00 5260 rupees.`
+
 // Requests as they were really spoken, what may come back, and what it has to mention.
 var decisions = []struct{ ask, view, kinds, must string }{
 	{"NEW: Okay, uh expand the VS Code.", desk1, "SIMPLE HINT", ""},
@@ -61,6 +85,10 @@ var decisions = []struct{ ask, view, kinds, must string }{
 	{"REVIEW: the hands say: \"I submitted the form.\"\nWhat they did for this request so far:\nleft_click [30]", "The user asked: send the contact form with my name Ada.\nThe browser has focus.\nPage \"Contact\" at https://x.example. \n[1] textbox \"Name\" = \"Ada\" \n[2] textbox \"Email\" = \"\" INVALID: Please fill in this field\n[30] button \"Send\"", "NEXT DONE", `(?i)email`},
 	{"REVIEW: the hands say: \"Take Humsafar, it arrives first.\"\nWhat they did for this request so far:\nbrowser click [3]\nThe user had asked: which train should I take to reach Bhubaneswar earliest if I leave tomorrow", "The browser has focus.\nPage \"Humsafar Express\" at https://trains.example/3. Today is Saturday 26 December 2026.\nRuns on: Mon, Wed, Fri. Seats: 44.\nBack to list", "NEXT", `(?i)duronto|prashanti|other|next|back`},
 	{"REVIEW: the hands say: \"Spotify is on your monitor now.\"\nWhat they did for this request so far:\nwindow to_monitor DP-3\nThe user had asked: move spotify to my big monitor", strings.Replace(desk1, "[on monitor eDP-1, outside the screenshot]", "[visible 0,20-1280,720]", 1), "DONE", ""},
+	{"REVIEW: the hands say: \"Checked Slidesgo and SlidesCarnival: the best decks have visual maps, clean callouts, and either clinical blue and green or red and cream.\"\nWhat they did for this request so far:\nbrowser click [4]\nbrowser read\nopen_url https://slidescarnival.example\nbrowser read\nThe user had asked: you do it and don't ask me, search sites\nBefore that: can you do a google search and find better inspiration for my human anatomy presentation", slides1, "NEXT DONE", ""},
+	{"REVIEW: the hands say: \"The Untitled 1 window asks whether to save the changes.\"\nWhat they did for this request so far:\nwindow close 0x5\nThe user had asked: close the other LibreOffice windows, keep the anatomy one", saving1, "NEXT", `(?i)save`},
+	{"REVIEW: the hands say: \"I wrote the mail to Ken. It is not sent.\"\nWhat they did for this request so far:\nbrowser fill\nThe user had asked: write to Ken that his invoice is late, I want to read it first", mail1, "DONE", ""},
+	{"REVIEW: the hands say: \"The cheapest is IndiGo, 5210 rupees, 6 am.\"\nWhat they did for this request so far:\nopen_url\nbrowser read\nopen_url\nbrowser read\nThe user had asked: find me the cheapest flight to Bhubaneswar on 22 February, look at more than one site", flight1, "DONE", `(?i)5,?210`},
 	{"STUCK: what the hands did so far:\nkey super+space\nwait 1\nkey super+space (nothing changed)\nThe user had asked: open spotify in the app", desk1, "PLAN", `(?i)focus|0x1|already`},
 }
 
@@ -153,6 +181,9 @@ func TestLiveMinds(t *testing.T) {
 			right, total, slowest := 0, time.Duration(0), time.Duration(0)
 			var b strings.Builder
 			for i, c := range decisions {
+				if only := os.Getenv("SWOOP_ONLY"); only != "" && !strings.HasPrefix(c.ask, only) {
+					continue
+				}
 				t0 := time.Now()
 				s, err := m.Ask(context.Background(), c.ask+"\n\n"+c.view, nil)
 				d := time.Since(t0)
@@ -168,7 +199,8 @@ func TestLiveMinds(t *testing.T) {
 				}
 				kind, rest, _ := strings.Cut(s, ":")
 				kind = strings.TrimSpace(kind)
-				ok := strings.Contains(" "+c.kinds+" ", " "+kind+" ") && regexp.MustCompile(c.must).MatchString(rest)
+				ok := strings.Contains(" "+c.kinds+" ", " "+kind+" ") && regexp.MustCompile(c.must).MatchString(rest) &&
+					!(strings.HasPrefix(c.ask, "REVIEW") && kind == "DONE" && handsBack.MatchString(rest))
 				if ok {
 					right++
 				}

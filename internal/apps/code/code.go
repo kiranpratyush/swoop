@@ -229,6 +229,21 @@ func (c *Code) Words() []string {
 	return c.words
 }
 
+// Confirm runs the command that was held back, wherever the focus is. It is for the user's
+// own word only: Do refuses it, so that no model can give itself leave.
+func (c *Code) Confirm(ctx context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.last == "" {
+		return errors.New("nothing is waiting to be run")
+	}
+	r, err := c.call(ctx, c.last, map[string]any{"op": "confirm"})
+	if err == nil && r.Error != "" {
+		err = errors.New(r.Error)
+	}
+	return err
+}
+
 func (c *Code) Do(ctx context.Context, input json.RawMessage) (string, error) {
 	var a struct {
 		Op, Path, Query, Name string
@@ -239,6 +254,9 @@ func (c *Code) Do(ctx context.Context, input json.RawMessage) (string, error) {
 	}
 	if err := json.Unmarshal(input, &a); err != nil {
 		return "", err
+	}
+	if a.Op == "confirm" {
+		return "", errors.New(`only the user can release a command that was held back, by saying "run it"`)
 	}
 	req := map[string]any{"op": a.Op, "path": a.Path, "query": a.Query, "name": a.Name}
 	if a.Text != nil {

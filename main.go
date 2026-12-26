@@ -632,6 +632,15 @@ func (s *session) quick(e event) bool {
 	inEditor := isEditor(w.Class)
 	last := s.last
 	s.last = nil
+	if c, ok := grammar.Match(e.text, true); ok && c.Code["op"] == "confirm" && !s.dry {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if s.editor.Confirm(ctx) != nil {
+			return false // nothing is held back, so they mean something else
+		}
+		s.ui.Idle("✓ "+c.Say, false)
+		return true
+	}
 	for _, said := range []string{e.text, e.alt} {
 		c, ok := grammar.Match(said, inEditor)
 		if !ok && last != nil && grammar.More(said) && last.window == w {
