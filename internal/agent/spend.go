@@ -2,6 +2,7 @@ package agent
 
 import (
 	"maps"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -77,4 +78,36 @@ func peak(t time.Time) bool {
 	t = t.UTC()
 	h := t.Hour()
 	return t.Weekday() != time.Saturday && t.Weekday() != time.Sunday && (h >= 1 && h < 4 || h >= 6 && h < 10)
+}
+
+var waits struct {
+	sync.Mutex
+	Waits
+}
+
+// Waits says where the time of a request went, in seconds.
+type Waits struct {
+	Model  float64 `json:"model"`  // all turns of the hands together
+	Worst  float64 `json:"worst"`  // the slowest of them
+	Acting float64 `json:"acting"` // actions, and waiting for the screen to settle
+}
+
+func waitedFor(model, acting time.Duration) {
+	waits.Lock()
+	defer waits.Unlock()
+	waits.Model += model.Seconds()
+	waits.Worst = max(waits.Worst, model.Seconds())
+	waits.Acting += acting.Seconds()
+}
+
+// Waited returns the waits since the last call.
+func Waited() Waits {
+	waits.Lock()
+	defer waits.Unlock()
+	w := waits.Waits
+	waits.Waits = Waits{}
+	for _, f := range []*float64{&w.Model, &w.Worst, &w.Acting} {
+		*f = math.Round(*f*10) / 10
+	}
+	return w
 }

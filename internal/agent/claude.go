@@ -36,6 +36,7 @@ type ClaudeCLI struct {
 	stop    context.CancelCauseFunc
 	batches map[string]*batch
 	last    *batch
+	acting  string    // the action that is running, if the wait is not for the model
 	asked   time.Time // when the model last got something to respond to
 	turn    int
 	ttft    float64
@@ -193,9 +194,11 @@ func (c *ClaudeCLI) once(parent context.Context, task string, steer <-chan strin
 		select {
 		case <-slow.C:
 			c.mu.Lock()
-			waited := time.Since(c.asked)
+			waited, acting := time.Since(c.asked), c.acting
 			c.mu.Unlock()
-			if waited >= patience {
+			if acting != "" {
+				fmt.Fprintf(c.cfg.Log, "  still waiting for %s to finish (%.0fs); say or type something to interrupt\n", acting, waited.Seconds())
+			} else if waited >= patience {
 				fmt.Fprintf(c.cfg.Log, "  still waiting for Claude (%.0fs); say or type something to interrupt\n", waited.Seconds())
 			}
 			slow.Reset(patience)
@@ -209,6 +212,9 @@ func (c *ClaudeCLI) once(parent context.Context, task string, steer <-chan strin
 			}
 			if e.Type == "result" {
 				c.finishAll()
+				c.mu.Lock()
+				waitedFor(time.Since(c.asked), 0)
+				c.mu.Unlock()
 				switch {
 				case redirect != "":
 					return "", redirect, nil
@@ -402,6 +408,14 @@ func (c *ClaudeCLI) act(req context.Context, id string, actions []json.RawMessag
 	}
 	b.finish()
 	called := time.Now()
+	c.mu.Lock()
+	c.acting = "the desktop"
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		c.acting = ""
+		c.mu.Unlock()
+	}()
 	select {
 	case <-b.done:
 	case <-req.Done():

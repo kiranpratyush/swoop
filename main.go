@@ -785,7 +785,8 @@ func (s *session) work(first event) error {
 		note := entry{At: t0, Alt: first.alt, Said: strings.Join(said, " / "), Reply: strings.TrimSpace(out.reply), Outcome: "done",
 			Seconds: math.Round(time.Since(t0).Seconds()*10) / 10, Actions: s.desk.Deeds()}
 		if cost, l := agent.Spent(); len(cost) > 0 {
-			note.Cost, note.Limits = cost, &l
+			w := agent.Waited()
+			note.Cost, note.Limits, note.Waits = cost, &l, &w
 		}
 		switch {
 		case stopped:

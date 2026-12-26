@@ -337,6 +337,7 @@ func (a *Agent) repair(msg *anthropic.Message, results []*anthropic.ToolResultBl
 }
 
 func (c Config) report(t Turn) {
+	waitedFor(time.Duration(t.Model*1e6), time.Duration((t.Tail+t.Settle+t.Encode)*1e6))
 	fmt.Fprintf(c.Log, "  turn %d: first token %.0fms, first action %.0fms, model %.0fms, +actions %.0fms, settle %.0fms, encode %.0fms | %d in (%d cached), %d out\n",
 		t.N, t.TTFT, t.FirstAction, t.Model, t.Tail, t.Settle, t.Encode, t.In, t.Cached, t.Out)
 	if c.Trace != nil {

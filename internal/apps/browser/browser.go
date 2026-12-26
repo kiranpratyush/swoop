@@ -46,7 +46,7 @@ func (*Browser) Name() string { return "browser" }
 func (*Browser) Hint() string {
 	return `
 - browser works in the current tab directly. When a browser has focus you get an outline of the page instead of a screenshot, with a [ref] number for everything you can use; call for a screenshot only if looks matter or the outline lacks something. Prefer it over mouse and keys on web pages.
-  op is one of: fill (fields: [{"ref": 3, "value": "Ada"}, ...]: give every field you can in one go; for a select the option's text, for checkboxes true or false, dates as 2026-12-31), click (ref), press (key: Enter, Tab, Escape, ArrowDown...), goto (url), back, forward, reload, scroll (to: down, up, top, bottom, or text to find), read (the whole page's text), tabs (list), tab (query: switch to the tab with this in its title), new_tab (url), close_tab, dialog (value: accept or dismiss).
+  op is one of: fill (fields: [{"ref": 3, "value": "Ada"}, ...]: give every field you can in one go; for a select the option's text, for checkboxes true or false, dates as 2026-12-31), click (ref), press (key: Enter, Tab, Escape, ArrowDown...), goto (url), back, forward, reload, scroll (to: down, up, top, bottom, or text to find), read (the whole page's text), tabs (list), tab (query: switch to the tab with this in its title), new_tab (url), close_tab (the current one, or the one that query names), close_others (all but the current one, or the one query names: use it to close many at once), dialog (value: accept or dismiss).
   Forms: map what the user said to the labels, fill everything at once, then check the outline for INVALID or required fields still empty. Fields that suggest choices as you type show them in the next outline; click the right one. Never invent personal details: fill what you know and ask for the rest. Fields marked private (passwords, cards, codes) are for the user: leave them, and say so. Do not submit unless told to.`
 }
 
@@ -164,18 +164,24 @@ func (b *Browser) targets(ctx context.Context) ([]target, error) {
 	return out, nil
 }
 
+func (b *Browser) attach(ctx context.Context, id string) (string, error) {
+	var r struct {
+		SessionID string `json:"sessionId"`
+	}
+	err := b.c.call(ctx, "", "Target.attachToTarget", map[string]any{"targetId": id, "flatten": true}, &r)
+	return r.SessionID, err
+}
+
 func (b *Browser) session(ctx context.Context, id string) (string, error) {
 	if s := b.sessions[id]; s != "" {
 		return s, nil
 	}
-	var r struct {
-		SessionID string `json:"sessionId"`
-	}
-	if err := b.c.call(ctx, "", "Target.attachToTarget", map[string]any{"targetId": id, "flatten": true}, &r); err != nil {
+	s, err := b.attach(ctx, id)
+	if err != nil {
 		return "", err
 	}
-	b.sessions[id] = r.SessionID
-	return r.SessionID, b.c.call(ctx, r.SessionID, "Page.enable", nil, nil)
+	b.sessions[id] = s
+	return s, b.c.call(ctx, s, "Page.enable", nil, nil)
 }
 
 // find picks the tab the user is looking at: the window title carries the tab's.
@@ -200,15 +206,29 @@ func (b *Browser) find(ctx context.Context, title string) error {
 	if len(match) == 0 { // another browser, or a title that is just changing
 		return errors.New("no tab matches the window title")
 	}
+	// The same title twice: ask them, all at once. One that is asleep does not answer, and
+	// is not the one being looked at either.
+	ask, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
+	defer cancel()
+	on := make([]bool, len(match))
+	var all sync.WaitGroup
+	for i, t := range match {
+		s := b.sessions[t.ID]
+		all.Go(func() {
+			if s == "" {
+				var err error
+				if s, err = b.attach(ask, t.ID); err != nil {
+					return
+				}
+				defer b.c.call(ask, "", "Target.detachFromTarget", map[string]any{"sessionId": s}, nil)
+			}
+			b.eval(ask, s, `document.visibilityState === "visible"`, &on[i])
+		})
+	}
+	all.Wait()
 	showing := ""
-	for _, t := range match { // the same title twice: ask them
-		s, err := b.session(ctx, t.ID)
-		if err != nil {
-			delete(b.sessions, t.ID)
-			continue
-		}
-		var on bool
-		if b.eval(ctx, s, `document.visibilityState === "visible"`, &on) == nil && on {
+	for i, t := range match {
+		if on[i] {
 			if showing != "" {
 				return errors.New("cannot tell which of two tabs has focus")
 			}
@@ -390,16 +410,18 @@ func (b *Browser) Do(ctx context.Context, raw json.RawMessage) (string, error) {
 	if !b.alive() {
 		return "", errors.New("not connected to a browser: the user has to switch on remote debugging at brave://inspect/#remote-debugging and allow it; until then use open_url, mouse and keys")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	if b.tab == "" {
-		// Nothing has been shown yet, so there is no page that could be meant.
-		if a.Op != "tabs" && a.Op != "tab" && a.Op != "new_tab" {
-			return "", errors.New("no page has been shown to you yet: give the browser focus first, or use op tab or new_tab")
+	switch a.Op {
+	case "tabs", "tab", "new_tab", "close_others":
+		return b.tabs(ctx, a)
+	case "close_tab":
+		if a.Query != "" || b.tab != "" {
+			return b.tabs(ctx, a)
 		}
-		if err := b.find(ctx, ""); err != nil {
-			return "", err
-		}
+	}
+	if b.tab == "" { // nothing has been shown yet, so there is no page that could be meant
+		return "", errors.New("no page has been shown to you yet: give the browser focus first, or use op tab or new_tab")
 	}
 	s, err := b.session(ctx, b.tab)
 	if err != nil {
@@ -408,10 +430,127 @@ func (b *Browser) Do(ctx context.Context, raw json.RawMessage) (string, error) {
 		return "", err
 	}
 	text, err := b.do(ctx, s, a)
-	if err == nil && a.Op != "tabs" && a.Op != "read" && a.Op != "close_tab" && b.dialog(s) == "" {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "", errors.New("the page does not respond")
+	}
+	if err == nil && a.Op != "read" && b.dialog(s) == "" {
 		b.settle(ctx, s)
 	}
 	return text, err
+}
+
+// tabs works on the list of tabs. It never asks the pages themselves anything they have to
+// answer, because tabs in the background may be asleep or busy.
+func (b *Browser) tabs(ctx context.Context, a input) (string, error) {
+	if a.Op == "new_tab" {
+		if a.URL == "" {
+			a.URL = "about:blank"
+		} else if err := web(a.URL); err != nil {
+			return "", err
+		}
+		var r struct {
+			TargetID string `json:"targetId"`
+		}
+		if err := b.c.call(ctx, "", "Target.createTarget", map[string]any{"url": a.URL}, &r); err != nil {
+			return "", err
+		}
+		b.tab = r.TargetID
+		return "opened", b.arrive(ctx)
+	}
+	ts, err := b.targets(ctx)
+	if err != nil {
+		return "", err
+	}
+	var hit, rest []target
+	var list []string
+	for _, t := range ts {
+		list = append(list, t.Title)
+		if a.Query == "" && t.ID == b.tab || a.Query != "" && strings.Contains(strings.ToLower(t.Title+" "+t.URL), strings.ToLower(a.Query)) {
+			hit = append(hit, t)
+		} else {
+			rest = append(rest, t)
+		}
+	}
+	if a.Op == "tabs" {
+		return strings.Join(list, "\n"), nil
+	}
+	if len(hit) == 0 {
+		return "", fmt.Errorf("no tab like %q; open are: %s", a.Query, strings.Join(list, "; "))
+	}
+	switch a.Op {
+	case "tab":
+		b.tab = hit[0].ID
+		if err := b.c.call(ctx, "", "Target.activateTarget", map[string]any{"targetId": b.tab}, nil); err != nil {
+			return "", err
+		}
+		return "switched to " + hit[0].Title, b.arrive(ctx)
+	case "close_others":
+		if a.Query != "" {
+			b.tab = hit[0].ID
+			b.c.call(ctx, "", "Target.activateTarget", map[string]any{"targetId": b.tab}, nil)
+		}
+		return b.shut(ctx, rest)
+	}
+	if len(hit) > 1 {
+		var names []string
+		for _, t := range hit {
+			names = append(names, t.Title)
+		}
+		return "", fmt.Errorf("%q fits several tabs, be more exact: %s", a.Query, strings.Join(names, "; "))
+	}
+	return b.shut(ctx, hit)
+}
+
+// arrive waits a moment for the tab just switched to. A sleeping one takes longer to wake
+// than is worth waiting for: the next look at the screen shows how far it is.
+func (b *Browser) arrive(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	if s, err := b.session(ctx, b.tab); err == nil {
+		b.settle(ctx, s)
+	} else {
+		delete(b.sessions, b.tab)
+	}
+	return nil
+}
+
+// shut closes tabs and makes sure of it: a page can ask whether to leave and stay open.
+func (b *Browser) shut(ctx context.Context, ts []target) (string, error) {
+	left := map[string]string{}
+	for _, t := range ts {
+		if err := b.c.call(ctx, "", "Target.closeTarget", map[string]any{"targetId": t.ID}, nil); err != nil {
+			return "", err
+		}
+		left[t.ID] = t.Title
+	}
+	for end := time.Now().Add(700 * time.Millisecond); len(left) > 0 && time.Now().Before(end); time.Sleep(25 * time.Millisecond) {
+		now, err := b.targets(ctx)
+		if err != nil {
+			return "", err
+		}
+		open := map[string]bool{}
+		for _, t := range now {
+			open[t.ID] = true
+		}
+		for id := range left {
+			if !open[id] {
+				delete(left, id)
+				delete(b.sessions, id)
+				if id == b.tab {
+					b.tab = ""
+				}
+			}
+		}
+	}
+	text := fmt.Sprintf("closed %d", len(ts)-len(left))
+	if len(left) > 0 {
+		var names []string
+		for _, n := range left {
+			names = append(names, n)
+		}
+		return "", fmt.Errorf("%s, but still open, probably asking whether to leave: %s", text, strings.Join(names, "; "))
+	}
+	return text, nil
 }
 
 // settle waits for the page to finish reacting. Following a link destroys the world the
@@ -476,45 +615,6 @@ func (b *Browser) do(ctx context.Context, s string, a input) (string, error) {
 		delete(b.dialogs, s)
 		b.emu.Unlock()
 		return "done", b.c.call(ctx, s, "Page.handleJavaScriptDialog", map[string]any{"accept": a.Value == "accept"}, nil)
-	case "tabs", "tab":
-		ts, err := b.targets(ctx)
-		if err != nil {
-			return "", err
-		}
-		var list []string
-		for _, t := range ts {
-			if a.Op == "tab" && a.Query != "" && strings.Contains(strings.ToLower(t.Title+" "+t.URL), strings.ToLower(a.Query)) {
-				b.tab = t.ID
-				return "switched to " + t.Title, b.c.call(ctx, "", "Target.activateTarget", map[string]any{"targetId": t.ID}, nil)
-			}
-			list = append(list, t.Title)
-		}
-		if a.Op == "tab" {
-			return "", fmt.Errorf("no tab like %q; open are: %s", a.Query, strings.Join(list, "; "))
-		}
-		return strings.Join(list, "\n"), nil
-	case "new_tab":
-		if a.URL == "" {
-			a.URL = "about:blank"
-		} else if err := web(a.URL); err != nil {
-			return "", err
-		}
-		var r struct {
-			TargetID string `json:"targetId"`
-		}
-		err := b.c.call(ctx, "", "Target.createTarget", map[string]any{"url": a.URL}, &r)
-		b.tab = r.TargetID
-		if err == nil {
-			if s, err = b.session(ctx, b.tab); err == nil {
-				b.settle(ctx, s)
-			}
-		}
-		return "opened", err
-	case "close_tab":
-		id := b.tab
-		b.tab = ""
-		delete(b.sessions, id)
-		return "closed", b.c.call(ctx, "", "Target.closeTarget", map[string]any{"targetId": id}, nil)
 	}
 	return "", fmt.Errorf("unknown browser op %q", a.Op)
 }

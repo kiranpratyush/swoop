@@ -23,6 +23,7 @@ type entry struct {
 	Actions []string  `json:"actions,omitempty"` // names only: never what was typed
 
 	Cost   map[string]float64 `json:"cost,omitempty"`   // dollars at list prices, by model
+	Waits  *agent.Waits       `json:"waits,omitempty"`  // where the time went
 	Limits *agent.Limits      `json:"limits,omitempty"` // of the Claude subscription, afterwards
 }
 

@@ -267,7 +267,7 @@ func (r *sighted) Ask(ctx context.Context, question string, jpeg []byte) (string
 		if err != nil {
 			return "", fmt.Errorf("reading the screen for the planner: %w", err)
 		}
-		if os.Getenv("SWOOP_DEBUG") != "" {
+		if os.Getenv("SWOOP_DEBUG") != "" { // how much of the wait is the reading
 			fmt.Fprintf(os.Stderr, "  eyes: %.1fs, %d characters\n", time.Since(t0).Seconds(), len(seen))
 		}
 		question += "\n\nWhat the screenshot shows, written down by another model since you cannot see it:\n" + seen

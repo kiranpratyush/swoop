@@ -52,7 +52,18 @@ func open(t *testing.T) (*Browser, string) {
 			fmt.Fprint(w, "<title>Second</title><p>You made it to the second page.</p><button onclick=\"alert('Sure?')\">Alert</button>")
 			return
 		}
-		fmt.Fprint(w, form)
+		switch r.URL.Path {
+		case "/asleep":
+			fmt.Fprint(w, "<title>Asleep</title><p>Nobody has looked at this for a while.</p>")
+		case "/guarded":
+			fmt.Fprint(w, "<title>Guarded</title><p>This page asks before it closes.</p><input><script>onbeforeunload=e=>{e.preventDefault();return 'x'}</script>")
+		case "/busy":
+			fmt.Fprint(w, "<title>Busy</title><p>This page is always working.</p><script>setInterval(()=>{for(const t=Date.now();Date.now()-t<900;);},901)</script>")
+		case "/last":
+			fmt.Fprint(w, "<title>Last</title><p>The last one that was opened.</p>")
+		default:
+			fmt.Fprint(w, form)
+		}
 	}))
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
