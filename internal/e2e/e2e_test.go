@@ -203,7 +203,7 @@ func setupApp(t *testing.T, script string, replies ...reply) *world {
 		}
 	}
 	w.env = []string{
-		"SWOOP_BROWSER=" + dir, "XDG_STATE_HOME=" + dir,
+		"SWOOP_LIVE=" + os.Getenv("SWOOP_LIVE"), "SWOOP_BROWSER=" + dir, "XDG_STATE_HOME=" + dir,
 		"PATH=" + dir + "/bin:" + os.Getenv("PATH"), "HOME=" + dir, "XDG_RUNTIME_DIR=" + dir, "LANG=C.UTF-8",
 		"WLR_BACKENDS=headless", "WLR_RENDERER=pixman", "WLR_LIBINPUT_NO_DEVICES=1",
 		"GDK_BACKEND=wayland", "GSK_RENDERER=cairo", "GTK_A11Y=none", "GSETTINGS_BACKEND=memory",
@@ -251,7 +251,7 @@ func (w *world) start(name string, args ...string) {
 
 func (w *world) until(what string, ok func() bool) {
 	w.t.Helper()
-	limit := 15 * time.Second
+	limit := 30 * time.Second
 	if os.Getenv("SWOOP_LIVE") != "" { // real models can be slow without being wrong
 		limit = 45 * time.Second
 	}

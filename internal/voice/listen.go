@@ -122,7 +122,11 @@ type Listener struct {
 	Rec *Recognizer
 	// EndSilence is how long a pause ends an utterance.
 	EndSilence time.Duration
-	Second     *Refiner // may be nil
+	// Patience is the same for a sentence that Ready does not know: people stop to think in
+	// the middle of those for longer than between two commands.
+	Patience time.Duration
+	Ready    func(string) bool // may be nil
+	Second   *Refiner          // may be nil
 	// Echo reports whether swoop itself is speaking. Whatever is heard then is
 	// probably our own voice, so only "stop" gets through.
 	Echo func() bool
@@ -154,6 +158,7 @@ func (l *Listener) Listen(audio io.Reader, out func(Event)) error {
 		second   chan string   // its answer, asked for as soon as speech pauses
 		better   string
 		whole    bool      // better is a whole command
+		ready    bool      // better is a command, though it might go on
 		flushed  bool      // the streaming models have already been given this pause
 		preroll  []float32 // the moment before speech, so its first sound is not cut off
 	)
@@ -182,7 +187,7 @@ func (l *Listener) Listen(audio io.Reader, out func(Event)) error {
 		sherpa.DeleteOnlineStream(ks)
 		s, ks = sherpa.NewOnlineStream(l.Rec.r), sherpa.NewKeywordStream(l.Rec.stop)
 		text, speaking, echo, stopped, quiet, length, newest = "", false, false, false, 0, 0, 0
-		all, second, better, whole, flushed = nil, nil, "", false, false
+		all, second, better, whole, ready, flushed = nil, nil, "", false, false, false
 	}
 	for {
 		if _, err := io.ReadFull(audio, raw); err != nil {
@@ -206,8 +211,11 @@ func (l *Listener) Listen(audio io.Reader, out func(Event)) error {
 		level := math.Sqrt(sum / frame)
 		loud := level > max(room.update(level)*2.5, 0.004)
 		if loud {
+			if quiet >= 300*time.Millisecond {
+				newest = length // they went on after a pause, and the words for it take a moment
+			}
 			quiet, speaking = 0, true
-			second, better, whole, flushed = nil, "", false, false // there is more to hear
+			second, better, whole, ready, flushed = nil, "", false, false, false // there is more to hear
 		} else {
 			quiet += step
 		}
@@ -254,6 +262,7 @@ func (l *Listener) Listen(audio io.Reader, out func(Event)) error {
 			case better = <-second:
 				second = nil
 				whole = l.Whole != nil && l.Whole(better)
+				ready = l.Ready != nil && l.Ready(better)
 			default:
 			}
 		}
@@ -266,7 +275,11 @@ func (l *Listener) Listen(audio io.Reader, out func(Event)) error {
 			s.AcceptWaveform(rate, pad)
 			decode()
 		}
-		ended := quiet >= l.EndSilence || whole && quiet >= 240*time.Millisecond
+		enough := l.EndSilence
+		if !ready {
+			enough = max(enough, l.Patience)
+		}
+		ended := quiet >= enough || whole && quiet >= 240*time.Millisecond
 		if ended && second != nil {
 			select {
 			case better = <-second:
@@ -274,7 +287,7 @@ func (l *Listener) Listen(audio io.Reader, out func(Event)) error {
 			}
 			second = nil
 		}
-		if ended && !whole && quiet < l.EndSilence+900*time.Millisecond && unfinished(better) {
+		if ended && !whole && quiet < enough+1200*time.Millisecond && unfinished(better) {
 			continue
 		}
 		// The backstop for noisy rooms, where the level never drops.
@@ -436,7 +449,7 @@ func (m *mic) Close() error {
 }
 
 type paced struct {
-	f     *os.File
+	f     io.ReadCloser
 	start time.Time
 	n     int
 }

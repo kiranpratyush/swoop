@@ -38,6 +38,10 @@ triage = claude-haiku-5-5
 # Asked only when the other two are stuck.
 advisor = claude-opus-5-6
 
+# How long you may pause within a sentence before it counts as finished. Raise it if you
+# are cut off while thinking. Known commands such as "next song" do not wait for it.
+patience = 800ms
+
 # true keeps recordings of what you say in ~/.local/state/swoop/voice, on this machine
 # only: the last 500. They show which words are misheard. "swoop voice" lists them.
 record = false

@@ -35,7 +35,8 @@ For web pages, switch on remote debugging once at `brave://inspect/#remote-debug
 - **Apps over pixels.** VS Code and the browser describe themselves in text and take exact commands, so no screenshot is sent. Windows, workspaces and monitors go through Hyprland's socket, media players through MPRIS, and system settings through an allowlisted part of the `omarchy` command, which the models can search. They are also told the time, volume, brightness, battery, theme, what is playing, and which windows are minimised, hidden or on another workspace. Everything else is mouse, keyboard and screenshots.
 - **Speech stays local.** A streaming model shows words as you speak. A second one hears each sentence again, primed with the names in the open file or page. Where they disagree, Claude gets both versions.
 - **Fixed phrases skip the model**: "go to line forty two", "delete lines ten to fifteen", "undo", "save", "run it", "workspace three", "move Spotify to the laptop screen", "close the terminal", "volume to forty", "next song", "scroll down" and then "more". See `internal/grammar`.
-- **Unfinished sentences get more time.** After "open my" it waits almost a second longer for the rest.
+- **Jobs that go on.** "Keep playing until it ends", "tell me when the build is done", "go through the list". Between steps no model runs: swoop compares the screen a few times a second and wakes Haiku when something changes, less and less often if there turns out to be nothing to do. You can talk to it meanwhile, and "stop" ends it. Moving the mouse only pauses such a job: it goes on once the mouse has been still for five seconds. It ends by itself after two hours (`max-job = 5h`) or when 95% of your Claude plan's 5-hour limit is used.
+- **Unfinished sentences get more time.** A known command ends after 0.4 s of silence, any other sentence after 0.8 s (`patience = 1s` in the settings if you are still cut off), and one that breaks off, like "can you open my", after 2 s.
 
 ## Coding by voice
 
@@ -89,7 +90,7 @@ To compare models: `SWOOP_LIVE=1 SWOOP_MINDS="claude-haiku-5-5 claude-sonnet-5-6
 
 ## Safety and privacy
 
-It drives your real desktop. "Stop", moving the mouse, Ctrl+C or `swoop stop` halts it and releases held buttons.
+It drives your real desktop. "Stop", moving the mouse, Ctrl+C or `swoop stop` halts it and releases held buttons. A job that goes on resumes after the mouse has rested, so end those with "stop", Ctrl+C or `swoop stop`.
 
 Enforced in code:
 - Passwords, card numbers, codes and the like in web forms are never read out of the page or filled in, also after "show password", and no screenshot is taken while one is readable. This needs the browser connection above, and goes by each field's type and name, so an oddly named field can slip through.

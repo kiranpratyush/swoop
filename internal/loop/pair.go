@@ -33,6 +33,8 @@ REVIEW: the hands say they are finished. Judge by the screen, not by their word.
 DONE: <what to tell the user>
 NEXT: <the next concrete thing the hands should do, one or two sentences>
   Only if the user's purpose is not met yet and more work on this desktop would meet it.
+ONGOING <seconds>: <where it stands and what to do when something happens>
+  For a job that goes on when nothing can be done until the screen changes. The hands are woken when it does, and after that many seconds at the latest: about 10 in a game, 60 or more for a build.
 
 Rules:
 - Use judgement about purpose, then stop there. Looking things up, comparing and opening pages in service of the request is welcome; unrelated extras are not.
@@ -42,6 +44,7 @@ Rules:
 - Do not guess facts. If the screen does not show something the answer depends on, have the hands look it up.
 - What the user sees is a small popup: at most 35 words, plain text, no markdown. Lead with the answer or result and the facts that matter, say what you could not confirm, and add one useful next step only if there is an obvious one.
 - In VS Code and in web pages the hands work through the program itself, by line number, symbol name and form field. Say what to achieve there, never which keys to press.
+- The hands can stay at a job for hours: a game, watching for something, a long list. They look again by themselves whenever the screen changes. If the user wants something that goes on, plan it so, and do not call it finished after one round.
 - The hands can open URLs, launch and focus apps, click, type, scroll and press keys; move, resize, float, fullscreen and close windows across monitors and workspaces; and run Omarchy commands for volume, brightness, theme, network, power profile, reminders and the like; and play, pause or skip whatever is playing without touching its window. The System line says what is playing and how things are set. The screenshot shows one monitor; they can look at another.`
 
 const (
@@ -134,7 +137,7 @@ var unchecked = regexp.MustCompile(`(?i)\b(haven.t|have not|not yet|didn.t|did n
 
 func parseThought(s string) (kind, text string) {
 	s = strings.TrimSpace(s)
-	for _, k := range []string{"SIMPLE", "HINT", "ANSWER", "PLAN", "DONE", "NEXT"} {
+	for _, k := range []string{"SIMPLE", "HINT", "ANSWER", "PLAN", "DONE", "NEXT", "ONGOING"} {
 		if rest, ok := strings.CutPrefix(s, k); ok && (rest == "" || strings.ContainsAny(rest[:1], ":. \n")) {
 			return k, strings.TrimSpace(strings.TrimLeft(rest, ":. \n"))
 		}
@@ -148,6 +151,8 @@ func clip(s string, n int) string {
 	}
 	return s
 }
+
+func isOngoing(reply string) bool { _, _, ok := Ongoing(reply); return ok }
 
 type outcome struct {
 	reply string
@@ -166,7 +171,7 @@ func (p *Pair) Run(parent context.Context, task string, steer <-chan string) (st
 		}
 		if asked[m] {
 			p.unseen[m] = nil
-		} else if reply != "-" {
+		} else if reply != "-" && !isOngoing(reply) {
 			first, _, _ := strings.Cut(task, "\n")
 			l := append(p.unseen[m], fmt.Sprintf("%q -> %s", clip(first, 200), clip(reply, 200)))
 			p.unseen[m] = l[max(0, len(l)-6):]
@@ -271,7 +276,10 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 	// Asked once the hands have a view to share. The first line of the task is what the
 	// user said, without the second recogniser's version.
 	question := "NEW: " + task
-	if first, _, _ := strings.Cut(task, "\n"); Plain(first) {
+	again := strings.HasPrefix(task, Resumed)
+	if first, _, _ := strings.Cut(task, "\n"); again {
+		question, job = "", planned // the thinking was done at the start; the result is still checked
+	} else if Plain(first) {
 		question, job = "", simple
 	}
 	consulted := make(chan struct{}, 64)
@@ -299,7 +307,11 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 		if err != nil {
 			return false
 		}
-		think(fmt.Sprintf("REVIEW: the hands say: %q\nWhat they did for this request so far:\n%s", reply, p.world.Journal()), view, followUps >= 2)
+		about := ""
+		if again { // the planner may never have heard of it
+			about = "This is a job that has been going on for a while. " + clip(task, 1500) + "\n\n"
+		}
+		think(about+fmt.Sprintf("REVIEW: the hands say: %q\nWhat they did for this request so far:\n%s", reply, p.world.Journal()), view, followUps >= 2)
 		return true
 	}
 	defer func() { quit() }()
@@ -359,6 +371,8 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 				return "", true, o.err
 			case strings.TrimSpace(o.reply) == "-":
 				return o.reply, true, nil
+			case isOngoing(o.reply): // nothing to check yet
+				return o.reply, true, nil
 			case question != "": // finished before we could even ask
 				think(question, p.world.LastView(), false)
 				question = ""
@@ -367,8 +381,11 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 				return answer, false, nil
 			case len(consulted) == 0 && job == simple || !review():
 				return reply, true, nil
-			case p.Draft != nil:
-				p.Draft(reply)
+			default:
+				fmt.Fprintf(p.log, "  hands: %s\n", clip(reply, 200))
+				if p.Draft != nil {
+					p.Draft(reply)
+				}
 			}
 
 		case t := <-thoughts:
@@ -414,6 +431,8 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 			switch t.kind {
 			case "ANSWER", "DONE":
 				return t.text, false, nil
+			case "ONGOING":
+				return "ONGOING " + t.text, false, nil
 			case "HINT": // too late if they acted; if they only talked, it may be what they lacked
 				if len(p.world.Deeds()) > 0 || p.world.DryRun() || followUps > 0 {
 					return reply, true, nil

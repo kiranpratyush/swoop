@@ -2,10 +2,12 @@ package voice
 
 import (
 	"bytes"
+	"io"
 	"math/rand"
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -52,12 +54,15 @@ func TestSpeechRoundTrip(t *testing.T) {
 	if m := os.Getenv("SWOOP_ASR"); m != "" {
 		models = strings.Split(m, ",")
 	}
-	spk, err := LoadSpeaker()
+	spk, err := speaker()
 	if err != nil {
 		t.Skip(err)
 	}
 	for _, id := range models {
-		rec, err := LoadRecognizer(id)
+		rec, err := recogniser()
+		if id != DefaultID {
+			rec, err = LoadRecognizer(id)
+		}
 		if err != nil {
 			t.Skip(err)
 		}
@@ -114,13 +119,20 @@ func TestSpeechRoundTrip(t *testing.T) {
 	}
 }
 
+// The models take gigabytes, so the tests share them.
+var (
+	speaker    = sync.OnceValues(LoadSpeaker)
+	recogniser = sync.OnceValues(func() (*Recognizer, error) { return LoadRecognizer(DefaultID) })
+	refiner    = sync.OnceValues(LoadRefiner)
+)
+
 // TestStopSpotting measures the word that matters most: caught alone, not invented.
 func TestStopSpotting(t *testing.T) {
-	spk, err := LoadSpeaker()
+	spk, err := speaker()
 	if err != nil {
 		t.Skip(err)
 	}
-	rec, err := LoadRecognizer(DefaultID)
+	rec, err := recogniser()
 	if err != nil {
 		t.Skip(err)
 	}
@@ -169,11 +181,11 @@ func TestStopSpotting(t *testing.T) {
 // TestPauseBeforeSpeech guards against losing words that start just as an idle
 // recogniser would time out, which used to happen after about 2.4s of silence.
 func TestPauseBeforeSpeech(t *testing.T) {
-	spk, err := LoadSpeaker()
+	spk, err := speaker()
 	if err != nil {
 		t.Skip(err)
 	}
-	rec, err := LoadRecognizer(DefaultID)
+	rec, err := recogniser()
 	if err != nil {
 		t.Skip(err)
 	}
@@ -198,11 +210,11 @@ func TestPauseBeforeSpeech(t *testing.T) {
 // TestNoisyMicrophone uses the background level of a real high-gain webcam mic: a pause
 // must still end the sentence promptly.
 func TestNoisyMicrophone(t *testing.T) {
-	spk, err := LoadSpeaker()
+	spk, err := speaker()
 	if err != nil {
 		t.Skip(err)
 	}
-	rec, err := LoadRecognizer(DefaultID)
+	rec, err := recogniser()
 	if err != nil {
 		t.Skip(err)
 	}
@@ -230,9 +242,69 @@ func TestNoisyMicrophone(t *testing.T) {
 }
 
 func TestUnfinished(t *testing.T) {
-	for s, want := range map[string]bool{"go to line": true, "fmt dot print line": false, "undo that": false, "new line": false, "a function called": true, "write a function that": true, "save the file": false, "": false} {
+	for s, want := range map[string]bool{"go to line": true, "fmt dot print line": false, "undo that": false, "new line": false, "a function called": true, "write a function that": true, "save the file": false, "Okay, can you": true, "thank you": false, "go to my Spotify and change the": true, "play the next one": false, "Yeah, I": true, "": false} {
 		if unfinished(s) != want {
 			t.Errorf("unfinished(%q) = %v", s, !want)
 		}
+	}
+}
+
+// TestHesitation speaks sentences with a pause for thought in them, and a command after one.
+func TestHesitation(t *testing.T) {
+	spk, err := speaker()
+	if err != nil {
+		t.Skip(err)
+	}
+	rec, err := recogniser()
+	if err != nil {
+		t.Skip(err)
+	}
+	second, err := refiner()
+	if err != nil || second == nil {
+		t.Skip("no second model", err)
+	}
+	speech := func(s string) []float32 { // without the silence around it
+		a := say(spk, s)
+		loud := func(v float32) bool { return v > 0.02 || v < -0.02 }
+		from := slices.IndexFunc(a, loud)
+		to := len(a)
+		for ; !loud(a[to-1]); to-- {
+		}
+		return a[from:to]
+	}
+	pause := func(ms int) []float32 { return make([]float32, rate*ms/1000) }
+	count := func(patience time.Duration) (sentences int, lag time.Duration) {
+		for _, x := range []struct {
+			a   string
+			gap int
+			b   string
+		}{
+			{"Open LinkedIn and search for remote software jobs", 600, "mostly in India."},
+			{"Search for jobs", 600, "posted five days back."},
+			{"Okay, can you", 1500, "close that window?"},
+			{"Go to my Spotify and change the", 1500, "song."},
+		} {
+			audio := slices.Concat(pause(500), speech(x.a), pause(x.gap), speech(x.b), pause(2500))
+			l := &Listener{Rec: rec, Second: second, EndSilence: 400 * time.Millisecond, Patience: patience, Ready: func(string) bool { return false }}
+			l.Listen(&paced{f: io.NopCloser(bytes.NewReader(PCM(audio))), start: time.Now()}, func(e Event) {
+				if e.Kind == Final {
+					sentences++
+					lag = max(lag, e.Lag)
+					t.Logf("patience %v: %q after %v", patience, e.Text, e.Lag.Round(time.Millisecond))
+				}
+			})
+		}
+		return
+	}
+	hasty := make(chan int)
+	go func() {
+		n, _ := count(0)
+		hasty <- n
+	}()
+	if n, lag := count(800 * time.Millisecond); n != 4 || lag > 1500*time.Millisecond {
+		t.Errorf("%d sentences, want 4; longest wait %v", n, lag)
+	}
+	if n := <-hasty; n < 6 {
+		t.Errorf("%d sentences without patience: this test shows nothing", n)
 	}
 }

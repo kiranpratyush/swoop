@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"fmt"
 	"maps"
 	"math"
 	"strings"
@@ -42,6 +43,17 @@ func Spent() (map[string]float64, Limits) {
 	d := maps.Clone(spent.dollars)
 	clear(spent.dollars)
 	return d, spent.limits
+}
+
+// UsedUp says when so little of the Claude plan is left that a job nobody watches should
+// not take the rest.
+func UsedUp() error {
+	spent.Lock()
+	defer spent.Unlock()
+	if u := spent.limits.Hours5; u >= 0.95 {
+		return fmt.Errorf("%.0f%% of your Claude plan's 5-hour limit is used", u*100)
+	}
+	return nil
 }
 
 // Dollars per million tokens: new input, input written to the cache, read from it, output.

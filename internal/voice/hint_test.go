@@ -11,11 +11,11 @@ import (
 // Names on show help recognition, but favoured too strongly they are heard in noise and
 // in place of what was said.
 func TestHints(t *testing.T) {
-	spk, err := LoadSpeaker()
+	spk, err := speaker()
 	if err != nil {
 		t.Skip(err)
 	}
-	f, err := LoadRefiner()
+	f, err := refiner()
 	if err != nil || f == nil {
 		t.Skip("no second model")
 	}
@@ -24,9 +24,9 @@ func TestHints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sherpa.DeleteOfflineRecognizer(f.r)
+	was := f.r
 	f.r = r
-	defer func() { sherpa.DeleteOfflineRecognizer(f.r) }()
+	defer func() { sherpa.DeleteOfflineRecognizer(f.r); f.r = was }()
 	rnd := rand.New(rand.NewSource(1))
 	names := map[string]bool{}
 	for _, p := range append(page, base...) {

@@ -80,11 +80,13 @@ func run() error {
 	record := flag.Bool("record", false, "keep recordings of what you say on this machine, to improve recognition; see swoop voice")
 	mute := flag.Bool("mute", false, "start with the microphone muted; toggle with swoop mute")
 	room := flag.Int64("context", 0, "tokens after which the conversation starts afresh with a summary (0: the default)")
-	pause := flag.Duration("pause", 400*time.Millisecond, "silence that ends what you are saying")
+	pause := flag.Duration("pause", 400*time.Millisecond, "silence that ends a command")
+	patience := flag.Duration("patience", 800*time.Millisecond, "silence that ends any other sentence; more if you are cut off while thinking, less for quicker answers")
 	output := flag.String("output", "", "output to control, e.g. DP-3; default is the focused one")
 	size := flag.Int("size", 1280, "long edge of screenshots in pixels")
 	quality := flag.Int("quality", 75, "JPEG quality")
-	turns := flag.Int("max-turns", 40, "stop after this many model turns")
+	turns := flag.Int("max-turns", 40, "check in after this many model turns without a reply")
+	longest := flag.Duration("max-job", 2*time.Hour, "stop jobs that go on, such as watching for something, after this long")
 	trace := flag.String("trace", "", "append per-turn timings to this JSONL file")
 	dry := flag.Bool("dry-run", false, "print actions without performing them")
 	takeover := flag.Bool("takeover", true, "stop when you move the mouse")
@@ -150,10 +152,12 @@ func run() error {
 	if *keep && !*dry {
 		past = openHistory()
 	}
-	backend, name, err := open(*via, acfg, desk, *brain, *triage, *expert, past)
+	hands, name, err := open(*via, acfg, desk, *brain, *triage, *expert, past)
 	if err != nil {
 		return err
 	}
+	backend := &loop.Long{Hands: hands, World: desk, Log: os.Stderr, Max: *longest, Spent: agent.UsedUp,
+		Taken: func(err error) bool { return errors.Is(err, agent.ErrTakeover) }}
 	defer backend.Close()
 	go backend.Warm(context.Background())
 	if err := os.WriteFile(pidFile(), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
@@ -168,7 +172,8 @@ func run() error {
 			s.ui = ui.New(scr, desk.OutputName())
 			defer s.ui.Close()
 			desk.OnAction, desk.OnPoint = s.ui.Doing, s.ui.Point
-			if p, ok := backend.(*loop.Pair); ok {
+			backend.Tell = s.ui.Doing
+			if p, ok := hands.(*loop.Pair); ok {
 				p.Draft = s.ui.Doing
 			}
 			web.Ask = s.ui.Doing
@@ -190,7 +195,7 @@ func run() error {
 		s.clips = openClips()
 	}
 	if useVoice {
-		if err := s.listen(*source, *pause, *mute, *speak); err != nil {
+		if err := s.listen(*source, *pause, *patience, *mute, *speak); err != nil {
 			return fmt.Errorf("%w (or use -voice=false)", err)
 		}
 		fmt.Fprintln(os.Stderr, "Listening. Speak or type; say \"stop\" to halt.")
@@ -257,8 +262,12 @@ func open(via string, cfg agent.Config, desk *agent.Desktop, brain, triage, expe
 	}
 	name := map[string]string{"claude": "the claude CLI", "api": "the API"}[via]
 	b, err := hands()
-	if err != nil || !think {
-		return b, name, err
+	if err != nil {
+		return nil, "", err
+	}
+	b = loop.Steady{Hands: b, Ask: !think}
+	if !think {
+		return b, name, nil
 	}
 	m, err := mind(brain, prompt)
 	if err != nil {
@@ -287,7 +296,7 @@ type event struct {
 
 // session joins everything the user can say or type into one stream of instructions.
 type session struct {
-	backend loop.Hands
+	backend *loop.Long
 	desk    *agent.Desktop
 	editor  *code.Code
 	past    *history // nil with -history=false
@@ -307,7 +316,7 @@ type session struct {
 	partial   chan string // the latest unfinished words, for the preview
 }
 
-func (s *session) listen(source string, pause time.Duration, muted, speak bool) error {
+func (s *session) listen(source string, pause, patience time.Duration, muted, speak bool) error {
 	type choice struct {
 		source, note string
 		err          error
@@ -327,9 +336,14 @@ func (s *session) listen(source string, pause time.Duration, muted, speak bool) 
 	if s.second == nil {
 		fmt.Fprintln(os.Stderr, "Run ./setup-voice.sh to add the second speech model: much better at code.")
 	}
-	s.lis = &voice.Listener{Rec: rec, EndSilence: pause, Second: s.second}
+	s.lis = &voice.Listener{Rec: rec, EndSilence: pause, Patience: patience, Second: s.second}
 	s.lis.Keep = s.clips != nil
 	s.lis.Whole = func(said string) bool { return grammar.Whole(said, isEditor(s.desk.Focused().Class)) }
+	s.lis.Ready = func(said string) bool {
+		editor := isEditor(s.desk.Focused().Class) // code comes in short pieces, and joins up by itself
+		_, known := grammar.Match(said, editor)
+		return known || editor
+	}
 	if speak {
 		if s.spk, err = voice.LoadSpeaker(); err != nil {
 			return err
@@ -794,7 +808,7 @@ func (s *session) work(first event) error {
 		case out.err != nil:
 			note.Outcome = out.err.Error()
 		}
-		if note.Outcome == "done" && len(said) == 1 && !s.dry && note.Reply != "-" && !strings.HasSuffix(note.Reply, "?") {
+		if note.Outcome == "done" && len(said) == 1 && s.backend.Stretches() == 1 && !s.dry && note.Reply != "-" && !strings.HasSuffix(note.Reply, "?") {
 			s.habits.learn(said[0], focus, s.desk.Script())
 		}
 		if note.Reply != "-" { // not meant for us, so not ours to keep

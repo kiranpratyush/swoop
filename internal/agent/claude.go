@@ -219,6 +219,9 @@ func (c *ClaudeCLI) once(parent context.Context, task string, steer <-chan strin
 				case redirect != "":
 					return "", redirect, nil
 				case interrupted:
+					if errors.Is(context.Cause(ctx), loop.ErrTurns) {
+						c.remember(task, "(not finished)")
+					}
 					return "", "", context.Cause(ctx)
 				case e.IsError:
 					return "", "", fmt.Errorf("claude: %s", clip(e.Result+e.Subtype, 300))
@@ -398,7 +401,7 @@ func (c *ClaudeCLI) act(req context.Context, id string, actions []json.RawMessag
 	t := Turn{N: c.turn, TTFT: c.ttft, Model: ms(time.Since(c.asked)), Actions: len(actions)}
 	c.mu.Unlock()
 	if t.N > c.cfg.MaxTurns {
-		err := fmt.Errorf("stopped after %d turns; say \"continue\" to keep going", c.cfg.MaxTurns)
+		err := fmt.Errorf("stopped after %d turns; say \"continue\" to keep going (%w)", c.cfg.MaxTurns, loop.ErrTurns)
 		stop(err)
 		return nil, err
 	}

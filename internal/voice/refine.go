@@ -194,18 +194,23 @@ func unfinished(s string) bool {
 	switch last {
 	case "line", "lines": // "go to line", but not "print line" or "new line"
 		return beforeLine[before]
+	case "you": // "okay, can you", but not "thank you"
+		return asking[before]
 	case "that": // "write a function that", but not "undo that"
 		return len(ws) > 3
 	}
 	return dangling[last]
 }
 
+var asking = map[string]bool{"can": true, "could": true, "would": true, "will": true, "want": true, "should": true, "if": true, "that": true, "do": true}
+
 var beforeLine = map[string]bool{"to": true, "at": true, "from": true, "select": true, "delete": true, "remove": true, "copy": true, "comment": true, "and": true}
 
 var dangling = func() map[string]bool {
 	m := map[string]bool{}
 	for _, w := range strings.Fields("the a an to and or with called named of in for if is equals equal dot public private protected static void return returns then from by at line lines " +
-		"class function method int string new import into that plus less greater than not while let const var def takes taking which where as on also my your our its their another other") {
+		"class function method int string new import into that plus less greater than not while let const var def takes taking which where as on also my your our its their another other " +
+		"can could would should i i'm i'll we but because so some any every until till about inside between using without") {
 		m[w] = true
 	}
 	return m

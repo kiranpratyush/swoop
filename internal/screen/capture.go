@@ -211,8 +211,8 @@ type Settle struct {
 	Max     time.Duration // give up waiting (video, spinners)
 }
 
-// noise is how many changing tiles still count as quiet: a blinking caret, a clock.
-const noise = 2
+// Noise is how many changing tiles still count as quiet: a blinking caret, a clock.
+const Noise = 2
 
 // WaitSettled captures frames until the screen reacts and then stops changing,
 // and returns the last one, so observing costs nothing extra after settling.
@@ -238,7 +238,7 @@ func (s *Capturer) WaitSettled(ctx context.Context, p Settle, base *Frame) (*Fra
 		now := time.Now()
 		if d > 0 && !reacted {
 			reacted, last = true, now
-		} else if d > noise {
+		} else if d > Noise {
 			last = now
 		}
 		prev = cur

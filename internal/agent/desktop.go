@@ -610,6 +610,9 @@ func (d *Desktop) zoom(ctx context.Context, r []int) (Result, error) {
 	return Result{Text: "OK", Image: img}, err
 }
 
+// ownCorners is how many of the areas that ignore marks are fixed: the panel and the edges.
+const ownCorners = 5
+
 // ignore marks where swoop's own panel and pointer are drawn, so that they do not pass
 // for the screen reacting: the corner of the panel, the glow at the edges, and the way
 // the pointer glides.
