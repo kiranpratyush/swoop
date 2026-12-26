@@ -197,18 +197,24 @@ func TestPauseBeforeSpeech(t *testing.T) {
 	}
 	const line = "Scroll down the page."
 	for gap := 1600; gap <= 3200; gap += 200 {
-		audio := append(say(spk, "Open the browser."), make([]float32, max(0, rate*(gap-1700)/1000))...)
-		audio = append(audio, say(spk, line)...)
-		var finals []string
-		l := &Listener{Rec: rec, EndSilence: 400 * time.Millisecond}
-		l.Listen(bytes.NewReader(PCM(audio)), func(e Event) {
-			if e.Kind == Final {
-				finals = append(finals, e.Text)
+		if !holds(func() bool {
+			audio := append(say(spk, "Open the browser."), make([]float32, max(0, rate*(gap-1700)/1000))...)
+			audio = append(audio, say(spk, line)...)
+			var finals []string
+			l := &Listener{Rec: rec, EndSilence: 400 * time.Millisecond}
+			l.Listen(bytes.NewReader(PCM(audio)), func(e Event) {
+				if e.Kind == Final {
+					finals = append(finals, e.Text)
+				}
+			})
+			// One misheard word is the model's business; a missing sentence is ours.
+			ok := len(finals) == 2 && strings.Contains(finals[1], "down the page")
+			if !ok {
+				t.Logf("%dms pause: heard %q", gap, finals)
 			}
-		})
-		// One misheard word is the model's business; a missing sentence is ours.
-		if len(finals) != 2 || !strings.Contains(finals[1], "down the page") {
-			t.Errorf("%dms pause: heard %q", gap, finals)
+			return ok
+		}) {
+			t.Errorf("%dms pause: words are lost", gap)
 		}
 	}
 }
