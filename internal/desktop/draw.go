@@ -18,7 +18,7 @@ import (
 // workshop gives the tools for making things to look at, and for drawing by hand in
 // whatever program is open.
 func (d *Desktop) workshop() []tool.Tool {
-	s := &studio.Studio{Finder: studio.NewFinder(filepath.Join(dirs.State(), "swoop", "pictures")), State: filepath.Join(dirs.State(), "swoop", "made"), Folder: dirs.Documents()}
+	s := &studio.Studio{Finder: studio.NewFinder(filepath.Join(dirs.State(), "swoop", "pictures")), State: filepath.Join(dirs.State(), "swoop", "made"), Folder: dirs.Documents(), Later: true}
 	d.studio = s
 	s.Show = func(ctx context.Context, file string) error {
 		if d.apart() { // it may come up in front of what the user is doing

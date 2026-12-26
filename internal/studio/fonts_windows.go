@@ -8,7 +8,7 @@ import (
 // The fonts that every Windows has, by file.
 var inWindows = map[string][2]string{
 	"Segoe UI": {"segoeui.ttf", "segoeuib.ttf"}, "Arial": {"arial.ttf", "arialbd.ttf"}, "Georgia": {"georgia.ttf", "georgiab.ttf"},
-	"Times New Roman": {"times.ttf", "timesbd.ttf"}, "Consolas": {"consola.ttf", "consolab.ttf"}, "Courier New": {"cour.ttf", "courbd.ttf"},
+	"Times New Roman": {"times.ttf", "timesbd.ttf"}, "Consolas": {"consola.ttf", "consolab.ttf"}, "Arial Black": {"ariblk.ttf", "ariblk.ttf"}, "Segoe UI Light": {"segoeuil.ttf", "segoeuil.ttf"}, "Trebuchet MS": {"trebuc.ttf", "trebucbd.ttf"}, "Courier New": {"cour.ttf", "courbd.ttf"},
 }
 
 func at(name string) string { return filepath.Join(os.Getenv("SystemRoot"), "Fonts", name) }

@@ -94,10 +94,19 @@ Things to say:
 
 New since v0.2.0, so not in a release yet.
 
-- **Made in one step.** The model writes a short text; swoop does the design: layout, colours, fonts, charts, diagrams, pictures and animations. A login diagram took Haiku 5 seconds from request to file, a six-slide deck with pictures 22 to 33. The model sees the result and corrects single slides.
+- **Made in one step.** The model writes a short text; swoop does the design: layout, colours, fonts, icons, charts, diagrams, pictures and animations. A login diagram took Haiku 5 to 6 seconds from request to file, a six-slide deck with pictures 10 to 17, and longer when a picture site is slow. The model sees the result and corrects single slides.
+- **Seven designs**: clean, editorial, bold, technical, playful, minimal and glow, each in any colour, light or dark. 2,200 icons are built in, and the one point, bar or box that matters most can be made to stand out.
+- **The text decides the layout**: cards, steps, timelines, comparisons, tables, one huge number, quotes. Diagrams can be flowcharts, sequences, states, mind maps, quadrants, cycles, funnels, pyramids, layers and Venn diagrams.
 - **Ordinary files.** Presentations are `.pptx`, with real text, shapes and speaker notes that you can edit in PowerPoint, LibreOffice or Google Slides. Pictures are `.png`, `.jpg` or `.svg`. They go to your Documents folder. No office program is needed to make them, and swoop never overwrites a file you have changed.
 - **Pictures** come from Wikimedia Commons, Openverse and Wikipedia, with author and licence in the slide's notes, or from the web page you have open.
 - **Drawn by hand** in any program with a canvas, such as Paint, a whiteboard or a drawing game: swoop moves the mouse along lines that the model describes, or along the outlines of a photo.
+
+The same tools work without the rest of swoop, for any program or agent:
+
+```sh
+swoop make plan.pptx -look "editorial #8c2f39" < plan.md   # no model needed; "swoop make" alone explains the text
+claude mcp add studio -- swoop mcp                         # make and pictures for any agent that speaks MCP
+```
 
 ## Coding by voice
 

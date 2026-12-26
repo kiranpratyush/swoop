@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	xdraw "golang.org/x/image/draw"
@@ -58,11 +59,13 @@ type found struct {
 type Finder struct {
 	Dir    string // where fetched pictures are kept
 	client *http.Client
+	mu     sync.Mutex
+	busy   map[string]time.Time // hosts that want to be left alone, and until when
 }
 
 func NewFinder(dir string) *Finder {
 	os.MkdirAll(dir, 0o700)
-	f := &Finder{Dir: dir}
+	f := &Finder{Dir: dir, busy: map[string]time.Time{}}
 	f.client = &http.Client{Timeout: 9 * time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: 8, IdleConnTimeout: 90 * time.Second, Proxy: http.ProxyFromEnvironment, ForceAttemptHTTP2: true},
 		CheckRedirect: func(r *http.Request, via []*http.Request) error {
 			if len(via) > 4 || r.URL.Scheme != "https" {
@@ -73,21 +76,42 @@ func NewFinder(dir string) *Finder {
 	return f
 }
 
+// rest leaves a host alone for a while, so that nobody waits for it again and again.
+func (f *Finder) rest(host string, d time.Duration) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.busy[host] = time.Now().Add(min(max(d, 20*time.Second), 5*time.Minute))
+	return fmt.Errorf("%s takes no more requests for now, so go on without it", host)
+}
+
 func (f *Finder) get(ctx context.Context, u string, most int64) ([]byte, error) {
 	for try := 0; ; try++ {
 		req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
 		if err != nil {
 			return nil, err
 		}
+		f.mu.Lock()
+		wait := time.Until(f.busy[req.URL.Host])
+		f.mu.Unlock()
+		if wait > 0 {
+			return nil, fmt.Errorf("%s takes no more requests for now, so go on without it", req.URL.Host)
+		}
 		req.Header.Set("User-Agent", "swoop/1.0 (desktop assistant)")
 		r, err := f.client.Do(req)
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, f.rest(req.URL.Host, 0)
+		}
 		if err != nil {
 			return nil, err
 		}
 		b, err := io.ReadAll(io.LimitReader(r.Body, most+1))
 		r.Body.Close()
 		switch {
-		case r.StatusCode == http.StatusTooManyRequests && try < 2:
+		case r.StatusCode == http.StatusTooManyRequests:
+			s, _ := strconv.Atoi(r.Header.Get("Retry-After"))
+			if s > 1 || try == 2 {
+				return nil, f.rest(req.URL.Host, time.Duration(s)*time.Second)
+			}
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()
@@ -582,7 +606,7 @@ func sheet(ps []*Picture) []byte {
 	}
 	rows := (len(ps) + cols - 1) / cols
 	c := newCanvas(cols*(cw+gap)+gap, rows*(ch+gap)+gap, 1, Ink{236, 236, 238, 1})
-	f := theFonts(false)
+	f := theFonts(&styles[0], false)
 	for i, p := range ps {
 		x, y := gap+(i%cols)*(cw+gap), gap+(i/cols)*(ch+gap)
 		s := shrink(p.img, cw, ch)

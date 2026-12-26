@@ -68,6 +68,7 @@ type run struct {
 	bold, italic, code bool
 	ink                Ink // the paragraph's if it covers nothing
 	link               string
+	icon               string // instead of text
 }
 
 type para struct {
@@ -90,9 +91,12 @@ type shape struct {
 	fill     Ink
 	to       *Ink // fades into this
 	down     bool // from top to bottom rather than from left to right
+	radial   bool // or from the middle outwards
 	line     Ink
 	width    float64
 	dash     bool
+	blunt    bool // lines end round
+	still    bool // only decoration, not to be picked up by accident
 	segs     []seg
 	from, at bool // arrow heads at the start and at the end
 	shadow   bool

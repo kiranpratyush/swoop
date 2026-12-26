@@ -22,6 +22,8 @@ type Studio struct {
 	Finder *Finder
 	State  string // where the text of what was made is kept, so that it can be changed
 	Folder string // where files go whose folder is not said
+	// Later says that Finish will be called once the work is done.
+	Later bool
 	// Show opens a file in the user's program for it.
 	Show func(ctx context.Context, file string) error
 	// OnPage gives the pictures of the web page in front, if there is one.
@@ -79,9 +81,15 @@ func (s *Studio) show(ctx context.Context, file string, now bool) error {
 
 const makeHint = `
 - make turns text into a finished, well designed file in one call: a presentation (.pptx, editable in PowerPoint and the like), or a diagram, chart or poster (.png, .svg). Layout, colours, fonts, animations and pictures are taken care of, and you see the result. Use it for such things rather than clicking them together or writing scripts; look up facts first if you need them.
-  text is Markdown, with --- between slides. The first slide is "# Title" and one line; others have a "## Title" and one idea each: 2 to 6 points like "- **Term**: a short sentence", steps as "1. **Step**: ...", figures as "- **85%** what it is", a table, "> quote" with "> — who", a diagram as ` + "```mermaid" + ` (flowchart, sequenceDiagram, stateDiagram, mindmap), or numbers as ` + "```chart" + ` with column, bar, line, area or donut behind it and lines of "name, number" (several series: first a line of names). Vary these from slide to slide. ![what it shows] alone finds and places a picture; give 2 to 4 concrete English words, and use them on many slides. ![](id) takes one from pictures, ![](path) a file. "Notes:" begins what the speaker says.
-  look sets the style in a few words: a colour (name or #hex), dark or light, serif, still, calm or lively (things appear one by one), and a size such as 1080x1350 for a picture.
-  To change what you made, give its file and page with the new text of that slide only (one past the last adds a slide, an empty text removes it), or a new look, or a whole new text. file alone gives you its text. It is opened for the user once you are done, so make changes before you reply.`
+  text is Markdown, with --- between slides. The first slide is "# Title" and one line; others have a "## Title" and one idea each, and what you write decides the layout: points as "- **Term**: a short sentence" (2 to 6), steps as "1. **Step**: ...", figures as "- **85%** what it is" (a single one becomes huge), dates as "- **2019**: ..." (a timeline), two or three "### Heading" with a few points under each (side by side, for comparing), a table, a true quotation as "> words" with "> — who", a diagram as ` + "```mermaid" + `, or numbers as ` + "```chart" + ` with column, bar, line, area or donut behind it and lines of "name, number" (several series: first a line of names). Use a different one on every slide.
+  Diagrams: flowchart, sequenceDiagram, stateDiagram, mindmap, quadrantChart, or cycle, funnel, pyramid, layers or venn followed by lines of "Name: a few words" (venn also "A & B: what they share").
+  :name: before a point, step, heading, table cell or in a node, as in "- :shield: **Safety**: ..." or A[:database: Orders], sets an icon; the names are those of Lucide, or a plain English word. Give all points of a list one, or none. "! " before a point, heading, row or node, as in "- ! **Safety**: ...", makes that one stand out: at most one a slide, where one matters most.
+  ![what it shows] alone finds and places a picture; give 2 to 4 concrete English words, and use them on many slides. ![](id) takes one from pictures, ![](path) a file. "Notes:" begins what the speaker says.
+  look sets the style in a few words; always name a design that suits the subject (clean, editorial, bold, technical, playful, minimal, or glow, which is dark and vivid), a colour (name or #hex), dark or light, serif, still, calm or lively (things appear one by one), and a size such as 1080x1350 for a picture.
+  To change what you made, give its file and page with the new text of that slide only (one past the last adds a slide, an empty text removes it), or a new look, or a whole new text. file alone gives you its text.`
+
+// Hint tells any model or program how to write for make.
+const Hint = makeHint
 
 const picturesHint = `
 - pictures finds free pictures (query: concrete English words) and shows them to you numbered, with ids for make and draw. save: a folder, to keep them there as files; count: how many. For well-known people, products or anything it lacks, open an image search or any page in the browser, and then use from: "page", which takes the pictures on that page.`
@@ -96,10 +104,14 @@ func (s *Studio) Tools() []tool.Tool {
 		Query, From, Save string
 		Count             int
 	}
+	hint := makeHint
+	if s.Later {
+		hint += " It is opened for the user once you are done, so make changes before you reply."
+	}
 	return []tool.Tool{
-		tool.New("make", "Make a presentation, diagram, chart or poster from text.", makeHint, func(ctx context.Context, a what) (tool.Result, error) {
+		tool.New("make", "Make a presentation, diagram, chart or poster from text.", hint, func(ctx context.Context, a what) (tool.Result, error) {
 			return s.make(ctx, a.File, a.Text, a.Look, a.Page, a.Open)
-		}, tool.Str("file", "name or full path, ending in .pptx, .png or .svg"), tool.Str("text?", "what it says, as Markdown"), tool.Str("look?", "such as: dark #c0392b lively"), tool.Int("page?", "change only this slide"), tool.Bool("open?", "open it now, to go on in it yourself")),
+		}, tool.Str("file", "name or full path, ending in .pptx, .png or .svg"), tool.Str("text?", "what it says, as Markdown"), tool.Str("look?", "such as: editorial dark #c0392b lively"), tool.Int("page?", "change only this slide"), tool.Bool("open?", "open it now, to go on in it yourself")),
 		tool.New("pictures", "Find pictures.", picturesHint, func(ctx context.Context, a which) (tool.Result, error) {
 			return s.pictures(ctx, a.Query, a.From, a.Save, a.Count)
 		}, tool.Str("query?", "what they show"), tool.OneOf("from?", "", "web", "page"), tool.Str("save?", "folder"), tool.Int("count?", "how many, 6 if not said")),
@@ -196,7 +208,7 @@ func (s *Studio) make(ctx context.Context, name, text, wish string, at int, open
 		say += "\nPictures:\n" + strings.Join(w.Pictures, "\n")
 	}
 	if len(w.Missing) > 0 {
-		say += "\nWithout a picture, as none was found:\n" + strings.Join(w.Missing, "\n")
+		say += "\nNot found, so left out:\n" + strings.Join(w.Missing, "\n")
 	}
 	return tool.Result{Text: say + "\nThis is how it looks. If a picture does not fit or a slide is thin or crowded, change that page.", Image: w.Preview}, nil
 }

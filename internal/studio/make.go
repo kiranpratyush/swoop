@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/png"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -53,6 +54,7 @@ func Make(ctx context.Context, f *Finder, text, wish, ext string) (*Work, error)
 		}
 	}
 	k := newLook(wish, seen)
+	w.Missing = append(w.Missing, noIcons(text)...)
 	c := &composer{k: k, f: k.fonts, pics: pics, name: sheets[0].title}
 	alone := len(sheets) == 1 && sheets[0].title == "" && len(sheets[0].blocks) == 1 && k.pixels == [2]int{}
 	if alone && ext != ".pptx" && sheets[0].blocks[0].kind == graph { // the drawing sets the size
@@ -276,4 +278,16 @@ func Ext(name string) string {
 		return e
 	}
 	return ".pptx"
+}
+
+var asked = regexp.MustCompile(`(?m)(?:^|[-*+.)#|\[({"!>]\s*):([A-Za-z][A-Za-z0-9_-]+):`)
+
+// noIcons names those that were asked for and do not exist.
+func noIcons(text string) (out []string) {
+	for _, m := range asked.FindAllStringSubmatch(text, -1) {
+		if s := "icon " + m[1]; findIcon(m[1]) == nil && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
 }

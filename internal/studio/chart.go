@@ -1,6 +1,7 @@
 package studio
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"regexp"
@@ -15,11 +16,14 @@ func chart(k *look, kind, src string, b Box) ([]shape, error) {
 	var names, series []string
 	var vals [][]float64
 	unit := [2]string{}
+	var keys []bool
+	hot := -1 // the series that matters most
 	for _, l := range strings.Split(src, "\n") {
 		l = strings.TrimSpace(l)
 		if l == "" || strings.HasPrefix(l, "#") {
 			continue
 		}
+		key, _, l := marks(l)
 		f := columns(l)
 		if len(f) < 2 {
 			return nil, fmt.Errorf("a line of a chart is a name and a number with a comma between, not %q", clip(l, 40))
@@ -41,9 +45,14 @@ func chart(k *look, kind, src string, b Box) ([]shape, error) {
 				return nil, fmt.Errorf("no number in %q", clip(l, 40))
 			}
 			series = f[1:]
+			for i := range series {
+				if k, _, s := marks(series[i]); k {
+					hot, series[i] = i, s
+				}
+			}
 			continue
 		}
-		names, vals = append(names, f[0]), append(vals, row)
+		names, vals, keys = append(names, f[0]), append(vals, row), append(keys, key)
 	}
 	n := 0
 	for _, r := range vals {
@@ -63,10 +72,20 @@ func chart(k *look, kind, src string, b Box) ([]shape, error) {
 	if n > 6 || len(vals) > 60 {
 		return nil, fmt.Errorf("too much for one chart: at most 6 series and 60 rows")
 	}
-	c := &charting{k: k, names: names, series: series[:n], vals: vals, unit: unit}
-	c.ink = k.series[:]
-	if n == 1 {
+	c := &charting{k: k, names: names, series: series[:n], vals: vals, unit: unit, hot: -1}
+	c.ink = append([]Ink{k.accent}, k.apart...)
+	switch {
+	case n == 1:
 		c.ink = []Ink{k.accent}
+	case hot >= 0 && hot < n: // the others step back, and stay apart from each other
+		c.ink = make([]Ink, n)
+		for i := range n {
+			c.ink[i] = k.dim.mix(k.ground, 0.3+0.4*float64(i)/float64(n))
+		}
+		c.ink[hot], c.hot = k.accent, hot
+	}
+	if slices.Contains(keys, true) {
+		c.keys = keys
 	}
 	kind, _, _ = strings.Cut(kind, " ")
 	switch kind {
@@ -147,6 +166,17 @@ type charting struct {
 	vals          [][]float64
 	unit          [2]string
 	ink           []Ink
+	hot           int    // the series that matters most, or -1
+	keys          []bool // rows that matter most, nil if none is said to
+}
+
+// of is the colour of a value: quiet if it is another row that matters.
+func (c *charting) of(row, series int) Ink {
+	i := c.ink[series%len(c.ink)]
+	if c.keys != nil && !c.keys[row] {
+		return i.mix(c.k.ground, 0.68)
+	}
+	return i
 }
 
 func (c *charting) say(v float64) string {
@@ -273,6 +303,9 @@ func (c *charting) under(plot Box, x func(int) float64, slot float64) (out []sha
 	return out
 }
 
+// tip is how round the ends of bars are.
+func (k *look) tip() float64 { return min(k.style.corner, 7) }
+
 // tipped is a bar whose far end is round and whose near end stands flat on the axis.
 func tipped(b Box, r float64, up, across bool) []seg {
 	r = min(r, b.W/2, b.H/2)
@@ -307,7 +340,7 @@ func (c *charting) columns(b Box) []shape {
 			if v < 0 {
 				top = y(0)
 			}
-			out = append(out, shape{kind: path, segs: tipped(Box{l, top, thick, max(base-top, 1)}, 5, v >= 0, false), fill: c.ink[j%len(c.ink)], step: i + 1, name: c.names[i]})
+			out = append(out, shape{kind: path, segs: tipped(Box{l, top, thick, max(base-top, 1)}, c.k.tip(), v >= 0, false), fill: c.of(i, j), step: i + 1, name: c.names[i]})
 			if s := c.say(v); n == 1 && c.width(s, 16) < slot+4 {
 				at := top - 25
 				if v < 0 {
@@ -354,7 +387,7 @@ func (c *charting) bars(b Box) []shape {
 		for j, v := range r {
 			t := m + (float64(j)-n/2)*(thick+gap) + gap/2
 			a, z := x(min(v, 0)), x(max(v, 0))
-			out = append(out, shape{kind: path, segs: tipped(Box{a, t, max(z-a, 1), thick}, 5, true, true), fill: c.ink[j%len(c.ink)], step: i + 1, name: c.names[i]})
+			out = append(out, shape{kind: path, segs: tipped(Box{a, t, max(z-a, 1), thick}, c.k.tip(), true, true), fill: c.of(i, j), step: i + 1, name: c.names[i]})
 			s := c.label(c.say(v), 16, Box{z + 8, t + thick/2 - 12, say + 6, 24}, left, c.k.ink, true)
 			s.step = i + 1
 			out = append(out, s)
@@ -364,13 +397,62 @@ func (c *charting) bars(b Box) []shape {
 }
 
 func (c *charting) lines(b Box, wash bool) []shape {
-	out, b := c.legend(b)
-	g, plot, y := c.grid(b, wash)
-	out = append(out, g...)
+	// Each line has its name where it ends, which is quicker to read than a legend.
+	n := len(c.series)
+	last := len(c.vals) - 1
+	name := func(j int) string {
+		if n == 1 {
+			return ""
+		}
+		if c.series[j] == "" {
+			return "Series " + strconv.Itoa(j+1)
+		}
+		return c.series[j]
+	}
+	named := 0.0
+	if n > 1 {
+		for j := range c.series {
+			named = max(named, c.width(name(j)+"  "+c.say(c.vals[last][j]), 16))
+		}
+		named = min(named, b.W*0.3)
+		b.W -= max(0, named+30-b.W/float64(2*len(c.vals)))
+	}
+	out, plot, y := c.grid(b, wash)
 	slot := plot.W / float64(len(c.vals))
 	x := func(i int) float64 { return plot.X + slot*(float64(i)+0.5) }
-	var said []float64 // where numbers stand at the end, so that none covers another
-	for j := range c.series {
+	order := make([]int, 0, n)
+	for j := range n {
+		if j != c.hot {
+			order = append(order, j)
+		}
+	}
+	if c.hot >= 0 { // in front of the others
+		order = append(order, c.hot)
+	}
+	if n > 1 {
+		ends := slices.Clone(order)
+		slices.SortFunc(ends, func(a, b int) int { return cmp.Compare(y(c.vals[last][a]), y(c.vals[last][b])) })
+		at := make([]float64, n)
+		for i, j := range ends { // none covers another
+			if at[i] = y(c.vals[last][j]); i > 0 {
+				at[i] = max(at[i], at[i-1]+23)
+			}
+		}
+		if n > 0 {
+			at[n-1] = min(at[n-1], plot.bottom())
+		}
+		for i := n - 2; i >= 0; i-- {
+			at[i] = min(at[i], at[i+1]-23)
+		}
+		for i, j := range ends {
+			ink := c.ink[j%len(c.ink)]
+			l := c.label(name(j), 16, Box{x(last) + 30, at[i] - 12, named, 24}, left, c.k.ink, j == c.hot)
+			l.text[0].runs = append(l.text[0].runs, run{text: "  " + c.say(c.vals[last][j]), bold: true})
+			l.step = j + 1
+			out = append(out, shape{kind: path, segs: []seg{move(x(last)+8, y(c.vals[last][j])), line(x(last)+25, at[i])}, line: ink, width: 1.6, step: j + 1, name: "Line"}, l)
+		}
+	}
+	for _, j := range order {
 		ink := c.ink[j%len(c.ink)]
 		var s []seg
 		best := 0
@@ -388,7 +470,7 @@ func (c *charting) lines(b Box, wash bool) []shape {
 			a := append(append([]seg(nil), s...), line(x(len(c.vals)-1), y(0)), line(x(0), y(0)), shut)
 			out = append(out, shape{kind: path, segs: a, fill: ink.thin(0.13), step: j + 1, name: "Area"})
 		}
-		out = append(out, shape{kind: path, segs: s, line: ink, width: 3, step: j + 1, name: "Line " + c.series[j]})
+		out = append(out, shape{kind: path, segs: s, line: ink, width: map[bool]float64{true: 4.5, false: 3}[j == c.hot], step: j + 1, name: "Line " + c.series[j]})
 		for i, r := range c.vals {
 			last := i == len(c.vals)-1
 			if !last && !(len(c.series) == 1 && i == best) && len(c.vals) > 12 {
@@ -396,11 +478,7 @@ func (c *charting) lines(b Box, wash bool) []shape {
 			}
 			const d = 11.0
 			out = append(out, shape{kind: oval, Box: Box{x(i) - d/2, y(r[j]) - d/2, d, d}, fill: ink, line: c.k.ground, width: 2, step: j + 1, name: "Point"})
-			free := !slices.ContainsFunc(said, func(h float64) bool { return math.Abs(h-y(r[j])) < 24 })
-			if last && free || len(c.series) == 1 && i == best {
-				if last {
-					said = append(said, y(r[j]))
-				}
+			if n == 1 && (last || i == best) {
 				w := c.width(c.say(r[j]), 16)
 				l := c.label(c.say(r[j]), 16, Box{min(x(i)-w/2, b.right()-w), y(r[j]) - 32, w, 22}, center, c.k.ink, true)
 				l.step = j + 1
@@ -426,6 +504,9 @@ func (c *charting) donut(b Box) []shape {
 			rest += v[0]
 		}
 		c.vals, c.names = append(c.vals[:7:7], []float64{rest}), append(c.names[:7:7], "Other")
+		if c.keys != nil {
+			c.keys = append(c.keys[:7:7], false)
+		}
 	}
 	list := 0.0
 	for _, s := range c.names {
@@ -441,7 +522,12 @@ func (c *charting) donut(b Box) []shape {
 	y := m.Y - line0*float64(len(c.vals))/2
 	for i, v := range c.vals {
 		z := a + v[0]/total*2*math.Pi
-		ink := c.k.series[i%8]
+		ink := c.k.tone(i)
+		if c.keys != nil {
+			if ink = c.k.accent.mix(c.k.ground, 0.55+0.3*float64(i)/float64(len(c.vals))); c.keys[i] {
+				ink = c.k.accent
+			}
+		}
 		out = append(out, shape{kind: path, segs: ringPart(m, d/2, d*0.31, a, z), fill: ink, line: c.k.ground, width: 2.5, step: i + 1, name: c.names[i]},
 			shape{kind: rect, Box: Box{x + d + 50, y + line0/2 - 8, 16, 16}, round: 4, fill: ink, step: i + 1, name: "Key"},
 			shape{kind: words, Box: Box{x + d + 78, y, list - 28, line0}, middle: true, step: i + 1, name: "Label", text: []para{{size: 18, lead: 1.15, ink: c.k.ink,

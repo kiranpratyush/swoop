@@ -7,14 +7,18 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"io"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -91,7 +95,7 @@ func picture(t *testing.T, dir string) string {
 func TestDeck(t *testing.T) {
 	dir := t.TempDir()
 	text := strings.Replace(deck, "PIC", picture(t, dir), 1)
-	for _, wish := range []string{"", "dark teal lively", "#ffee00 serif still", "1080x1350"} {
+	for _, wish := range []string{"", "dark teal lively", "#ffee00 serif still", "1080x1350", "editorial navy", "bold red", "technical dark", "playful lively", "minimal", "glow purple", "glow light"} {
 		w, err := Make(context.Background(), NewFinder(dir), text, wish, ".pptx")
 		if err != nil {
 			t.Fatal(wish, err)
@@ -167,11 +171,24 @@ func TestNothingRunsOff(t *testing.T) {
 		"steps":  "## Steps\n1. **A**: " + long[:120] + "\n2. **B**: " + long[:120] + "\n3. **C**: " + long[:120],
 		"table":  "## Table\n|Name|What it is|Why|\n|--|--|--|\n|" + long + "|" + long + "|" + long + "|\n|a|b|c|",
 		"word":   "# Donaudampfschifffahrtselektrizitätenhauptbetriebswerkbauunterbeamtengesellschaft",
+		"dates":  "## Dates\n- **2019**: " + long[:90] + "\n- :star: **2020**: " + long[:90] + "\n- **2021**: " + long[:90] + "\n- ! **2022**: " + long[:90] + "\n- **2023**: " + long[:90],
+		"parts":  "## :scale: Parts\n### :x: Before\n- " + long[:90] + "\n- " + long[:90] + "\n### ! :check: After\n- " + long[:90] + "\n- **85%** " + long[:60] + "\n### Later\n" + long,
+		"hero":   "## Hero\n- :clock: **1,234,567.89 km** " + long[:90],
+		"signs":  "## Signs\n- :lock: **One**: " + long[:90] + "\n- ! :key: **Two**: " + long[:90] + "\n- :nosuchicon: **Three**: " + long[:90],
+		"agenda": "## Agenda\n1. " + long[:60] + "\n2. b\n3. ! c\n4. d\n5. e",
+		"marked": "## Marked\n|a|b|\n|--|--|\n|! :check: yes|:x:|\n|no|:check:|",
+		"funnel": "## Funnel\n```mermaid\nfunnel\n:eye: " + long[:40] + ": " + long[:80] + "\n! Two: b\nThree: c\n```",
+		"peak":   "## Pyramid\n```mermaid\npyramid\nA long name at the top: " + long[:80] + "\nTwo: b\nThree: c\nFour\n```",
+		"layers": "## Layers\n```mermaid\nlayers\nOne: " + long[:120] + "\n! :cpu: Two: b\nThree\n```",
+		"venn":   "## Venn\n```mermaid\nvenn\nCheap: a\nFast: b\nGood: c\nCheap & Fast: d\nCheap & Fast & Good: e\n```",
+		"square": "## Square\n```mermaid\nquadrantChart\nx-axis Low --> High\ny-axis Small --> Large\nquadrant-1 Now\nOne: [0.02, 0.98]\n! Two: [0.99, 0.01]\nThree: [0.98, 0.02]\n```",
+		"circle": "## Circle\n```mermaid\ncycle\n:sun: One: " + long[:60] + "\nTwo\n! Three\nFour\nFive\n```",
+		"lines":  "## Lines\n```chart line\nQ, Europe, ! Asia, A name that is long\nQ1, 1, 2, 3\nQ2, 3, 3, 3\n```",
 		"both":   "## Both\nSome words on what it shows, enough to stand beside it.\n```chart column\nA,1\nB,2\n```",
 		"tall":   "## Tall\n```mermaid\nflowchart TD\nA-->B-->C-->D-->E-->F-->G-->H\nA-->D\nC-->H\n```",
 		"grid":   "## Grid\n```mermaid\nflowchart LR\nsubgraph One\nA-->B\nend\nsubgraph Two\nC-->D[(Store)]\nend\nA-->|x|C\nB-->D\nE-->A\n```",
 	} {
-		for _, wish := range []string{"", "1080x1350"} {
+		for _, wish := range everyLook("", " 1080x1350", " 1600x500") {
 			k := newLook(wish, Ink{})
 			c := &composer{k: k, f: k.fonts}
 			p, err := c.page(read(s), 1, 3)
@@ -184,7 +201,7 @@ func TestNothingRunsOff(t *testing.T) {
 				if x.kind == path {
 					b = bounds(x.segs)
 				}
-				if x.kind != oval && (b.X < -1 || b.Y < -1 || b.right() > p.w+1 || b.bottom() > p.h+1) {
+				if x.kind != oval && !x.still && (b.X < -1 || b.Y < -1 || b.right() > p.w+1 || b.bottom() > p.h+1) {
 					t.Errorf("%s %q: %s is at %v of %vx%v", name, wish, x.name, b, p.w, p.h)
 				}
 				if len(x.text) == 0 {
@@ -196,6 +213,107 @@ func TestNothingRunsOff(t *testing.T) {
 				for _, q := range x.text {
 					if q.size < 9 {
 						t.Errorf("%s %q: %q is %.1f high", name, wish, plain(x.text), q.size)
+					}
+				}
+			}
+		}
+	}
+}
+
+// A long deck must be made in the time of a blink.
+func BenchmarkMake(b *testing.B) {
+	for b.Loop() {
+		if _, err := Make(context.Background(), NewFinder(b.TempDir()), strings.Replace(deck, "![](PIC)", "", 1), "glow", ".pptx"); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func everyLook(more ...string) (out []string) {
+	for _, s := range styles {
+		for _, m := range more {
+			out = append(out, s.name+m)
+		}
+	}
+	return out
+}
+
+// What is set in front of a text says what goes with it and is not read out.
+func TestMarks(t *testing.T) {
+	for in, want := range map[string]string{
+		"plain":                "false||plain",
+		"! :lock: Safe":        "true|lock|Safe",
+		":lock: ! **Safe**: x": "true|lock|**Safe**: x",
+		"**:lock: Safe**: x":   "false|lock|**Safe**: x",
+		"at 10:30: go":         "false||at 10:30: go",
+		"!important":           "false||!important",
+	} {
+		key, icon, rest := marks(in)
+		if got := fmt.Sprintf("%v|%s|%s", key, icon, rest); got != want {
+			t.Errorf("%q is %q, want %q", in, got, want)
+		}
+	}
+	p := read("## :rocket: Go\n### Before\n- a\n### ! After\n- b\n\n|a|\n|-|\n|! b|")
+	if p.icon != "rocket" || p.title != "Go" || len(p.blocks) != 1 || len(p.blocks[0].parts) != 2 || !p.blocks[0].parts[1].key {
+		t.Errorf("%+v", p)
+	}
+	if p = read("## A\n### B\n### C"); len(p.blocks) != 2 || p.blocks[0].kind != prose {
+		t.Errorf("headings with nothing below them: %+v", p.blocks)
+	}
+	if p = read("```mermaid\ntimeline\ntitle T\nMay : a : b\n     : c\n! June : d\n```"); len(p.blocks) != 1 || len(p.blocks[0].items) != 2 || said(p.blocks[0].items[0].runs) != "a; b; c" || !p.blocks[0].items[1].key {
+		t.Errorf("%+v", p.blocks)
+	}
+}
+
+func TestIcons(t *testing.T) {
+	for want, name := range map[string]string{"rocket": "rocket", "Heart Pulse": "heart-pulse", "databases": "database", "shield_check": "shield-check"} {
+		if i := findIcon(want); i == nil || !slices.Contains(i.names, name) {
+			t.Errorf("%s: %+v", want, i)
+		}
+	}
+	for _, s := range []string{"money", "doctor", "security", "team", "launch", "growth", "idea", "warning", "email"} {
+		if findIcon(s) == nil {
+			t.Error("nothing for", s)
+		}
+	}
+	for _, s := range []string{"", "qwertz", "nosuchicon"} {
+		if i := findIcon(s); i != nil {
+			t.Error(s, "is", i.names)
+		}
+	}
+	for _, i := range icons() {
+		if b := bounds(i.segs(Box{10, 10, 24, 24})); b.X < 9 || b.Y < 9 || b.right() > 35 || b.bottom() > 35 {
+			t.Errorf("%v reaches from %v", i.names, b)
+		}
+	}
+	if got := noIcons("- :rocket: a\n- ! :nosuchicon: b\nat 10:30: c"); len(got) != 1 {
+		t.Error(got)
+	}
+}
+
+// No line runs through the name of a group, and those that run square have no needless step.
+func TestLinesKeepClear(t *testing.T) {
+	src := "flowchart LR\nU-->A\nsubgraph One\nA-->B-->C\nend\nsubgraph Two\nC-->D-->E\nA-->E\nend\nU-->E\nC-->E"
+	for _, wide := range []float64{0.5, 2} {
+		d, err := diagram(newLook("", Ink{}), src, wide)
+		if err != nil {
+			t.Fatal(err)
+		}
+		k := newLook("", Ink{})
+		for _, g := range d.shapes {
+			if g.name != "Group title" {
+				continue
+			}
+			g.W = k.fonts.widest(g.text)
+			for _, a := range d.shapes {
+				if a.name != "Arrow" {
+					continue
+				}
+				for _, l := range flat(a.segs, 4) {
+					for i := 1; i < len(l); i++ {
+						if b := (Box{min(l[i-1].X, l[i].X), min(l[i-1].Y, l[i].Y), math.Abs(l[i].X - l[i-1].X), math.Abs(l[i].Y - l[i-1].Y)}); b.W > 3 && b.H < 1 && b.X < g.right() && b.right() > g.X && b.Y > g.Y && b.Y < g.Box.bottom() {
+							t.Errorf("a line runs through %s", plain(g.text))
+						}
 					}
 				}
 			}
@@ -237,7 +355,7 @@ func TestGroupsDoNotOverlap(t *testing.T) {
 
 func TestDiagramsThatCannotBeRead(t *testing.T) {
 	k := newLook("", Ink{})
-	for _, s := range []string{"", "pie\n a:3", "flowchart LR", "flowchart LR\nA -> B", "sequenceDiagram\nparticipant A", "flowchart LR\n[]-->("} {
+	for _, s := range []string{"", "pie\n a:3", "flowchart LR", "flowchart LR\nA -> B", "sequenceDiagram\nparticipant A", "flowchart LR\n[]-->(", "funnel\nA", "venn\nA\nB\nC\nD", "quadrantChart"} {
 		if _, err := diagram(k, s, 1); err == nil {
 			t.Errorf("%q was drawn", s)
 		}
@@ -247,6 +365,20 @@ func TestDiagramsThatCannotBeRead(t *testing.T) {
 func TestLooksCanBeRead(t *testing.T) {
 	for _, c := range []string{"", "yellow", "#ffffff", "#000000", "navy", "red", "lime", "gray", "hotpink"} {
 		for _, d := range []string{"light", "dark"} {
+			for _, l := range everyLook("") {
+				k := newLook(l+" "+c+" "+d, Ink{})
+				for i := range 6 {
+					for _, key := range []bool{false, true} {
+						p := k.plate(Box{0, 0, 100, 100}, i, key, 0, "")
+						on := p.ground_
+						for what, r := range map[string]float64{"text": contrast(p.ink, on), "small text": contrast(p.dim, on), "loud": contrast(p.loud, on), "badge": contrast(p.on, p.mark)} {
+							if r < 3.1 || !key && what != "badge" && r < 4.4 {
+								t.Errorf("%s %s %s, plate %d %v: %s has a contrast of %.2f", l, c, d, i, key, what, r)
+							}
+						}
+					}
+				}
+			}
 			k := newLook(c+" "+d, Ink{})
 			for what, r := range map[string]float64{"text": contrast(k.ink, k.ground) / 7, "small text": contrast(k.dim, k.card) / 4.5, "accent": contrast(k.loud, k.card) / 4.4, "on accent": contrast(k.onAccent, k.accent) / 3.3} {
 				if r < 1 {
@@ -434,5 +566,25 @@ func TestLook(t *testing.T) {
 			os.WriteFile(strings.TrimSuffix(p[2], e)+n+e, b, 0o644)
 		}
 		os.WriteFile(p[2]+".jpg", w.Preview, 0o644)
+	}
+}
+
+// A site that has had enough is not asked again for a while, and nobody waits for it.
+func TestBusySites(t *testing.T) {
+	asked := 0
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked++
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer s.Close()
+	f := NewFinder(t.TempDir())
+	for range 3 {
+		if _, err := f.get(context.Background(), s.URL, 100); err == nil {
+			t.Fatal("no error")
+		}
+	}
+	if asked != 1 {
+		t.Errorf("asked %d times", asked)
 	}
 }

@@ -77,6 +77,8 @@ func tone(i Ink) string {
 func (s *shape) look() string {
 	o := ""
 	switch {
+	case s.to != nil && s.radial: // it ends in the corners of the box, so the edge of an oval is at 1/√2
+		o = fmt.Sprintf(`<a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0">%s</a:gs><a:gs pos="70700">%[2]s</a:gs><a:gs pos="100000">%[2]s</a:gs></a:gsLst><a:path path="circle"><a:fillToRect l="50000" t="50000" r="50000" b="50000"/></a:path></a:gradFill>`, tone(s.fill), tone(*s.to))
 	case s.to != nil:
 		a := 0
 		if s.down {
@@ -89,7 +91,7 @@ func (s *shape) look() string {
 	if s.line.none() || s.width == 0 {
 		return o + `<a:ln><a:noFill/></a:ln>`
 	}
-	o += fmt.Sprintf(`<a:ln w="%d" cap="flat">%s`, emu(s.width), paint(s.line))
+	o += fmt.Sprintf(`<a:ln w="%d" cap="%s">%s`, emu(s.width), map[bool]string{true: "rnd", false: "flat"}[s.blunt], paint(s.line))
 	if s.dash {
 		o += `<a:prstDash val="dash"/>`
 	}
@@ -148,7 +150,7 @@ func (w *slideWriter) body(s *shape) string {
 				face = "+mj-lt"
 			}
 			pr := fmt.Sprintf(` lang="en-US" sz="%d"`, max(100, int(math.Round(p.size*75))))
-			if r.bold || p.head && k.fonts.head == k.fonts.strong {
+			if k.fonts.bold(p, &r) {
 				pr += ` b="1"`
 			} else {
 				pr += ` b="0"`
@@ -220,6 +222,9 @@ func (w *slideWriter) shape(s *shape) (id int) {
 		geo = custom(s, box)
 	}
 	kindOf, holder := `<p:cNvSpPr/>`, `<p:nvPr/>`
+	if s.still {
+		kindOf = `<p:cNvSpPr><a:spLocks noSelect="1" noMove="1" noResize="1"/></p:cNvSpPr>`
+	}
 	if s.title {
 		kindOf, holder = `<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr>`, `<p:nvPr><p:ph type="title"/></p:nvPr>`
 	} else if s.kind == words {

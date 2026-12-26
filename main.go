@@ -26,6 +26,7 @@ import (
 	"swoop/internal/apps/browser"
 	"swoop/internal/apps/code"
 	"swoop/internal/desktop"
+	"swoop/internal/dirs"
 	"swoop/internal/grammar"
 	"swoop/internal/loop"
 	"swoop/internal/model"
@@ -34,6 +35,7 @@ import (
 	"swoop/internal/proc"
 	"swoop/internal/screen"
 	"swoop/internal/speech"
+	"swoop/internal/tool"
 	"swoop/internal/ui"
 	"swoop/internal/voice"
 )
@@ -51,6 +53,9 @@ const usage = `swoop: a low-latency computer-use agent
   swoop usage              what your requests cost, and how much of your plan is used
   swoop voice              list the recordings made with -record, and where they are
   swoop config             show the settings file, creating it if needed
+  swoop make FILE          turn Markdown on standard input into slides, a diagram, a
+                           chart or a poster; without FILE, how to write it
+  swoop mcp                offer make and pictures to any other agent, over MCP
   swoop bench              measure capture, encode and input on this machine
   swoop shot FILE.jpg      save exactly what the model would see
 
@@ -127,6 +132,10 @@ func run() error {
 		return err
 	case "config":
 		return showConfig(os.Stdout, configPath())
+	case "make":
+		return makeFile(flag.Args()[1:], os.Stdin, os.Stdout)
+	case "mcp":
+		return tool.Serve(context.Background(), os.Stdin, os.Stdout, "swoop", workshop(dirs.Documents()).Tools())
 	case "bench":
 		return bench(dcfg)
 	case "shot":

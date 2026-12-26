@@ -12,6 +12,7 @@ swoop's own source is under the [MIT licence](LICENSE). It builds on the work of
 | Claude API | [anthropic-sdk-go](https://github.com/anthropics/anthropic-sdk-go) | MIT and Apache 2.0, see its files |
 | Browser | [coder/websocket](https://github.com/coder/websocket) | ISC |
 | Windows pipes | [go-winio](https://github.com/microsoft/go-winio) | MIT |
+| Icons on slides and diagrams | [Lucide](https://lucide.dev), some from [Feather](https://feathericons.com), repacked in `internal/studio/icons` with their licence | ISC and MIT |
 | Drawing, system calls | golang.org/x/image, x/sys, x/text, x/sync | BSD 3-Clause |
 | Keyboard layouts on Linux | [libxkbcommon](https://github.com/xkbcommon/libxkbcommon), from your system | MIT |
 
