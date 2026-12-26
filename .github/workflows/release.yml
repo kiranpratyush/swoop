@@ -1,0 +1,44 @@
+# Builds what install.sh and install.ps1 fetch, for every tag such as v0.1.0.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-22.04, file: swoop-linux-x86_64.tar.gz }
+          - { os: windows-latest, file: swoop-windows-x86_64.zip }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with: { go-version-file: go.mod, cache: false }
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -qy libxkbcommon-dev patchelf
+      - run: .github/package.sh out
+      - if: runner.os == 'Linux'
+        run: tar czf "$FILE" --owner=0 --group=0 -C out .
+        env: { FILE: "${{ matrix.file }}" }
+      - if: runner.os == 'Windows'
+        run: cd out && 7z a -tzip "../$FILE" .
+        env: { FILE: "${{ matrix.file }}" }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: "${{ matrix.file }}", path: "${{ matrix.file }}", if-no-files-found: error }
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - run: |
+          gh run download "$RUN" -R "$REPO" -D in && mkdir all && mv in/*/* all/ && cd all && sha256sum * > SHA256SUMS
+          gh release view "$TAG" -R "$REPO" >/dev/null 2>&1 || gh release create "$TAG" -R "$REPO" --verify-tag --title "swoop $TAG" --notes "Experimental: not production ready. Installing is described in the README."
+          gh release upload "$TAG" -R "$REPO" --clobber *
+        env: { GH_TOKEN: "${{ github.token }}", RUN: "${{ github.run_id }}", REPO: "${{ github.repository }}", TAG: "${{ github.ref_name }}" }

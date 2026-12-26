@@ -1,0 +1,50 @@
+package main
+
+import (
+	"bufio"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestChoose(t *testing.T) {
+	claude, copilot, agy := agents[0], agents[1], agents[2]
+	for _, x := range []struct {
+		name, typed string
+		all         []found
+		want        string // executor, planner
+	}{
+		{"claude alone", "", []found{{claude, true}}, "claude-haiku-5-5 claude-sonnet-5-6"},
+		{"copilot alone", "", []found{{copilot, true}}, "copilot copilot"},
+		{"the one that is signed in", "\n", []found{{claude, false}, {copilot, true}}, "copilot copilot"},
+		{"the user decides", "2\n", []found{{claude, true}, {copilot, true}}, "copilot copilot"},
+		{"nonsense", "9\n", []found{{claude, true}, {copilot, true}}, "claude-haiku-5-5 claude-sonnet-5-6"},
+		{"agy plans when asked to", "y\n", []found{{claude, true}, {agy, true}}, "claude-haiku-5-5 gemini-helium-low"},
+		{"agy does not by itself", "\n", []found{{claude, true}, {agy, true}}, "claude-haiku-5-5 claude-sonnet-5-6"},
+		{"agy cannot act", "", []found{{agy, true}}, " "},
+		{"nothing", "", nil, " "},
+	} {
+		var out strings.Builder
+		g := guide{in: bufio.NewReader(strings.NewReader(x.typed)), out: &out}
+		if set := g.choose(x.all); set["executor"]+" "+set["planner"] != x.want {
+			t.Errorf("%s: %v\n%s", x.name, set, out.String())
+		}
+	}
+}
+
+func TestConfigure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "swoop", "config")
+	if err := configure(path, map[string]string{"executor": "copilot", "planner": "gemini-helium-low"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	if s := string(b); !strings.Contains(s, "\nexecutor = copilot\n") || !strings.Contains(s, "\nplanner = gemini-helium-low\n") || !strings.Contains(s, "\ntriage = claude-haiku-5-5\n") {
+		t.Errorf("%s", s)
+	}
+	os.WriteFile(path, []byte("# mine\npatience = 2s\n  executor=x\n"), 0o600)
+	configure(path, map[string]string{"executor": "claude-haiku-5-5", "advisor": "off"})
+	if b, _ := os.ReadFile(path); string(b) != "# mine\npatience = 2s\nexecutor = claude-haiku-5-5\nadvisor = off\n" {
+		t.Errorf("%s", b)
+	}
+}

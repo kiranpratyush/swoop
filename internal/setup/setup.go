@@ -18,6 +18,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
+	"time"
 )
 
 type model struct{ release, name, sum string }
@@ -37,19 +39,19 @@ func Voice(dir string, out io.Writer) error {
 		return err
 	}
 	done := make(chan error, len(models))
+	var p progress
+	defer p.show(out)()
 	for _, m := range models {
 		if _, err := os.Stat(filepath.Join(dir, m.name, "tokens.txt")); err == nil {
-			fmt.Fprintln(out, "already there:", m.name)
+			fmt.Fprintln(out, "  already there:", m.name)
 			done <- nil
 			continue
 		}
-		fmt.Fprintln(out, "downloading:", m.name)
+		fmt.Fprintln(out, "  downloading:", m.name)
 		go func() {
-			err := fetch(source+"/"+m.release+"/"+m.name+".tar.bz2", m, dir)
+			err := fetch(source+"/"+m.release+"/"+m.name+".tar.bz2", m, dir, &p)
 			if err != nil {
 				err = fmt.Errorf("%s: %w", m.name, err)
-			} else {
-				fmt.Fprintln(out, "ready:", m.name)
 			}
 			done <- err
 		}()
@@ -63,7 +65,7 @@ func Voice(dir string, out io.Writer) error {
 
 // fetch unpacks into a directory of its own and moves the model into place only when its
 // checksum is right.
-func fetch(url string, m model, dir string) error {
+func fetch(url string, m model, dir string, p *progress) error {
 	res, err := http.Get(url)
 	if err != nil {
 		return err
@@ -78,7 +80,8 @@ func fetch(url string, m model, dir string) error {
 	}
 	defer os.RemoveAll(tmp)
 	sum := sha256.New()
-	body := io.TeeReader(res.Body, sum)
+	p.all.Add(res.ContentLength)
+	body := io.TeeReader(io.TeeReader(res.Body, p), sum)
 	if err := unpack(bzip2.NewReader(body), tmp); err != nil {
 		return err
 	}
@@ -89,6 +92,37 @@ func fetch(url string, m model, dir string) error {
 		return fmt.Errorf("the download is not what was expected (sha256 %s)", got)
 	}
 	return os.Rename(filepath.Join(tmp, m.name), filepath.Join(dir, m.name))
+}
+
+// progress counts what has arrived of all downloads together.
+type progress struct{ got, all atomic.Int64 }
+
+func (p *progress) Write(b []byte) (int, error) { p.got.Add(int64(len(b))); return len(b), nil }
+
+// show keeps a line up to date until the function it returns is called.
+func (p *progress) show(out io.Writer) func() {
+	stop, done := make(chan bool), make(chan bool)
+	line := func() {
+		if all := p.all.Load(); all > 0 {
+			fmt.Fprintf(out, "\r  %d of %d MB, %d%%   ", p.got.Load()>>20, all>>20, 100*p.got.Load()/all)
+		}
+	}
+	go func() {
+		defer close(done)
+		for t := time.NewTicker(time.Second); ; {
+			select {
+			case <-t.C:
+				line()
+			case <-stop:
+				t.Stop()
+				if line(); p.all.Load() > 0 {
+					fmt.Fprintln(out)
+				}
+				return
+			}
+		}
+	}()
+	return func() { close(stop); <-done }
 }
 
 func unpack(r io.Reader, dir string) error {
@@ -146,6 +180,7 @@ func Code(files fs.FS, out io.Writer, args ...string) error {
 		return err
 	}
 	c := exec.Command(code, append(args, "--install-extension", to, "--force")...)
+	c.Env = append(os.Environ(), "NODE_NO_WARNINGS=1")
 	c.Stdout, c.Stderr = out, out
 	return c.Run()
 }

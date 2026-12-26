@@ -1,0 +1,253 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"swoop/internal/setup"
+	"swoop/internal/voice"
+	"swoop/vscode"
+)
+
+// agent is a program on this computer whose models swoop can use.
+type agent struct {
+	name, command string
+	settings      map[string]string // what the settings file says to use it
+	plans         bool              // it can only plan, beside one that acts
+	signIn        string            // what the user does to sign in
+	signedIn      func(context.Context) bool
+	get           string // where it comes from
+}
+
+var agents = []agent{
+	{name: "Claude Code", command: "claude", signIn: "run: claude", get: "https://claude.com/claude-code",
+		settings: map[string]string{"executor": "claude-haiku-5-5", "planner": "claude-sonnet-5-6", "triage": "claude-haiku-5-5", "advisor": "claude-opus-5-6"},
+		signedIn: func(ctx context.Context) bool {
+			b, _ := exec.CommandContext(ctx, "claude", "auth", "status").Output()
+			var s struct{ LoggedIn bool }
+			return json.Unmarshal(b, &s) == nil && s.LoggedIn
+		}},
+	{name: "GitHub Copilot", command: "copilot", signIn: "run: copilot, then /login", get: "https://github.com/github/copilot-cli",
+		settings: map[string]string{"executor": "copilot", "planner": "copilot", "triage": "copilot", "advisor": "off"},
+		signedIn: func(ctx context.Context) bool {
+			if os.Getenv("COPILOT_GITHUB_TOKEN") != "" || exec.CommandContext(ctx, "gh", "auth", "token").Run() == nil {
+				return true
+			}
+			home, _ := os.UserHomeDir()
+			_, err := os.Stat(filepath.Join(home, ".copilot", "config.json"))
+			return err == nil
+		}},
+	{name: "Gemini, through Google's agy", command: "agy", signIn: "run: agy", plans: true,
+		settings: map[string]string{"planner": "gemini-helium-low"}},
+}
+
+type found struct {
+	agent
+	ready bool
+}
+
+// search finds the agents that are installed.
+func search() (out []found) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for _, a := range agents {
+		if _, err := exec.LookPath(a.command); err == nil {
+			out = append(out, found{a, a.signedIn == nil || a.signedIn(ctx)})
+		}
+	}
+	return out
+}
+
+// guide talks to the person in front of the terminal. Without one, every question gets
+// its default answer.
+type guide struct {
+	in  *bufio.Reader // nil: nobody is there
+	out io.Writer
+}
+
+func (g guide) say(format string, a ...any) { fmt.Fprintf(g.out, format+"\n", a...) }
+
+func (g guide) ask(question, preset string) string {
+	fmt.Fprintf(g.out, "  %s [%s] ", question, preset)
+	if g.in == nil {
+		fmt.Fprintln(g.out)
+		return preset
+	}
+	s, _ := g.in.ReadString('\n')
+	if s = strings.TrimSpace(s); s == "" {
+		return preset
+	}
+	return s
+}
+
+func (g guide) yes(question string, preset bool) bool {
+	shown := map[bool]string{true: "Y/n", false: "y/N"}[preset]
+	a := g.ask(question, shown)
+	return a == shown && preset || a != shown && strings.HasPrefix(strings.ToLower(a), "y")
+}
+
+// choose settles which agents do the work and returns the settings for it.
+func (g guide) choose(all []found) map[string]string {
+	var act, plan []found
+	for _, a := range all {
+		state := "ready"
+		if !a.ready {
+			state = "not signed in yet; " + a.signIn
+		}
+		g.say("  found %s (%s)", a.name, state)
+		if a.plans {
+			plan = append(plan, a)
+		} else {
+			act = append(act, a)
+		}
+	}
+	if len(act) == 0 {
+		g.say("  swoop needs one of these to act. Install one, sign in, and run swoop setup again:")
+		for _, a := range agents {
+			if !a.plans {
+				g.say("    %-15s %s", a.name, a.get)
+			}
+		}
+		return nil
+	}
+	n := 0
+	for i, a := range act { // the first that is ready
+		if a.ready {
+			n = i
+			break
+		}
+	}
+	if len(act) > 1 {
+		for i, a := range act {
+			g.say("    %d  %s", i+1, a.name)
+		}
+		if k, err := strconv.Atoi(g.ask("Which one should do the work?", strconv.Itoa(n+1))); err == nil && k >= 1 && k <= len(act) {
+			n = k - 1
+		}
+	}
+	set := map[string]string{}
+	for k, v := range act[n].settings {
+		set[k] = v
+	}
+	for _, a := range plan {
+		if g.yes("Let "+a.name+", do the planning? What is on your screen then goes to Google too.", false) {
+			for k, v := range a.settings {
+				set[k] = v
+			}
+		}
+	}
+	g.say("  using %s", act[n].name)
+	return set
+}
+
+// configure writes settings into the file and leaves the rest of it alone.
+func configure(path string, set map[string]string) error {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		b, err = []byte(starter), os.MkdirAll(filepath.Dir(path), 0o700)
+	}
+	if err != nil {
+		return err
+	}
+	s := string(b)
+	for _, k := range []string{"executor", "planner", "triage", "advisor"} {
+		v, ok := set[k]
+		if !ok {
+			continue
+		}
+		line := regexp.MustCompile(`(?m)^[ \t]*` + k + `[ \t]*=.*$`)
+		if line.MatchString(s) {
+			s = line.ReplaceAllLiteralString(s, k+" = "+v)
+		} else {
+			s = strings.TrimRight(s, "\n") + "\n" + k + " = " + v + "\n"
+		}
+	}
+	return os.WriteFile(path, []byte(s), 0o600)
+}
+
+// prepare is swoop setup: all of it, guided, or one part.
+func prepare(what string) error {
+	switch what {
+	case "voice":
+		return setup.Voice(voice.ModelDir(), os.Stdout)
+	case "vscode":
+		return setup.Code(vscode.Files, os.Stdout)
+	case "":
+		return onboard()
+	}
+	return fmt.Errorf("no setup for %q: say voice, vscode, or nothing for all", what)
+}
+
+func terminal(f *os.File) bool {
+	i, err := f.Stat()
+	return err == nil && i.Mode()&os.ModeCharDevice != 0
+}
+
+func onboard() error {
+	g := guide{out: os.Stdout}
+	if terminal(os.Stdin) {
+		g.in = bufio.NewReader(os.Stdin)
+	}
+	g.say("\n  swoop: talk to your computer, and it does the work.\n  It uses your real mouse and keyboard, and it makes mistakes: watch it work.\n")
+
+	g.say("1/4  Looking for agents on this computer")
+	set := g.choose(search())
+	path := configPath()
+	if set != nil {
+		_, err := os.Stat(path)
+		if err == nil && !g.yes("You have settings already. Change the models in them?", true) {
+			g.say("  left as they are")
+		} else if err := configure(path, set); err != nil {
+			return err
+		} else {
+			g.say("  settings: %s", path)
+		}
+	}
+
+	g.say("\n2/4  Speech models, so that your voice stays on this computer (about 1 GB)")
+	if err := setup.Voice(voice.ModelDir(), os.Stdout); err != nil {
+		return err
+	}
+
+	g.say("\n3/4  Coding by voice")
+	if _, err := exec.LookPath("code"); err != nil {
+		g.say("  VS Code was not found. Later: swoop setup vscode")
+	} else if g.yes("Add the swoop bridge to VS Code?", true) {
+		if err := setup.Code(vscode.Files, os.Stdout); err != nil {
+			g.say("  that did not work: %v", err)
+		}
+	}
+
+	g.say("\n4/4  Your microphone")
+	if g.in != nil {
+		if err := mics(""); err != nil {
+			g.say("  %v", err)
+		}
+	}
+
+	g.say("\nGood to know")
+	g.say("  Web pages: open brave://inspect/#remote-debugging (or chrome://, edge://) once and\n  switch it on. swoop then reads pages instead of looking at them.")
+	if runtime.GOOS == "linux" {
+		g.say("  Keys worth binding in Hyprland: swoop stop, swoop mute, swoop type.")
+	}
+	g.say("  Say \"stop\" or move the mouse to halt it.")
+	if set == nil {
+		g.say("\nAlmost there: install an agent (see above), then start it with: swoop\n")
+	} else {
+		g.say("\nReady. Start it with: swoop\n")
+	}
+	return nil
+}

@@ -23,7 +23,7 @@ What swoop gives up for being small and fast, and what does not work yet.
 ## Models
 
 - **agy** plans, but cannot act. It cannot see either, so Haiku describes the screen to it in words. In our tests it was as accurate as Sonnet, but slower. The screen's text and your recent requests go to Google, and `agy` keeps its conversations under `~/.gemini`. It runs in an empty folder with its commands, files, web and browser denied.
-- **Copilot** gets only swoop's own tools. In three live trials two went well, and one was refused by Copilot's service. swoop signs it in with your `gh` login when there is one.
+- **Copilot** gets only swoop's own tools. In three live trials two went well, and one was refused by Copilot's service.
 - **DeepSeek and OpenRouter** are only tested against a fake server so far.
 
 ## Linux
@@ -37,7 +37,3 @@ What swoop gives up for being small and fast, and what does not work yet.
 - It cannot tell a laptop's own screen from others, go to a desktop by number or see what is playing.
 - Windows does not let it touch programs that run as administrator.
 - The program is not signed, so SmartScreen asks first.
-
-## Experience
-
-- It has been used daily by one person, on one machine.

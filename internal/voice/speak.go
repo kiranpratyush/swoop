@@ -3,6 +3,7 @@ package voice
 import (
 	"encoding/binary"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -21,11 +22,19 @@ type Speaker struct {
 	until time.Time     // our voice may still be in the room until then
 }
 
-func LoadSpeaker() (*Speaker, error) {
-	dir := filepath.Join(ModelDir(), VoiceID)
+// LoadSpeaker loads the first of the Piper voices that is installed, or the usual one.
+func LoadSpeaker(voices ...string) (*Speaker, error) {
+	id := VoiceID
+	for _, v := range voices {
+		if _, err := os.Stat(filepath.Join(ModelDir(), v)); err == nil {
+			id = v
+			break
+		}
+	}
+	dir := filepath.Join(ModelDir(), id)
 	t := sherpa.NewOfflineTts(&sherpa.OfflineTtsConfig{Model: sherpa.OfflineTtsModelConfig{
 		Vits: sherpa.OfflineTtsVitsModelConfig{
-			Model:  filepath.Join(dir, "en_US-ljspeech-medium.onnx"),
+			Model:  filepath.Join(dir, strings.TrimPrefix(id, "vits-piper-")+".onnx"),
 			Tokens: filepath.Join(dir, "tokens.txt"), DataDir: filepath.Join(dir, "espeak-ng-data"),
 			NoiseScale: 0.667, NoiseScaleW: 0.8, LengthScale: 1,
 		},

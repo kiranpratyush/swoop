@@ -121,7 +121,7 @@ func TestSpeechRoundTrip(t *testing.T) {
 
 // The models take gigabytes, so the tests share them.
 var (
-	speaker    = sync.OnceValues(LoadSpeaker)
+	speaker    = sync.OnceValues(func() (*Speaker, error) { return LoadSpeaker(ClearID) })
 	recogniser = sync.OnceValues(func() (*Recognizer, error) { return LoadRecognizer(DefaultID) })
 	refiner    = sync.OnceValues(LoadRefiner)
 )

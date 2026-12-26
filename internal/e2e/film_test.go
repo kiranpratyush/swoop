@@ -19,6 +19,7 @@ import (
 
 	"swoop/internal/apps"
 	"swoop/internal/apps/code"
+	"swoop/internal/voice"
 )
 
 // film records a take of the demo: the real swoop, real models and real websites, in a browser
@@ -28,7 +29,7 @@ func film(t *testing.T, w *world, take string, longest time.Duration, args []str
 	out := os.Getenv("SWOOP_FILM")
 	os.MkdirAll(out, 0o700)
 	wav := filepath.Join(out, take+".wav")
-	recording(t, wav, parts...)
+	recordingBy(t, voice.VoiceID, wav, parts...)
 	camera := filepath.Join(out, "film")
 	if b, err := exec.Command("go", "build", "-o", camera, "./film").CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, b)
@@ -139,7 +140,7 @@ func TestFilmCode(t *testing.T) {
 	c.Close()
 	time.Sleep(4 * time.Second)
 	g := 1300 * time.Millisecond
-	film(t, w, "code", 150*time.Second, []string{"-planner", "off"}, "", 3*time.Second, "go to line ten", g, "for each name in names", g, "fmt dot print line", g, "quote hello", g, "comma name", g, "save the file", 4*time.Second)
+	film(t, w, "code", 150*time.Second, []string{"-planner", "off"}, "", 3*time.Second, "go to line ten", g, "for each name in names", g, "fmt dot print line name", g, "save the file", 4*time.Second)
 }
 
 // browse opens a page in a new browser, in which links from elsewhere open too.

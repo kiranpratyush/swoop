@@ -33,19 +33,17 @@ import (
 	"swoop/internal/platform/host"
 	"swoop/internal/proc"
 	"swoop/internal/screen"
-	"swoop/internal/setup"
 	"swoop/internal/speech"
 	"swoop/internal/ui"
 	"swoop/internal/voice"
-	"swoop/vscode"
 )
 
 const usage = `swoop: a low-latency computer-use agent
 
   swoop [flags]            listen and do what you say (you can type too)
   swoop [flags] "task"     run one task and exit
-  swoop setup              once: fetch the speech models and install the VS Code bridge
-                           (swoop setup voice, swoop setup vscode for one of them)
+  swoop setup              find your agents, fetch the speech models, set up VS Code
+                           and the microphone (swoop setup voice or vscode for one part)
   swoop stop               halt a running swoop (bind this to a key)
   swoop mute               turn its microphone off or on (bind this too)
   swoop type               open the line to type in, on the panel (and this)
@@ -134,6 +132,9 @@ func run() error {
 		return shot(dcfg, flag.Arg(1))
 	}
 	task := strings.Join(flag.Args(), " ")
+	if _, err := os.Stat(voice.ModelDir()); err != nil && task == "" && *speech && terminal(os.Stdin) {
+		return onboard() // the very first start; the settings it writes are read by the next
+	}
 
 	editor, web := code.New(), browser.New()
 	defer editor.Close()
@@ -968,20 +969,3 @@ func bench(cfg desktop.Config) error {
 }
 
 func ms(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
-
-// prepare fetches what is needed once.
-func prepare(what string) error {
-	var err error
-	if what == "" || what == "voice" {
-		err = setup.Voice(voice.ModelDir(), os.Stdout)
-	}
-	if what == "" || what == "vscode" {
-		if e := setup.Code(vscode.Files, os.Stdout); e != nil {
-			fmt.Println("Coding by voice is not set up:", e)
-			if what != "" {
-				err = e
-			}
-		}
-	}
-	return err
-}

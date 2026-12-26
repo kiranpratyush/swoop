@@ -39,7 +39,12 @@ func (s *safeBuffer) String() string {
 // recording renders lines of speech, each preceded by a pause, as a 16 kHz wav.
 func recording(t *testing.T, path string, parts ...any) {
 	t.Helper()
-	spk, err := voice.LoadSpeaker()
+	recordingBy(t, voice.ClearID, path, parts...)
+}
+
+func recordingBy(t *testing.T, who, path string, parts ...any) {
+	t.Helper()
+	spk, err := voice.LoadSpeaker(who)
 	if err != nil {
 		t.Skip(err)
 	}
