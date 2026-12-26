@@ -1,5 +1,5 @@
 # Tries the Windows platform on a real Windows desktop and builds swoop.exe. Everything
-# else is tested on Linux, on the developer's machine.
+# else is tested on Linux.
 name: windows
 on:
   workflow_dispatch:
@@ -31,7 +31,7 @@ jobs:
           cp "$(go list -m -f '{{.Dir}}' github.com/k2-fsa/sherpa-onnx-go-windows)"/lib/x86_64-pc-windows-gnu/*.dll out/
           for d in libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll; do f=$(which $d 2>/dev/null) && cp "$f" out/ || true; done
           mkdir out/licences && cp LICENSE THIRD_PARTY.md out/licences/
-          curl -fsSL -o out/licences/espeak-ng-GPL-3.0.txt https://www.gnu.org/licenses/gpl-3.0.txt
+          cp .github/licences/GPL-3.0.txt out/licences/espeak-ng-GPL-3.0.txt
           go list -deps -f '{{with .Module}}{{if .Dir}}{{.Path}} {{.Dir}}{{end}}{{end}}' . | sort -u | while read -r m d; do
             for f in "$(cygpath "$d")"/LICEN[CS]E* "$(cygpath "$d")"/NOTICE*; do [ -f "$f" ] && cp "$f" "out/licences/$(echo "$m" | tr / _)-$(basename "$f")" || true; done
           done
@@ -43,7 +43,9 @@ jobs:
         shell: bash
         run: |
           out/swoop.exe setup voice
-          PATH="$PWD/out:$PATH" go test ./internal/voice -count=1 -v
+          # Beside the libraries: Windows has an old onnxruntime.dll of its own, which wins otherwise.
+          go test -c -o out/voice.test.exe ./internal/voice && cd out && ./voice.test.exe -test.v; e=$?
+          rm voice.test.exe; exit $e
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with: { name: swoop-windows, path: out, retention-days: 14 }

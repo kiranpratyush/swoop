@@ -44,7 +44,7 @@ Windows 10 (2004) or newer, 64-bit. The easy way is the build that GitHub makes 
     .\swoop.exe setup       # once: speech models (1 GB), and the VS Code bridge
     .\swoop.exe
 
-To build it yourself you also need a C compiler on the `PATH`, such as [MinGW-w64](https://www.mingw-w64.org), and the DLLs of the speech library beside the program. The [workflow](.github/workflows/windows.yml) shows the four lines that do it.
+To build it yourself you also need a C compiler on the `PATH`, such as [MinGW-w64](https://www.mingw-w64.org), and the DLLs of the speech library in the same folder as the program (Windows has an older one of its own, which it would take otherwise). The [workflow](.github/workflows/windows.yml) shows the four lines that do it.
 
 ### Both
 
