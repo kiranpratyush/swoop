@@ -33,15 +33,19 @@ import (
 	"swoop/internal/platform/host"
 	"swoop/internal/proc"
 	"swoop/internal/screen"
+	"swoop/internal/setup"
 	"swoop/internal/speech"
 	"swoop/internal/ui"
 	"swoop/internal/voice"
+	"swoop/vscode"
 )
 
 const usage = `swoop: a low-latency computer-use agent
 
   swoop [flags]            listen and do what you say (you can type too)
   swoop [flags] "task"     run one task and exit
+  swoop setup              once: fetch the speech models and install the VS Code bridge
+                           (swoop setup voice, swoop setup vscode for one of them)
   swoop stop               halt a running swoop (bind this to a key)
   swoop mute               turn its microphone off or on (bind this too)
   swoop type               open the line to type in, on the panel (and this)
@@ -101,6 +105,8 @@ func run() error {
 
 	dcfg := desktop.Config{Output: *output, MaxLong: *size, Quality: *quality, Takeover: *takeover, DryRun: *dry}
 	switch flag.Arg(0) {
+	case "setup":
+		return prepare(flag.Arg(1))
 	case "stop":
 		return proc.Tell(proc.Stop)
 	case "mute":
@@ -346,7 +352,7 @@ func (s *session) listen(source string, pause, patience time.Duration, muted, sp
 		return err
 	}
 	if s.second == nil {
-		fmt.Fprintln(os.Stderr, "Run ./setup-voice.sh to add the second speech model: much better at code.")
+		fmt.Fprintln(os.Stderr, "Run swoop setup voice to add the second speech model: much better at code.")
 	}
 	s.lis = &voice.Listener{Rec: rec, EndSilence: pause, Patience: patience, Second: s.second}
 	s.lis.Keep = s.clips != nil
@@ -962,3 +968,20 @@ func bench(cfg desktop.Config) error {
 }
 
 func ms(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
+
+// prepare fetches what is needed once.
+func prepare(what string) error {
+	var err error
+	if what == "" || what == "voice" {
+		err = setup.Voice(voice.ModelDir(), os.Stdout)
+	}
+	if what == "" || what == "vscode" {
+		if e := setup.Code(vscode.Files, os.Stdout); e != nil {
+			fmt.Println("Coding by voice is not set up:", e)
+			if what != "" {
+				err = e
+			}
+		}
+	}
+	return err
+}

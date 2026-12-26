@@ -64,7 +64,7 @@ const stopKeywords = "▁ST O P\n▁S T O P\n▁CAN CE L"
 func LoadRecognizer(id string) (*Recognizer, error) {
 	dir := filepath.Join(ModelDir(), id)
 	if _, err := os.Stat(filepath.Join(dir, "tokens.txt")); err != nil {
-		return nil, fmt.Errorf("speech model not found in %s: run ./setup-voice.sh", dir)
+		return nil, fmt.Errorf("speech model not found in %s: run swoop setup voice", dir)
 	}
 	c := sherpa.OnlineRecognizerConfig{
 		FeatConfig: sherpa.FeatureConfig{SampleRate: rate, FeatureDim: 80},
@@ -86,7 +86,7 @@ func LoadRecognizer(id string) (*Recognizer, error) {
 	}
 	dir = filepath.Join(ModelDir(), StopID)
 	if _, err := os.Stat(filepath.Join(dir, "tokens.txt")); err != nil {
-		return nil, fmt.Errorf("stop-word model not found in %s: run ./setup-voice.sh", dir)
+		return nil, fmt.Errorf("stop-word model not found in %s: run swoop setup voice", dir)
 	}
 	k := spotter(2, 0.15)
 	if k == nil {

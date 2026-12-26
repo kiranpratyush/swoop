@@ -139,7 +139,7 @@ func (c *Code) pick(ctx context.Context) (string, *state, error) {
 		}
 	}
 	if best == nil {
-		return "", nil, errors.New("VS Code is not running with the swoop extension (./setup-vscode.sh)")
+		return "", nil, errors.New("VS Code is not running with the swoop extension (swoop setup vscode)")
 	}
 	return where, best, nil
 }

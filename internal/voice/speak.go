@@ -32,7 +32,7 @@ func LoadSpeaker() (*Speaker, error) {
 		NumThreads: 4, Provider: "cpu",
 	}, MaxNumSentences: 1})
 	if t == nil {
-		return nil, errors.New("could not load the voice: run ./setup-voice.sh")
+		return nil, errors.New("could not load the voice: run swoop setup voice")
 	}
 	return &Speaker{tts: t}, nil
 }

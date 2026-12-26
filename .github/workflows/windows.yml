@@ -3,8 +3,10 @@
 name: windows
 on:
   workflow_dispatch:
+  pull_request:
   push:
-    paths: ["internal/platform/windows/**", "**_windows.go", ".github/workflows/windows.yml"]
+    branches: [main, layers]
+    paths: ["internal/platform/windows/**", "internal/setup/**", "**_windows.go", ".github/workflows/windows.yml"]
 permissions:
   contents: read
 jobs:
@@ -19,7 +21,7 @@ jobs:
         run: go test ./internal/platform/... ./internal/proc -count=1 -v
       - name: The rest
         if: always()
-        run: go test ./internal/loop ./internal/sim ./internal/tool ./internal/model ./internal/desktop ./internal/screen ./internal/keys ./internal/ui ./internal/grammar ./internal/speech
+        run: go test ./internal/loop ./internal/sim ./internal/tool ./internal/model ./internal/desktop ./internal/screen ./internal/keys ./internal/ui ./internal/grammar ./internal/speech ./internal/setup
       - name: Build
         if: always()
         shell: bash
@@ -30,6 +32,12 @@ jobs:
           for d in libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll; do f=$(which $d 2>/dev/null) && cp "$f" out/ || true; done
           cd out && ./swoop.exe bench && ./swoop.exe shot see.jpg && ls -l && ./swoop.exe mics || true
           test -s see.jpg
+      - name: Speech
+        if: always()
+        shell: bash
+        run: |
+          out/swoop.exe setup voice
+          PATH="$PWD/out:$PATH" go test ./internal/voice -count=1 -v
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: swoop-windows, path: out, retention-days: 14 }
