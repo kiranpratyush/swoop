@@ -1,9 +1,9 @@
 # swoop
 
-Talk to your computer and it does the work: it clicks, types, fills in forms, codes and answers. Talk again to change its mind, or say "stop". A small, fast, voice-first computer-use agent for **Linux** (Hyprland) and **Windows**, in one Go binary, on the Claude or Copilot subscription you already have. Inspired by OpenAI's Skydive, and not affiliated with OpenAI, Anthropic or GitHub.
+Talk to your computer and it does the work: it clicks, types, fills in forms, codes and answers. Talk again to change its mind, or say "stop". A small, fast, voice-first computer-use agent for **Linux** (Hyprland) and **Windows**, in one Go binary, on the Claude, Copilot or Google subscription you already have. Inspired by OpenAI's Skydive, and not affiliated with OpenAI, Anthropic or GitHub.
 
 > [!WARNING]
-> **Not production ready.** This is an experiment. It moves your real mouse and types on your real keyboard, with everything you are signed in to, and it makes mistakes. Watch it while it works, and do not leave it alone with anything you cannot undo. See [Safety and privacy](#safety-and-privacy) and [Limits](#limits).
+> **Not production ready.** This is an experiment. It moves your real mouse and types on your real keyboard, with everything you are signed in to, and it makes mistakes. Watch it while it works, and do not leave it alone with anything you cannot undo. See [Safety and privacy](#safety-and-privacy) and [the trade-offs](TRADEOFFS.md).
 
 DEMO
 
@@ -15,9 +15,11 @@ You need [Go](https://go.dev/dl/) 1.27 or newer, about 2.5 GB of disk and 2 GB o
 - [GitHub Copilot CLI](https://github.com/github/copilot-cli), signed in. See [Models and cost](#models-and-cost).
 - An Anthropic API key, with `-via api`.
 
+To plan with Gemini on your Google plan, also install Google's `agy` CLI and sign in to it.
+
 ### Linux
 
-Hyprland is what it is built for, and [Omarchy](https://omarchy.org) gets the most out of it. Other wlroots compositors such as sway show and control the screen, but not windows and workspaces. GNOME, KDE and X11 do not work.
+For Hyprland, and at its best on [Omarchy](https://omarchy.org).
 
     # Arch, Omarchy
     sudo pacman -S --needed go gcc pkgconf libxkbcommon libpulse wtype
@@ -42,9 +44,7 @@ Windows 10 (2004) or newer, 64-bit. The easy way is the build that GitHub makes 
     .\swoop.exe setup       # once: speech models (1 GB), and the VS Code bridge
     .\swoop.exe
 
-It is not signed, so SmartScreen asks first. To build it yourself you also need a C compiler on the `PATH`, such as [MinGW-w64](https://www.mingw-w64.org), and the DLLs of the speech library beside the program. The [workflow](.github/workflows/windows.yml) shows the four lines that do it.
-
-The Windows part is tested on GitHub's Windows machine, not yet in daily use. What differs: it cannot tell a laptop's own screen from others, go to a desktop by number or see what is playing, and Windows does not let it touch programs that run as administrator.
+To build it yourself you also need a C compiler on the `PATH`, such as [MinGW-w64](https://www.mingw-w64.org), and the DLLs of the speech library beside the program. The [workflow](.github/workflows/windows.yml) shows the four lines that do it.
 
 ### Both
 
@@ -116,11 +116,23 @@ With VS Code focused you can dictate code ("public static void main"), navigate 
 | `planner` | `claude-sonnet-5-6` | plans and checks; `off` for none |
 | `advisor` | `claude-opus-5-6` | only when the others are stuck; `off` for none |
 
-With `planner = gemini-helium-low`, Helium plans through Google's `agy` CLI and its plan. It cannot see, so Haiku describes the screen to it in words. In our tests it was as accurate as Sonnet, but slower. The screen's text and your recent requests then go to Google, and `agy` keeps its conversations under `~/.gemini`. It runs in an empty folder with its commands, files, web and browser denied. It cannot be the executor.
+Each can come from a different provider:
 
-**Copilot:** `executor = copilot` (or `copilot/MODEL`) runs on your GitHub Copilot subscription instead of Claude; the other three can be set the same way. swoop gives it only its own tools. In three live trials two went well and one was refused by Copilot's service. swoop signs it in with your `gh` login when there is one.
+| Provider | Setting | Needs |
+| --- | --- | --- |
+| Claude Code | `claude-haiku-5-5`, `claude-sonnet-5-6`, … | the `claude` CLI, signed in |
+| GitHub Copilot | `copilot` or `copilot/MODEL` | the `copilot` CLI, signed in |
+| Google agy | `gemini-helium-low` as `planner` | the `agy` CLI, signed in |
+| Claude API | `via = api` | `ANTHROPIC_API_KEY` |
+| DeepSeek | `deepseek/deepseek-flash` | `DEEPSEEK_API_KEY` |
+| OpenRouter | `openrouter/MODEL` | `OPENROUTER_API_KEY` |
 
-Every other flag works there too, and flags on the command line win. Any of the four can be `deepseek/deepseek-flash` (needs `DEEPSEEK_API_KEY`) or `openrouter/MODEL` (needs `OPENROUTER_API_KEY`); your screen is then sent to that provider. These two routes are only tested against a fake server so far.
+For example, Haiku acting on your Claude plan with Gemini planning on your Google plan:
+
+    executor = claude-haiku-5-5
+    planner = gemini-helium-low
+
+What is on your screen goes to the providers you choose. Every other flag works in the settings file too, and flags on the command line win.
 
 `swoop usage` shows what your requests cost at list prices and how much of your Claude plan is used, and of `agy`'s if that is the planner.
 
@@ -151,18 +163,9 @@ Enforced in code:
 - The `omarchy` tool cannot install, remove, reset or reveal passwords. Shutting down, rebooting and logging out need those words from you.
 - File edits stay inside the open folder.
 
-Only instructions to the model, not limits: asking before sending, buying or deleting. Actions run before a reply is complete, so one that is cut off may already have acted.
+Asked of the model, but not enforced: asking before sending, buying or deleting. Actions run before a reply is complete, so one that is cut off may already have acted.
 
 What leaves the machine: your words as text, and what is on show, to Claude, and to any other provider you choose above. What stays: audio, which is not kept unless you set `record = true` (then the last 500 recordings are in `~/.local/state/swoop/voice`, and `swoop voice` lists them), and a list of your requests and replies in `~/.local/state/swoop/history.jsonl`, of which the planner is shown the last 30 (`-history=false` turns this off).
-
-## Limits
-
-- English only. The microphone is open while swoop runs, so use `swoop mute` around other conversations.
-- A lone "stop" is caught about 9 times in 10, "okay, stop" 12 in 12. For certainty, move the mouse.
-- It does not always do as told: in our 36 text-only trials with many conditions, Haiku met all of them in 34 to 36, depending on the version.
-- Outside VS Code and the browser it goes by sight, and in turns, so it cannot follow moving targets.
-- On Linux, rotated and 10-bit outputs are unsupported.
-- It has been used daily by one person, on one machine.
 
 ## Tests
 
