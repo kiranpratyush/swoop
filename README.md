@@ -1,11 +1,13 @@
 # swoop
 
-Talk to your computer and it does the work: it clicks, types, fills in forms, codes and answers. Talk again to change its mind, or say "stop". A small, fast, voice-first computer-use agent for **Linux** (Hyprland) and **Windows**, in one Go binary, on the Claude, Copilot or Google subscription you already have. Inspired by OpenAI's Skydive, and not affiliated with OpenAI, Anthropic or GitHub.
+Talk to your computer and it does the work: it clicks, types, fills in forms, codes and answers. Talk again to change its mind, or say "stop". A small, fast, voice-first computer-use agent for **Linux** (Hyprland) and **Windows**, in one Go binary, on the Claude or Copilot subscription you already have, with Gemini to plan through your Google plan if you like. Inspired by OpenAI's Skydive, and not affiliated with OpenAI, Anthropic or GitHub.
 
 > [!WARNING]
 > **Not production ready.** This is an experiment. It moves your real mouse and types on your real keyboard, with everything you are signed in to, and it makes mistakes. Watch it while it works, and do not leave it alone with anything you cannot undo. See [Safety and privacy](#safety-and-privacy) and [the trade-offs](TRADEOFFS.md).
 
-DEMO
+[![swoop shows a walking route seven seconds after being asked](docs/demo.webp)](https://github.com/kiranpratyush/swoop/releases/download/v0.1.0/swoop-demo.mp4)
+
+**[Watch the demo](https://github.com/kiranpratyush/swoop/releases/download/v0.1.0/swoop-demo.mp4)** (2:20, with sound), or [two swoops playing skribbl.io against each other](https://github.com/kiranpratyush/swoop/releases/download/v0.1.0/swoop-game.mp4).
 
 ## Install
 
