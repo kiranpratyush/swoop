@@ -43,6 +43,8 @@ type World interface {
 	Deeds() []string                        // the same, as bare action names
 	CheckTakeover() error                   // whether the user has taken the mouse
 	DryRun() bool
+	// Consult sets who answers when the hands ask for advice; nil for nobody.
+	Consult(func(ctx context.Context, question string) (string, error))
 }
 
 // Redirected wraps words spoken over work in progress.

@@ -425,12 +425,12 @@ func actTool(with []apps.App) map[string]any {
 	num := func(d string) map[string]any { return map[string]any{"type": "number", "description": d} }
 	names := []string{"left_click", "right_click", "middle_click", "double_click", "triple_click",
 		"left_click_drag", "mouse_move", "left_mouse_down", "left_mouse_up", "scroll", "type", "key", "hold_key", "wait", "zoom",
-		"focus_window", "launch_app", "open_url", "window", "workspace", "monitor", "omarchy"}
+		"focus_window", "launch_app", "open_url", "window", "workspace", "monitor", "omarchy", "ask_planner"}
 	props := map[string]any{
 		"coordinate":       point("[x, y] for clicks, mouse_move, scroll, and the end of a drag"),
 		"start_coordinate": point("[x, y] where a drag starts"),
 		"region":           point("[x0, y0, x1, y1] to zoom into"),
-		"text":             str("Text to type; key or combination such as Return or ctrl+s; or modifiers held during a click"),
+		"text":             str("Text to type; your question for ask_planner; key or combination such as Return or ctrl+s; or modifiers held during a click"),
 		"scroll_direction": map[string]any{"type": "string", "enum": []string{"up", "down", "left", "right"}},
 		"scroll_amount":    map[string]any{"type": "integer", "description": "Wheel notches"},
 		"duration":         num("Seconds, for wait and hold_key"),

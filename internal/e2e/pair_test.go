@@ -29,14 +29,14 @@ func paired(t *testing.T, plans []reply, replies ...reply) *world {
 
 // A plain command must cost nothing extra: no advice, no review, no waiting.
 func TestPlannerStaysOutOfSimpleJobs(t *testing.T) {
-	w := paired(t, []reply{{text: "SIMPLE", after: 200 * time.Millisecond}},
+	w := paired(t, []reply{{text: "SIMPLE", after: 1500 * time.Millisecond}},
 		reply{after: 100 * time.Millisecond, calls: []call{{name: "left_click", input: submit}}},
 		reply{text: "Clicked.", after: 300 * time.Millisecond})
-	out, turns := w.swoop("click submit")
+	out, turns := w.swoop("the submit button")
 	if len(w.asked) != 1 || !strings.Contains(out, "Clicked.") {
 		t.Errorf("planner asked %d times", len(w.asked))
 	}
-	if ttft := turns[0]["ttft_ms"]; ttft > 190 {
+	if ttft := turns[0]["ttft_ms"]; ttft > 800 {
 		t.Errorf("hands waited for the planner: %.0fms", ttft)
 	}
 }
@@ -84,11 +84,35 @@ func TestPlannerRescuesStuckHands(t *testing.T) {
 	}
 }
 
+// The most direct commands never reach the planner, but the hands can still turn to it.
+func TestPlainSkipsPlannerUnlessAsked(t *testing.T) {
+	w := paired(t, nil, reply{calls: []call{{name: "left_click", input: submit}}}, reply{text: "Clicked."})
+	if out, _ := w.swoop("click submit"); len(w.asked) != 0 || !strings.Contains(out, "\nClicked.\n") {
+		t.Errorf("planner asked %d times for a plain command", len(w.asked))
+	}
+}
+
+func TestHandsAskPlanner(t *testing.T) {
+	w := paired(t, []reply{{text: "Click Submit."}, {text: "DONE: Sent."}},
+		reply{calls: []call{{name: "ask_planner", input: `{"text":"Which button?"}`}}},
+		reply{calls: []call{{name: "left_click", input: submit}}}, reply{text: "ok"})
+	out, _ := w.swoop("press the button")
+	if len(w.asked) != 2 {
+		t.Fatalf("planner was asked %d times", len(w.asked))
+	}
+	if !strings.Contains(said(w.asked[0]), "Which button?") || !strings.HasPrefix(said(w.asked[1]), "REVIEW") {
+		t.Error("wrong questions")
+	}
+	if !strings.Contains(said(w.requests()[1]), "Click Submit.") || !strings.Contains(out, "\nSent.\n") {
+		t.Error("the advice or the final answer got lost")
+	}
+}
+
 // Without a planner (limit reached, offline) everything still works.
 func TestPlannerFailureIsHarmless(t *testing.T) {
 	w := paired(t, []reply{{text: ""}},
 		reply{calls: []call{{name: "left_click", input: submit}}}, reply{text: "Clicked."})
-	if out, _ := w.swoop("click submit"); !strings.Contains(out, "\nClicked.\n") {
+	if out, _ := w.swoop("the submit button"); !strings.Contains(out, "\nClicked.\n") {
 		t.Error("no reply")
 	}
 }

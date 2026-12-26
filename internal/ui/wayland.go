@@ -18,7 +18,7 @@ type wayland struct {
 }
 
 // Namespace identifies swoop's surfaces to the compositor.
-const Namespace = "swoop"
+const Namespace = "swoop-panel"
 
 func NewWayland() (Screen, error) {
 	c, err := wl.Connect() // its own connection: a drawing fault must not stop the agent
@@ -140,15 +140,17 @@ func (l *layer) remove() *layer {
 		c.Send(l.role, 7, nil)
 		c.Send(l.surface, 0, nil)
 		for i := range l.bufs {
-			l.bufs[i].free(c)
+			l.free(&l.bufs[i])
 		}
 	}
 	return nil
 }
 
-func (b *buffer) free(c *wl.Conn) {
+func (l *layer) free(b *buffer) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	if b.id != 0 {
-		c.Send(b.id, 0, nil)
+		l.own.c.Send(b.id, 0, nil)
 		syscall.Munmap(b.mem)
 		*b = buffer{}
 	}
@@ -211,16 +213,19 @@ func (l *layer) buffer(w, h int) (*buffer, error) {
 	if pick.w == w && pick.h == h {
 		return pick, nil
 	}
-	pick.free(c)
+	l.free(pick)
 	fd, mem, err := wl.Memfd(w * h * 4)
 	if err != nil {
 		return nil, err
 	}
 	pool := c.NewID(nil)
 	c.Send(c.Shm, 0, []int{fd}, pool, w*h*4)
-	id := c.NewID(func(*wl.Event) { // release
+	var id uint32
+	id = c.NewID(func(*wl.Event) { // release
 		l.mu.Lock()
-		pick.busy = false
+		if pick.id == id { // not a late word about the buffer it replaced
+			pick.busy = false
+		}
 		l.mu.Unlock()
 	})
 	c.Send(pool, 0, nil, id, 0, w, h, w*4, 0)

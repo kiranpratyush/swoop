@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -69,6 +70,13 @@ func (d *Desktop) LastView() loop.View {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.last
+}
+
+// Consult sets who answers ask_planner.
+func (d *Desktop) Consult(ask func(context.Context, string) (string, error)) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.consult = ask
 }
 
 func (d *Desktop) Viewed() <-chan struct{} { return d.viewed }

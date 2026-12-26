@@ -119,7 +119,7 @@ func liveApp(t *testing.T, script string) *world {
 	w := setupApp(t, script)
 	w.realHome()
 	// Tests must neither read nor add to what the user has asked for.
-	w.env = append(w.env, "XDG_STATE_HOME="+filepath.Dir(w.log))
+	w.env = append(w.env, "XDG_STATE_HOME="+filepath.Dir(w.log), "SWOOP_DEBUG="+os.Getenv("SWOOP_DEBUG"))
 	keep := w.env[:0]
 	for _, e := range w.env {
 		if !strings.HasPrefix(e, "ANTHROPIC_") {

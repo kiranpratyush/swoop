@@ -233,13 +233,17 @@ func (l *Listener) Listen(audio io.Reader, out func(Event)) error {
 		}
 
 		// The second model works through the pause that ends a sentence, so it adds no wait.
-		if l.Second != nil && second == nil && better == "" && quiet >= 160*time.Millisecond && len(all) > 0 && !echo {
+		if l.Second != nil && second == nil && better == "" && quiet >= 160*time.Millisecond && quiet-step < 160*time.Millisecond && len(all) > 0 && !echo {
 			second = make(chan string, 1)
 			go func(out chan<- string, samples []float32) { out <- l.Second.Hear(samples) }(second, slices.Clone(all))
 		}
 		ended := quiet >= l.EndSilence
 		if ended && second != nil {
-			better, second = <-second, nil
+			select {
+			case better = <-second:
+			case <-time.After(600 * time.Millisecond): // a busy machine: go with what there is
+			}
+			second = nil
 		}
 		if ended && quiet < l.EndSilence+600*time.Millisecond && unfinished(better) {
 			continue

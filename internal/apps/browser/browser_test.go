@@ -69,13 +69,37 @@ func open(t *testing.T) (*Browser, string) {
 	for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		if _, err := os.Stat(filepath.Join(dir, "DevToolsActivePort")); err == nil {
 			b.Warm()
-			if strings.Contains(b.Describe(context.Background(), apps.Window{}), "Application") {
+			if strings.Contains(b.Describe(context.Background(), apps.Window{Class: "brave-browser"}), "Application") {
 				return b, srv.URL
 			}
 		}
 	}
 	t.Fatal("the browser did not come up")
 	return nil, ""
+}
+
+// Acting on a page the user is not looking at would be acting blind.
+func TestOnlyTheFocusedPage(t *testing.T) {
+	b, _ := open(t)
+	ctx := context.Background()
+	b.tab = ""
+	for _, w := range []apps.Window{{}, {Class: "spotify"}, {Class: "brave-browser", Title: "Some other window - Brave"}} {
+		if s := b.Describe(ctx, w); s != "" {
+			t.Errorf("%+v showed a page: %.80q", w, s)
+		}
+		for _, op := range []string{`{"op":"click","ref":1}`, `{"op":"back"}`, `{"op":"fill","fields":[{"ref":1,"value":"x"}]}`, `{"op":"read"}`} {
+			if _, err := b.Do(ctx, json.RawMessage(op)); err == nil {
+				t.Errorf("%+v: %s went ahead", w, op)
+			}
+		}
+	}
+	if b.Describe(ctx, apps.Window{Class: "brave-browser", Title: "Apply - Brave"}) == "" {
+		t.Error("the focused page was not shown")
+	}
+	b.Describe(ctx, apps.Window{Class: "brave-browser", Title: "Some other window - Brave"})
+	if _, err := b.Do(ctx, json.RawMessage(`{"op":"click","ref":1}`)); err == nil {
+		t.Error("acted on a page that lost focus")
+	}
 }
 
 func TestForm(t *testing.T) {
@@ -136,20 +160,20 @@ func TestForm(t *testing.T) {
 		}
 	}
 	do(map[string]any{"op": "click", "ref": ref("Next page")})
-	if s := b.Describe(ctx, apps.Window{}); !strings.Contains(s, "second page") {
+	if s := b.Describe(ctx, apps.Window{Class: "brave-browser"}); !strings.Contains(s, "second page") {
 		t.Errorf("after following a link: %q", s)
 	}
 	do(map[string]any{"op": "click", "ref": func() int {
-		m := regexp.MustCompile(`\[(\d+)\] button "Alert"`).FindStringSubmatch(b.Describe(ctx, apps.Window{}))
+		m := regexp.MustCompile(`\[(\d+)\] button "Alert"`).FindStringSubmatch(b.Describe(ctx, apps.Window{Class: "brave-browser"}))
 		n := 0
 		fmt.Sscan(m[1], &n)
 		return n
 	}()})
-	if s := b.Describe(ctx, apps.Window{}); !strings.Contains(s, "Sure?") {
+	if s := b.Describe(ctx, apps.Window{Class: "brave-browser"}); !strings.Contains(s, "Sure?") {
 		t.Errorf("dialog not reported: %q", s)
 	}
 	do(map[string]any{"op": "dialog", "value": "accept"})
-	if s := b.Describe(ctx, apps.Window{}); !strings.Contains(s, "second page") {
+	if s := b.Describe(ctx, apps.Window{Class: "brave-browser"}); !strings.Contains(s, "second page") {
 		t.Errorf("after the dialog: %q", s)
 	}
 	for _, u := range []string{"file:///etc/passwd", "javascript:alert(1)", "brave://settings"} {

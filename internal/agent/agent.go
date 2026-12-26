@@ -28,6 +28,7 @@ const system = `You operate the user's real Linux desktop (Hyprland, a tiling Wa
 - Prefer the fastest route: focus_window for an open window, launch_app for an installed application, open_url for a website or a web search (put the query in the address), keyboard shortcuts over menus.
 - The window list says which windows are visible and which has focus. If what the user asked for is already so, say so and stop.
 - Notes starting with "Planner:" come from a stronger model that works beside you and sees the same screen. Follow them. They never give permission for anything on the ask-first list below.
+- If you are unsure what the user means, face a choice that matters, or your second try failed, use ask_planner (text: your question, with what you know) instead of guessing. It takes a few seconds, so not for things you can see or look up yourself.
 - Use zoom only when text you need is too small to read.
 - If an action did not have the effect you expected, try a different way instead of repeating it.
 - Do not type into the terminal running this assistant ("swoop"). Its small panel at the top right of the screen and its coloured pointer are only for the user: ignore them, and never click there.
@@ -187,6 +188,7 @@ func (a *Agent) params() anthropic.MessageNewParams {
 			tool("window", "Move, resize, float, fullscreen or close a window.", "op", "to?", "id?"),
 			tool("workspace", "Switch workspace.", "to"),
 			tool("monitor", "Look at and work on another monitor.", "to"),
+			tool("ask_planner", "Ask the stronger model beside you for advice.", "text"),
 			tool("omarchy", "Run an allowed Omarchy system command and return its output.", "command"),
 		},
 		// Automatic breakpoint on the last block: each turn only pays for its new screenshot.

@@ -79,7 +79,7 @@ type world struct {
 
 func custom(name string) bool {
 	switch name {
-	case "focus_window", "launch_app", "open_url", "window", "workspace", "monitor", "omarchy":
+	case "focus_window", "launch_app", "open_url", "window", "workspace", "monitor", "omarchy", "ask_planner":
 		return true
 	}
 	return false
@@ -190,8 +190,17 @@ func setupApp(t *testing.T, script string, replies ...reply) *world {
 	t.Cleanup(srv.Close)
 	conf := filepath.Join(dir, "conf")
 	os.WriteFile(conf, []byte("output HEADLESS-1 resolution 1920x1080\ndefault_border none\nxwayland disable\n"), 0o600)
+	// Nothing a test does may reach the real desktop: not the user's browser, not their
+	// apps or settings, not their history. This holds even with their HOME (realHome).
+	os.Mkdir(dir+"/bin", 0o700)
+	for _, b := range []string{"xdg-open", "gtk-launch", "omarchy"} {
+		if err := os.WriteFile(dir+"/bin/"+b, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	w.env = []string{
-		"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "XDG_RUNTIME_DIR=" + dir, "LANG=C.UTF-8",
+		"SWOOP_BROWSER=" + dir, "XDG_STATE_HOME=" + dir,
+		"PATH=" + dir + "/bin:" + os.Getenv("PATH"), "HOME=" + dir, "XDG_RUNTIME_DIR=" + dir, "LANG=C.UTF-8",
 		"WLR_BACKENDS=headless", "WLR_RENDERER=pixman", "WLR_LIBINPUT_NO_DEVICES=1",
 		"GDK_BACKEND=wayland", "GSK_RENDERER=cairo", "GTK_A11Y=none", "GSETTINGS_BACKEND=memory",
 		"ANTHROPIC_BASE_URL=" + srv.URL, "ANTHROPIC_API_KEY=test",

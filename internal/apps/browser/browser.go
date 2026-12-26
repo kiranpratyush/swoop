@@ -197,10 +197,11 @@ func (b *Browser) find(ctx context.Context, title string) error {
 		b.tab = match[0].ID
 		return nil
 	}
-	if len(match) == 0 {
-		match = ts
+	if len(match) == 0 { // another browser, or a title that is just changing
+		return errors.New("no tab matches the window title")
 	}
-	for _, t := range match { // the same title twice, or one that just changed: ask them
+	showing := ""
+	for _, t := range match { // the same title twice: ask them
 		s, err := b.session(ctx, t.ID)
 		if err != nil {
 			delete(b.sessions, t.ID)
@@ -208,11 +209,17 @@ func (b *Browser) find(ctx context.Context, title string) error {
 		}
 		var on bool
 		if b.eval(ctx, s, `document.visibilityState === "visible"`, &on) == nil && on {
-			b.tab = t.ID
-			return nil
+			if showing != "" {
+				return errors.New("cannot tell which of two tabs has focus")
+			}
+			showing = t.ID
 		}
 	}
-	return errors.New("cannot tell which tab is showing")
+	if showing == "" {
+		return errors.New("cannot tell which tab is showing")
+	}
+	b.tab = showing
+	return nil
 }
 
 type evaluated struct {
@@ -275,7 +282,7 @@ func (b *Browser) page(ctx context.Context, session, js string, out any) error {
 var isBrowser = regexp.MustCompile(`(?i)brave|chrom|edge`)
 
 func (b *Browser) Describe(ctx context.Context, w apps.Window) string {
-	if w != (apps.Window{}) && !isBrowser.MatchString(w.Class) {
+	if !isBrowser.MatchString(w.Class) { // also when the compositor cannot say what has focus
 		return ""
 	}
 	b.mu.Lock()
@@ -288,6 +295,7 @@ func (b *Browser) Describe(ctx context.Context, w apps.Window) string {
 	ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
 	if err := b.find(ctx, w.Title); err != nil {
+		b.tab = "" // a wrong guess would act on a page nobody is looking at
 		return ""
 	}
 	s, err := b.session(ctx, b.tab)
@@ -385,6 +393,10 @@ func (b *Browser) Do(ctx context.Context, raw json.RawMessage) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	if b.tab == "" {
+		// Nothing has been shown yet, so there is no page that could be meant.
+		if a.Op != "tabs" && a.Op != "tab" && a.Op != "new_tab" {
+			return "", errors.New("no page has been shown to you yet: give the browser focus first, or use op tab or new_tab")
+		}
 		if err := b.find(ctx, ""); err != nil {
 			return "", err
 		}

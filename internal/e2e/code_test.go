@@ -115,3 +115,33 @@ func TestCodeBridge(t *testing.T) {
 	must(map[string]any{"op": "confirm"})
 	w.until("the confirmed command", func() bool { return file("notes.txt") == "" })
 }
+
+// Dictated code, misheard the way it really is, has to come out as the code meant.
+func TestLiveDictation(t *testing.T) {
+	if os.Getenv("SWOOP_LIVE") == "" {
+		t.Skip("set SWOOP_LIVE=1 to run against the real Claude CLI")
+	}
+	w, proj := editor(t)
+	w.realHome()
+	keep := w.env[:0]
+	for _, e := range w.env {
+		if !strings.HasPrefix(e, "ANTHROPIC_") {
+			keep = append(keep, e)
+		}
+	}
+	w.env = append(keep, "XDG_STATE_HOME="+filepath.Dir(w.log), "SWOOP_FOCUS=code", "SWOOP_DEBUG="+os.Getenv("SWOOP_DEBUG"))
+	for _, say := range []string{
+		"open user service and go to line five. (The other recogniser heard: \"open use a service and go to line 5\")",
+		"public static with mainstream arcs (The other recogniser heard: \"public static void mainstream args\")",
+		"rename max retries to retry limit and save the file",
+	} {
+		w.swoop("-via", "claude", "-brain", "claude-opus-5-6", say)
+	}
+	b, _ := os.ReadFile(proj + "/src/UserService.java")
+	got := string(b)
+	for _, want := range []string{"public static void main(String[] args)", "retryLimit = 3"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q is missing from:\n%s", want, got)
+		}
+	}
+}

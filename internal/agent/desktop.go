@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -62,6 +63,8 @@ type Desktop struct {
 	turns  int
 	still  int
 	viewed chan struct{}
+
+	consult func(context.Context, string) (string, error)
 }
 
 func OpenDesktop(cfg DesktopConfig, with ...apps.App) (*Desktop, error) {
@@ -180,6 +183,9 @@ func (d *Desktop) finish(o *Observation, acted bool) {
 
 // Focused is the window with focus, or nothing where the compositor cannot say.
 func (d *Desktop) Focused() apps.Window {
+	if c := os.Getenv("SWOOP_FOCUS"); c != "" && d.hypr == nil { // for tests: other compositors do not say
+		return apps.Window{Class: c}
+	}
 	ws, err := d.hypr.Windows()
 	if err != nil || len(ws) == 0 || ws[0].Focus != 0 {
 		return apps.Window{}
@@ -420,7 +426,7 @@ func (d *Desktop) Do(ctx context.Context, name string, raw json.RawMessage) (Res
 		}
 		return Result{Text: text}, err
 	}
-	d.sight = true
+	d.sight = d.sight || name != "ask_planner"
 	if d.cfg.DryRun && name != "zoom" && name != "cursor_position" {
 		return Result{Text: "OK (dry run, not performed)"}, nil
 	}
@@ -438,6 +444,15 @@ func (d *Desktop) Do(ctx context.Context, name string, raw json.RawMessage) (Res
 		return ok, d.in.Click(c.btn, c.n, mods)
 	}
 	switch name {
+	case "ask_planner":
+		d.mu.Lock()
+		ask := d.consult
+		d.mu.Unlock()
+		if ask == nil {
+			return Result{}, errors.New("no planner is available; use your own judgement")
+		}
+		s, err := ask(ctx, a.Text)
+		return Result{Text: s}, err
 	case "screenshot":
 		return ok, nil // the caller attaches the image
 	case "mouse_move":

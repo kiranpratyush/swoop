@@ -24,7 +24,7 @@ For web pages, switch on remote debugging once at `brave://inspect/#remote-debug
                                                               \-> planner (Opus) thinks alongside
     side panel <- reply                 what changed, as text or a screenshot <- actions
 
-- **Two models, no waiting.** Haiku starts on every request immediately. Opus gets it at the same moment: for a plain command it steps aside in about a second; otherwise its plan rides along with Haiku's next look, and it checks the result before you get an answer.
+- **Two models, no waiting.** Haiku starts on every request immediately. Unmistakably direct commands ("open Spotify", "go to line 40") never reach Opus, which is most of the cost. Anything else goes to Opus at the same moment: if it is simple after all, Opus steps aside in about a second; otherwise its plan rides along with Haiku's next look, and it checks the result before you get an answer. Haiku can also ask Opus for advice mid-task, and Opus is called in when Haiku gets nowhere.
 - **Apps over pixels.** VS Code and the browser describe themselves in text and take exact commands, so no screenshot is sent. Windows, workspaces and monitors go through Hyprland's socket, and system settings through an allowlisted part of the `omarchy` command. Everything else is mouse, keyboard and screenshots.
 - **Speech stays local.** A streaming model shows words as you speak. A second one hears each sentence again, primed with the names in the open file or page. Where they disagree, Claude gets both versions.
 - **Fixed phrases skip the model**: "go to line forty two", "delete lines ten to fifteen", "undo", "save", "run it", "workspace three", "move this window to the other screen". See `internal/grammar`.
