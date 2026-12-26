@@ -38,4 +38,12 @@ test("never types into the terminal that swoop runs in", { skip: process.platfor
   win.activeTerminal = users; // any other is fine
   await ask({ op: "terminal", text: "id", own: [10, 20, 5] });
   assert.deepEqual(users.typed, ["id"]);
+  await ask({ op: "terminal", text: "ls >/dev/null", own: [] }); // loses nothing
+  assert.equal(users.typed.at(-1), "ls >/dev/null");
+  assert.match((await ask({ op: "terminal", text: "ls >/dev/null; rm x", own: [] })).text, /NOT run/);
+  assert.equal((await ask({ op: "confirm" })).text, "running");
+  assert.match((await ask({ op: "confirm" })).error, /nothing is waiting/);
+  await ask({ op: "terminal", text: "ls > notes.txt", own: [] });
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 6 * 60_000 });
+  assert.match((await ask({ op: "confirm" })).error, /nothing is waiting/);
 });
