@@ -40,6 +40,7 @@ type Seen struct {
 	Settle  time.Duration // how long it took to come to rest
 	Encode  time.Duration
 	Changed bool
+	Told    bool // the note has words from the planner or the user
 }
 
 // Env is a place where a model works.

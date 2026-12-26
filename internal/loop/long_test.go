@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -30,15 +31,26 @@ func (h *script) Run(_ context.Context, task string, _ <-chan string) (string, e
 }
 
 type watched struct {
+	mu    sync.Mutex
 	heard []string
 	waits [][2]time.Duration
 	turns int
 	block bool
 }
 
-func (*watched) Begin()                 {}
-func (w *watched) Overheard(s string)   { w.heard = append(w.heard, s) }
-func (w *watched) Unheard() []string    { l := w.heard; w.heard = nil; return l }
+func (*watched) Begin() {}
+func (w *watched) Overheard(s string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.heard = append(w.heard, s)
+}
+func (w *watched) Unheard() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	l := w.heard
+	w.heard = nil
+	return l
+}
 func (w *watched) Progress() (int, int) { return w.turns, 0 }
 func (w *watched) Watch(ctx context.Context, a, b time.Duration) (bool, error) {
 	w.waits = append(w.waits, [2]time.Duration{a, b})
@@ -241,4 +253,42 @@ func TestAsidesReachTheModels(t *testing.T) {
 	if !strings.Contains(h.heard[0], "close Spotify; next song") || strings.Contains(h.heard[1], "Spotify") {
 		t.Errorf("%q", h.heard)
 	}
+}
+
+// Words over work in progress do not break it off, unless they may call it off.
+func TestOnlyUrgentWordsInterrupt(t *testing.T) {
+	for _, x := range []struct {
+		says  string
+		turns int
+		stops bool
+		typed bool
+	}{{"mach es lieber blau", 3, true, true}, {"mach es lieber blau", 3, false, false}, {"you can search in Google also", 3, false, false}, {"the king", 3, false, false}, {"No, not that one", 3, true, false}, {"don't send it", 3, true, false}, {"and play some music", 0, true, false}} {
+		steer, w := make(chan string), &watched{turns: x.turns}
+		interrupted := false
+		h := during(func(inner <-chan string) {
+			steer <- x.says
+			select {
+			case <-inner:
+				interrupted = true
+			case <-time.After(20 * time.Millisecond):
+			}
+			w.Unheard() // a look came for it
+		})
+		l := keepAt(h, w)
+		if x.typed {
+			l.Typed(x.says)
+		}
+		if _, err := l.Run(context.Background(), "x", steer); err != nil || interrupted != x.stops {
+			t.Errorf("%q after %d turns: interrupted %v, %v", x.says, x.turns, interrupted, err)
+		}
+	}
+}
+
+type during func(inner <-chan string)
+
+func (during) Warm(context.Context) error { return nil }
+func (during) Close()                     {}
+func (f during) Run(_ context.Context, _ string, steer <-chan string) (string, error) {
+	f(steer)
+	return "ok", nil
 }

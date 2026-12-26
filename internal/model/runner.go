@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,6 +27,8 @@ type runner struct {
 	first  float64 // ms from start to the first finished action
 	failed bool
 	last   string // the action before
+	acts   int    // how many were carried out
+	final  string // the reply that came along with the actions
 	halt   error  // set when the whole run must stop, not just this batch
 }
 
@@ -37,6 +41,16 @@ func (r *runner) run(ctx context.Context, name string, input json.RawMessage) (t
 	}
 	if r.failed || ctx.Err() != nil {
 		return tool.Result{}, errHalted
+	}
+	r.final = "" // something follows it, so it was not final
+	if name == finish {
+		var a struct{ Text string }
+		if err := json.Unmarshal(input, &a); err != nil {
+			r.failed = true
+			return tool.Result{}, err
+		}
+		r.final = strings.TrimSpace(a.Text)
+		return tool.OK, nil
 	}
 	if r.last != "" {
 		r.env.Settle(ctx, r.last)
@@ -53,7 +67,25 @@ func (r *runner) run(ctx context.Context, name string, input json.RawMessage) (t
 		return tool.Result{}, err
 	}
 	r.last = name
+	r.acts++
 	return res, nil
+}
+
+// finish is an action that is none: the model's reply, given along with the last actions
+// of a request, so that the user need not wait for another turn just to read it.
+const finish = "finish"
+
+var finishTool = tool.New(finish, "Reply to the user and end, once the actions before it are carried out.", `
+- finish (text: your reply) may be the last action of a turn. The user then gets your reply as soon as the actions before it are through, without waiting for another turn of yours. Use it whenever these actions complete the request and you need not see the result: opening, closing, switching, playing, saving. Do not use it if the reply depends on what will be on the screen, if a part of the request is left, or if the actions may well miss. If one of them fails or nothing changes, you get another turn as usual.`,
+	func(context.Context, struct{ Text string }) (tool.Result, error) { return tool.OK, nil }, tool.Str("text", "finish: your reply to the user"))
+
+func toolsOf(env tool.Env) []tool.Tool { return append(slices.Clip(env.Tools()), finishTool) }
+
+// over returns the reply if the run can end here: all went well, the actions had an
+// effect, and nobody has said anything that the model does not know of yet.
+func (r *runner) over(seen *tool.Seen) (string, bool) {
+	ok := r.final != "" && !r.failed && !seen.Told && (seen.Changed || r.acts == 0)
+	return r.final, ok
 }
 
 // batch runs actions while they are still being streamed. The same list also arrives

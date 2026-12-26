@@ -248,7 +248,8 @@ func (d *Desktop) Observe(ctx context.Context, acted, look bool) (*tool.Seen, er
 
 func (d *Desktop) finish(o *tool.Seen, words string, acted bool) {
 	o.Note = d.told.News(words, d.system(), d.windows())
-	o.Note = d.Viewing(loop.View{JPEG: o.JPEG, Note: words + d.scene()}, acted, o.Changed) + o.Note
+	said := d.Viewing(loop.View{JPEG: o.JPEG, Note: words + d.scene()}, acted, o.Changed)
+	o.Note, o.Told = said+o.Note, said != ""
 }
 
 // Focused is the window with focus, or nothing where the platform cannot say.

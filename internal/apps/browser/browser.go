@@ -69,6 +69,24 @@ func (b *Browser) Close() {
 	}
 }
 
+// Switch is where the user allows the connection, in each browser under its own name.
+const Switch = "chrome://inspect/#remote-debugging (or brave://, edge://)"
+
+// Offered reports whether a browser on this computer has it switched on.
+func (b *Browser) Offered() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.alive() {
+		return true
+	}
+	for _, f := range portFiles() {
+		if _, err := address(f); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // Warm connects ahead of need, because the browser may ask the user first.
 func (b *Browser) Warm() {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -410,7 +428,7 @@ func (b *Browser) Do(ctx context.Context, raw json.RawMessage) (string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !b.alive() {
-		return "", errors.New("not connected to a browser: the user has to switch on remote debugging at brave://inspect/#remote-debugging and allow it; until then use open_url, mouse and keys")
+		return "", errors.New("not connected to a browser: the user has to switch on remote debugging at " + Switch + " and allow it. Until then use open_url, mouse and keys, and do not try browser again for this request")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()

@@ -18,6 +18,7 @@ type Diary struct {
 	mu      sync.Mutex
 	advice  string
 	heard   []string // what the user said meanwhile
+	added   []string // the same, since the request began
 	last    loop.View
 	log     []string
 	turns   int
@@ -71,7 +72,7 @@ func clip(s string, n int) string {
 func (j *Diary) Begin() {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	j.advice, j.log, j.script, j.turns, j.still = "", nil, nil, 0, 0
+	j.advice, j.log, j.script, j.turns, j.still, j.added = "", nil, nil, 0, 0, nil
 	j.spoilt = false
 	select {
 	case <-j.viewed:
@@ -132,7 +133,7 @@ func (j *Diary) Viewing(full loop.View, acted, changed bool) string {
 func (j *Diary) Overheard(s string) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	j.heard = append(j.heard, s)
+	j.heard, j.added = append(j.heard, s), append(j.added, s)
 }
 
 // Unheard takes back those that no look came for.
@@ -171,14 +172,18 @@ func (j *Diary) Progress() (turns, still int) {
 	return j.turns, j.still
 }
 
-// Journal is what was done, newest last.
+// Journal is what was done, newest last, and what the user said meanwhile.
 func (j *Diary) Journal() string {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if len(j.log) == 0 {
-		return "(no actions)"
+	s := "(no actions)"
+	if len(j.log) > 0 {
+		s = strings.Join(j.log[max(0, len(j.log)-25):], "\n")
 	}
-	return strings.Join(j.log[max(0, len(j.log)-25):], "\n")
+	if len(j.added) > 0 {
+		s += "\n(Meanwhile the user said, some of it perhaps misheard: " + strings.Join(j.added[max(0, len(j.added)-8):], " / ") + ")"
+	}
+	return s
 }
 
 // Deeds names the actions taken for the current instruction, without their contents.

@@ -116,6 +116,7 @@ type Long struct {
 
 	mu     sync.Mutex
 	asides []string
+	typed  string
 }
 
 // Stretches is how many the last job took.
@@ -130,6 +131,24 @@ func (l *Long) Aside(what string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.asides = keepLast(l.asides, clip(strings.Join(strings.Fields(what), " "), 100), 8)
+}
+
+// Typed announces that the words about to come were typed. Unlike what a microphone picks
+// up they are surely meant for the hands, in whatever language, so these hear them at once.
+func (l *Long) Typed(s string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.typed = s
+}
+
+func (l *Long) pressing(s string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if s == l.typed {
+		l.typed = ""
+		return true
+	}
+	return urgent.MatchString(s)
 }
 
 const asideMark = "\n(Since the last request, swoop itself did at once what the user asked for: "
@@ -294,8 +313,15 @@ func ago(d time.Duration) string {
 	return fmt.Sprintf("%.0f minutes", d.Minutes())
 }
 
+// urgent are words that may call off what the hands are about to do. They only decide how
+// soon the hands hear of it: anything else said over work in progress reaches them with
+// their next look, because breaking off costs the whole turn, and much of what a
+// microphone picks up was not meant for them.
+var urgent = regexp.MustCompile(`(?i)\b(no|nope|not|never|stop|wait|hold on|cancel|abort|quit|close|enough|wrong|instead|actually|rather|undo|forget|leave|change|changed|i (said|meant|mean)|(don|doesn|didn|isn|won)['’]?t)\b`)
+
 // stretch lets the hands work once, noting what the user says to them meanwhile. During a
-// job that goes on, that need not disturb them in the middle of a step.
+// job that goes on, that need not disturb them in the middle of a step, nor does it
+// otherwise once they are at work, unless it was typed or sounds urgent.
 func (l *Long) stretch(ctx context.Context, task string, steer <-chan string, goes bool) (reply string, heard []string, err error) {
 	type outcome struct {
 		reply string
@@ -318,7 +344,7 @@ func (l *Long) stretch(ctx context.Context, task string, steer <-chan string, go
 					continue
 				}
 				heard = append(heard, s)
-				if goes {
+				if turns, _ := l.World.Progress(); goes || turns > 0 && !l.pressing(s) {
 					l.World.Overheard(s)
 					continue
 				}

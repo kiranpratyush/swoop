@@ -48,6 +48,9 @@ type CLI struct {
 	recent  []string // the last requests and replies
 	carry   string   // what a fresh process has to be told of them
 
+	final   chan string   // gets the reply that came with the last actions
+	winding chan struct{} // closed once the CLI is through with a run that ended early; nil if none did
+
 	see sync.Mutex // one capture at a time
 }
 
@@ -145,6 +148,9 @@ func (c *CLI) once(parent context.Context, task string, steer <-chan string) (re
 	if err := c.Warm(parent); err != nil {
 		return "", "", err
 	}
+	if err := c.unwind(parent); err != nil {
+		return "", "", err
+	}
 	defer c.env.Leave()
 	c.env.Enter()
 	obs, err := c.observe(parent, false, false)
@@ -165,6 +171,8 @@ func (c *CLI) once(parent context.Context, task string, steer <-chan string) (re
 	}
 	c.ctx, c.stop, c.batches, c.last = ctx, stop, map[string]*batch{}, nil
 	c.asked, c.turn, c.ttft = time.Now(), 0, 0
+	final := make(chan string, 1)
+	c.final = final
 	c.mu.Unlock()
 	if err := proc.say(jpeg, texts...); err != nil {
 		c.kill()
@@ -182,6 +190,14 @@ func (c *CLI) once(parent context.Context, task string, steer <-chan string) (re
 	defer slow.Stop()
 	for {
 		select {
+		case reply := <-final:
+			if interrupted {
+				continue
+			}
+			c.finishAll()
+			c.wind(proc)
+			c.remember(task, reply)
+			return reply, "", nil
 		case <-slow.C:
 			c.mu.Lock()
 			waited, acting := time.Since(c.asked), c.acting
@@ -271,6 +287,79 @@ func (c *CLI) once(parent context.Context, task string, steer <-chan string) (re
 	}
 }
 
+// wind lets the CLI end a run whose reply the user has already. It has nothing left to do
+// but say so, and that must be read before it is given anything else.
+func (c *CLI) wind(p process) {
+	through := make(chan struct{})
+	c.mu.Lock()
+	c.winding = through
+	c.mu.Unlock()
+	go func() {
+		defer close(through)
+		for e := range p.stream() {
+			if e.err != nil {
+				c.discard(p)
+				return
+			}
+			if e.Type == "result" {
+				return
+			}
+			if u := e.Event.Usage; e.Event.Type == "message_delta" {
+				c.mu.Lock()
+				if c.proc == p {
+					c.usage = u
+				}
+				c.mu.Unlock()
+			}
+		}
+	}()
+}
+
+// unwind waits for that, but not for long: the user has asked for something new.
+func (c *CLI) unwind(ctx context.Context) error {
+	c.mu.Lock()
+	through, p := c.winding, c.proc
+	c.winding = nil
+	c.mu.Unlock()
+	if through == nil {
+		return nil
+	}
+	select {
+	case <-through:
+	default:
+		if p != nil {
+			p.interrupt()
+		}
+		select {
+		case <-through:
+		case <-time.After(3 * time.Second):
+			c.discard(p)
+		case <-ctx.Done():
+			c.discard(p) // it may still answer, and nobody would be reading
+			return context.Cause(ctx)
+		}
+	}
+	return c.Warm(ctx) // if it is gone
+}
+
+// discard ends a process, unless another has taken its place.
+func (c *CLI) discard(p process) {
+	c.mu.Lock()
+	mine := p != nil && c.proc == p
+	if mine {
+		c.proc, c.usage = nil, cliUsage{}
+		c.carry = c.earlier()
+	}
+	c.mu.Unlock()
+	if mine {
+		p.kill()
+	}
+}
+
+func (c *CLI) earlier() string {
+	return "Finished requests and your replies, only for when the new one refers to them:\n" + strings.Join(c.recent, "\n")
+}
+
 // tooLong is when a conversation is worth restarting: every turn sends all of it again,
 // old screenshots included, which costs time and money and ends in a slow compaction.
 const tooLong = 60_000
@@ -287,7 +376,7 @@ func (c *CLI) remember(task, reply string) {
 	}
 	old := c.proc
 	c.proc, c.usage = nil, cliUsage{}
-	c.carry = "Finished requests and your replies, only for when the new one refers to them:\n" + strings.Join(c.recent, "\n")
+	c.carry = c.earlier()
 	go old.kill()
 	go c.Warm(context.Background())
 }
@@ -362,7 +451,7 @@ func (c *CLI) serve(w http.ResponseWriter, r *http.Request) {
 	case "ping":
 		reply["result"] = map[string]any{}
 	case "tools/list":
-		reply["result"] = map[string]any{"tools": []any{actTool(c.env.Tools())}}
+		reply["result"] = map[string]any{"tools": []any{actTool(toolsOf(c.env))}}
 	case "tools/call":
 		id, _ := q.Params.Meta["claudecode/toolUseId"].(string)
 		if id == "" {
@@ -382,7 +471,7 @@ func (c *CLI) serve(w http.ResponseWriter, r *http.Request) {
 
 func (c *CLI) act(req context.Context, id string, actions []json.RawMessage) ([]any, error) {
 	c.mu.Lock()
-	ctx, stop := c.ctx, c.stop
+	ctx, stop, final := c.ctx, c.stop, c.final
 	if ctx == nil || ctx.Err() != nil {
 		c.mu.Unlock()
 		return nil, errors.New("no task is running")
@@ -459,6 +548,13 @@ func (c *CLI) act(req context.Context, id string, actions []json.RawMessage) ([]
 	c.mu.Unlock()
 	t.In, t.Cached, t.Out = u.In+u.Create+u.Read, u.Read, u.Out
 	c.cfg.report(t)
+	if reply, ok := b.r.over(obs); ok && len(actions) == done {
+		select {
+		case final <- reply:
+			return []any{map[string]any{"type": "text", "text": "All carried out, and the user has your reply. Nothing is left to do: say only OK."}}, nil
+		default:
+		}
+	}
 	return content, nil
 }
 
