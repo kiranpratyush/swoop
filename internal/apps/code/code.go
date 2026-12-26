@@ -16,6 +16,7 @@ import (
 
 	"swoop/internal/apps"
 	"swoop/internal/dirs"
+	"swoop/internal/proc"
 )
 
 type Code struct {
@@ -102,6 +103,9 @@ func (c *Code) call(ctx context.Context, sock string, req map[string]any) (*resp
 		deadline = time.Now().Add(8 * time.Second)
 	}
 	x.c.SetDeadline(deadline)
+	if req["op"] == "terminal" {
+		req["own"] = proc.Ancestry() // so that it does not type into the one we run in
+	}
 	b, _ := json.Marshal(req)
 	_, err := x.c.Write(append(b, '\n'))
 	var line []byte

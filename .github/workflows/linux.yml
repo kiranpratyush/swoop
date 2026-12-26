@@ -21,7 +21,7 @@ jobs:
         run: test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
       - run: go vet ./...
       - run: go test -race $(go list ./... | grep -v /e2e)
-      - run: node --test vscode/dictate.test.js
+      - run: node --test vscode/*.test.js
   desktop:
     runs-on: ubuntu-latest
     timeout-minutes: 20
