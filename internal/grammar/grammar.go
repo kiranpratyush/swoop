@@ -17,6 +17,7 @@ type Command struct {
 	Action string         // a desktop action, with its input
 	Input  map[string]any
 	Say    string
+	Again  bool // "more" repeats it
 }
 
 var units = map[string]int{"zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
@@ -72,7 +73,7 @@ var (
 var misheardUndo = regexp.MustCompile(`^(?:and|on|under|un|an) do( that| it|)$`)
 
 // lead is what people say before a command, or what the recogniser makes of "cursor".
-var lead = regexp.MustCompile(`^(?:(?:can|could|would|will) you|let us|let s|i want to|i want you to|claude|cursor|curser|just|and|then|so|uh|um|now|yeah|yes|no|alright|please|okay|ok|hey) `)
+var lead = regexp.MustCompile(`^(?:(?:can|could|would|will)(?: you| i| we)?|let us|let s|i want to|i want you to|claude|cursor|curser|just|and|then|so|uh|um|now|yeah|yes|no|alright|please|okay|ok|hey) `)
 
 func normal(s string) string {
 	if raw := strings.TrimSpace(split.ReplaceAllString(strings.ToLower(s), " ")); misheardUndo.MatchString(raw) {
@@ -111,7 +112,7 @@ var phrases = map[string]string{
 	"go to definition": "definition", "definition": "definition", "show definition": "definition", "go to implementation": "implementation", "find references": "references", "show references": "references",
 	"quick fix": "quick_fix", "fix this": "quick_fix", "organize imports": "organize_imports", "next problem": "next_problem", "next error": "next_problem", "show problems": "problems", "hover": "hover", "what is this": "hover",
 	"go back": "back", "go forward": "forward", "next tab": "next_tab", "previous tab": "previous_tab", "last tab": "previous_tab", "close tab": "close_tab", "close this tab": "close_tab", "close file": "close_tab", "close this file": "close_tab", "reopen tab": "reopen_tab", "new file": "new_file",
-	"split editor": "split", "split": "split", "other side": "other_group", "show files": "explorer", "file explorer": "explorer", "explorer": "explorer", "toggle sidebar": "sidebar", "hide sidebar": "sidebar", "close sidebar": "sidebar", "close file explorer": "sidebar", "hide file explorer": "sidebar", "minimize file explorer": "sidebar", "close explorer": "sidebar", "hide explorer": "sidebar", "open file explorer": "explorer", "open file explorers": "explorer", "open explorer": "explorer", "show explorer": "explorer", "source control": "source_control",
+	"split editor": "split", "split": "split", "other side": "other_group", "show files": "explorer", "file explorer": "explorer", "explorer": "explorer", "toggle sidebar": "sidebar", "open file explorer": "explorer", "open file explorers": "explorer", "open explorer": "explorer", "show explorer": "explorer", "source control": "source_control",
 	"terminal": "terminal", "show terminal": "terminal", "open terminal": "terminal", "open the terminal": "terminal", "hide terminal": "terminal", "back to editor": "focus_editor", "focus editor": "focus_editor",
 	"start of line": "line_start", "beginning of line": "line_start", "end of line": "line_end", "go to end of line": "line_end", "go to start of line": "line_start",
 	"top of file": "file_start", "go to top": "file_start", "go to the top": "file_start", "start of file": "file_start", "bottom of file": "file_end", "end of file": "file_end", "go to bottom": "file_end", "go to the bottom": "file_end", "go to the end": "file_end",
@@ -144,9 +145,17 @@ func tight(s string) string {
 // Whole reports that this is a complete command that nothing longer starts with, so it
 // can be acted on without waiting for more.
 func Whole(said string, editor bool) bool {
-	s := tight(normal(said))
-	return editor && loose[s] != "" && !open[s]
+	n := normal(said)
+	s := tight(n)
+	if editor && loose[s] != "" {
+		return !open[s]
+	}
+	return whole[n] || other.MatchString(n)
 }
+
+// whole are the desktop commands that nothing longer starts with.
+var whole = map[string]bool{"scroll down a bit": true, "scroll up a bit": true, "a bit more": true, "pause the music": true, "play the music": true, "resume the music": true, "next song": true, "previous song": true,
+	"skip this song": true, "next workspace": true, "previous workspace": true, "volume up": true, "volume down": true, "exit full screen": true, "maximize this": true, "maximize window": true}
 
 // open holds phrases that may still go on: "save" before "save all", "delete line" before "ten".
 var open = func() map[string]bool {
@@ -160,13 +169,21 @@ var open = func() map[string]bool {
 }()
 
 var (
-	gotoLine = regexp.MustCompile(`^(?:go to |goto |jump to )?line (?:number )?(\d+)$`)
+	gotoLine = regexp.MustCompile(`^(?:(?:go to |goto |jump to |cursor to )?line (?:number )?|go to |goto |jump to )(\d+)$`)
 	lines    = regexp.MustCompile(`^(select|delete|remove|copy|comment|comment out|uncomment) lines? (?:number )?(\d+)(?: (?:to|through|till|until) (?:line )?(\d+))?$`)
 	linesEnd = regexp.MustCompile(`^(lines? (?:number )?\d+(?: (?:to|through|till|until) (?:line )?\d+)?) (select|delete|remove|copy|comment|commented|uncomment)(?: (?:out|it|them|that))?$`)
 	motion   = regexp.MustCompile(`^(?:go |move |cursor )?(up|down|left|right)(?: (\d+))?(?: (lines?|words?|characters?))?$`)
 	space    = regexp.MustCompile(`^(?:go to |switch to )?workspace (\d+)$`)
 	press    = regexp.MustCompile(`^(?:press|hit) (enter|return|escape|tab|space|backspace|delete)$`)
-	other    = regexp.MustCompile(`^(?:move|send|throw) (?:this|it|this window|the window|window) to (?:the )?(?:other|next|second) (?:monitor|screen|display)$`)
+	// The explorer is also heard as "exposure" and "expander".
+	hide   = regexp.MustCompile(`^(?:close|hide|minimi[sz]e|collapse|shrink) (?:only )?(?:the |my )?(?:vs code (?:s )?)?(?:sidebar|side bar|(?:file )?(?:explorers?|exposure|expander)|file (?:tree|list))(?: (?:in|of) (?:the )?(?:vs code|editor))?$`)
+	scroll = regexp.MustCompile(`^(?:scroll|go|move|page)? ?(?:to )?(?:the )?(a bit |a little |little |further |more )?(up|down)(?: to)?(?: the)?( a bit| a little| a little bit| little| bit| more| a bit more| some more| further| a lot)?$`)
+	edge   = regexp.MustCompile(`^(?:scroll |go |scroll down |scroll up |go down |down |up |go up )?(?:all the way )?(?:to )?(?:the )?(?:very )?(top|bottom|end|start|beginning)(?: of (?:the )?page)?$`)
+	volume = regexp.MustCompile(`^(?:(?:set|put|turn|increase|decrease|reduce|raise|lower|change|bring|make) )?(?:down |up )?(?:the |my )?(?:system |laptop |omar\w*(?: key| c)? |computer )?(?:volume|sound)(?: up| down)?(?: to| at)? (\d+)(?: per ?cent| percent)?$`)
+	bright = regexp.MustCompile(`^(?:(?:set|put|turn|increase|decrease|reduce|raise|lower|change|make) )?(?:down |up )?(?:the |my )?(?:screen |laptop |display )?brightness(?: up| down)?(?: to| at)? (\d+)(?: per ?cent| percent)?$`)
+	louder = regexp.MustCompile(`^(increase|raise|turn up|decrease|reduce|lower|turn down) (?:the |my )?(?:system |laptop |omar\w*(?: key| c)? |computer )?(volume|sound|brightness)$`)
+	tune   = regexp.MustCompile(`^(?:press |click |hit |click on )?(play|pause|resume|next|previous|skip)(?: (?:it|the button|button|(?:the |this |my )?(?:music|song|track|spotify|playback)))?(?: now)?$`)
+	other  = regexp.MustCompile(`^(?:move|send|throw) (?:this|it|this window|the window|window) to (?:the )?(?:other|next|second) (?:monitor|screen|display)$`)
 )
 
 func action(name, say string, in map[string]any) (Command, bool) {
@@ -176,6 +193,11 @@ func action(name, say string, in map[string]any) (Command, bool) {
 	in["action"] = name
 	return Command{Action: name, Input: in, Say: say}, true
 }
+
+var more = regexp.MustCompile(`^(?:a (?:little |tiny )?bit more|a little more|little more|bit more|some more|more|once more|one more|one more time|again|do it again|do that again|same again|keep going|further|continue)$`)
+
+// More reports a wish to repeat what was just done.
+func More(said string) bool { return more.MatchString(normal(said)) }
 
 // Match finds the command for a whole utterance. editor says whether the code editor
 // has focus, which gives some phrases another meaning.
@@ -192,6 +214,9 @@ func Match(said string, editor bool) (Command, bool) {
 		}
 		if s == "run it" || s == "yes run it" {
 			return ed(s, map[string]any{"op": "confirm"})
+		}
+		if hide.MatchString(s) {
+			return ed(s, map[string]any{"op": "command", "name": "hide_sidebar"})
 		}
 		if m := gotoLine.FindStringSubmatch(s); m != nil && num(m[1]) > 0 {
 			return ed(s, map[string]any{"op": "goto", "line": num(m[1])})
@@ -222,28 +247,69 @@ func Match(said string, editor bool) (Command, bool) {
 			if strings.HasPrefix(m[3], "word") && (name == "left" || name == "right") {
 				name = "word_" + name
 			}
-			return ed(s, map[string]any{"op": "command", "name": name, "count": max(1, num(m[2]))})
+			c, ok := ed(s, map[string]any{"op": "command", "name": name, "count": max(1, num(m[2]))})
+			c.Again = true
+			return c, ok
 		}
 	}
+	again := func(name string, in map[string]any) (Command, bool) {
+		c, ok := action(name, s, in)
+		c.Again = true
+		return c, ok
+	}
+	if m := scroll.FindStringSubmatch(s); m != nil {
+		n := 6
+		switch strings.TrimSpace(m[1] + m[3]) {
+		case "a bit", "a little", "little", "a little bit", "bit":
+			n = 3
+		case "a lot":
+			n = 18
+		}
+		return again("scroll", map[string]any{"scroll_direction": m[2], "scroll_amount": n})
+	}
+	if m := edge.FindStringSubmatch(s); m != nil && strings.Contains(s, " ") {
+		to := "down"
+		if m[1] == "top" || m[1] == "start" || m[1] == "beginning" {
+			to = "up"
+		}
+		return action("scroll", s, map[string]any{"scroll_direction": to, "scroll_amount": 100})
+	}
+	if m := volume.FindStringSubmatch(s); m != nil && num(m[1]) <= 100 {
+		return action("omarchy", s, map[string]any{"command": "audio output volume " + m[1] + "%"})
+	}
+	if m := bright.FindStringSubmatch(s); m != nil && num(m[1]) <= 100 {
+		return action("omarchy", s, map[string]any{"command": "brightness display " + strconv.Itoa(max(1, num(m[1]))) + "%"})
+	}
+	if m := louder.FindStringSubmatch(s); m != nil {
+		up := m[1] == "increase" || m[1] == "raise" || m[1] == "turn up"
+		do := map[bool]string{true: "audio output volume raise", false: "audio output volume lower"}[up]
+		if m[2] == "brightness" {
+			do = map[bool]string{true: "brightness display +10%", false: "brightness display 10%-"}[up]
+		}
+		return again("omarchy", map[string]any{"command": do})
+	}
+	if m := tune.FindStringSubmatch(s); m != nil && (strings.Contains(s, " ") || m[1] == "play" || m[1] == "pause" || m[1] == "resume") {
+		op := m[1]
+		if op == "skip" {
+			op = "next"
+		}
+		return action("media", s, map[string]any{"op": op})
+	}
 	switch s {
-	case "scroll down", "page down":
-		return action("scroll", s, map[string]any{"scroll_direction": "down", "scroll_amount": 6})
-	case "scroll up", "page up":
-		return action("scroll", s, map[string]any{"scroll_direction": "up", "scroll_amount": 6})
 	case "next workspace":
 		return action("workspace", s, map[string]any{"to": "next"})
 	case "previous workspace":
 		return action("workspace", s, map[string]any{"to": "previous"})
 	case "volume up", "louder", "turn it up":
-		return action("omarchy", s, map[string]any{"command": "audio output volume raise"})
+		return again("omarchy", map[string]any{"command": "audio output volume raise"})
 	case "volume down", "quieter", "turn it down":
-		return action("omarchy", s, map[string]any{"command": "audio output volume lower"})
+		return again("omarchy", map[string]any{"command": "audio output volume lower"})
 	case "mute", "unmute", "mute the sound":
 		return action("omarchy", s, map[string]any{"command": "audio output volume mute-toggle"})
 	case "brightness up", "brighter":
-		return action("omarchy", s, map[string]any{"command": "brightness display +10%"})
+		return again("omarchy", map[string]any{"command": "brightness display +10%"})
 	case "brightness down", "dimmer":
-		return action("omarchy", s, map[string]any{"command": "brightness display 10%-"})
+		return again("omarchy", map[string]any{"command": "brightness display 10%-"})
 	case "full screen", "fullscreen", "make it full screen":
 		return action("window", s, map[string]any{"op": "fullscreen"})
 	case "maximize", "maximize window", "maximize this":

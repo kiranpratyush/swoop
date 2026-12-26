@@ -78,7 +78,7 @@ func TestGuessIsNotAnAnswer(t *testing.T) {
 	if err != nil || r != "The Prashanti." {
 		t.Error(r, err)
 	}
-	for s, want := range map[string]bool{"I haven\u2019t checked seats.": true, "Seats were not verified.": true, "It has not been confirmed yet": true, "Three trains are listed.": false, "The box is not ticked.": false} {
+	for s, want := range map[string]bool{"I haven\u2019t checked seats.": true, "Seats were not verified.": true, "It has not been confirmed yet": true, "Three trains are listed.": false, "The box is not ticked.": false, "Seat availability aren't shown, so I can check its details.": true, "Nothing has been submitted.": false} {
 		if unchecked.MatchString(s) != want {
 			t.Errorf("%q", s)
 		}

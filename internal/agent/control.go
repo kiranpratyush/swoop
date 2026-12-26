@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -104,7 +105,7 @@ func (d *Desktop) monitor(to string) (hypr.Monitor, error) {
 var directions = map[string]string{"left": "l", "right": "r", "up": "u", "down": "d"}
 
 // window manages one window; without an id, the focused one.
-func (d *Desktop) window(a args) (Result, error) {
+func (d *Desktop) window(ctx context.Context, a args) (Result, error) {
 	ok := Result{Text: "OK"}
 	ws, err := d.hypr.Windows()
 	if err != nil {
@@ -128,14 +129,21 @@ func (d *Desktop) window(a args) (Result, error) {
 	}
 	switch a.Op {
 	case "to_monitor":
-		m, err := d.monitor(a.To)
-		if err != nil {
-			return ok, err
+		m, found := d.Screen(a.To, *w)
+		if !found {
+			if m, err = d.monitor(a.To); err != nil {
+				return ok, err
+			}
 		}
-		if m.ID == w.Monitor {
+		if m.ID == w.Monitor && w.Workspace.Name != minimised {
 			return Result{Text: "It is already on " + m.Name + "."}, nil
 		}
-		return ok, do("move", fmt.Sprintf(`monitor = "%s"`, m.Name))
+		if err := do("move", fmt.Sprintf(`monitor = "%s"`, m.Name)); err != nil {
+			return ok, err
+		}
+		d.hypr.Focus(w.Address)
+		d.followFocus() // look where it went
+		return Result{Text: "Moved to " + m.Name + ", which is what you see now."}, nil
 	case "to_workspace":
 		n, err := strconv.Atoi(a.To)
 		if err != nil || n < 1 || n > 99 {
@@ -179,9 +187,34 @@ func (d *Desktop) window(a args) (Result, error) {
 	case "center":
 		return ok, do("center", "")
 	case "close":
-		return ok, do("close", "")
+		if err := do("close", ""); err != nil {
+			return ok, err
+		}
+		for range 14 {
+			if !d.exists(w.Address) {
+				return Result{Text: "Closed."}, nil
+			}
+			select {
+			case <-ctx.Done():
+				return ok, ctx.Err()
+			case <-time.After(60 * time.Millisecond):
+			}
+		}
+		d.hypr.Focus(w.Address) // it is asking something, and the user should see what
+		d.followFocus()
+		return Result{}, errors.New("the window is still open. Programs do that to ask something first, such as whether to save. It has focus now: look for a question in it, and tell the user; do not just try again")
+	case "minimize", "minimise":
+		if err := exec.CommandContext(ctx, "omarchy", "hyprland", "window", "minimize", w.Address).Run(); err != nil {
+			return Result{}, fmt.Errorf("minimising: %w", err)
+		}
+		return Result{Text: "Minimised. focus_window brings it back."}, nil
 	}
 	return ok, fmt.Errorf("unknown window op %q", a.Op)
+}
+
+func (d *Desktop) exists(address string) bool {
+	ws, err := d.hypr.Windows()
+	return err != nil || slices.ContainsFunc(ws, func(w hypr.Window) bool { return w.Address == address })
 }
 
 func (d *Desktop) monitors() []hypr.Monitor {
@@ -230,11 +263,11 @@ var omarchyAllowed = []string{
 	"bar position", "bar background", "battery status", "battery limit",
 	"bluetooth status", "bluetooth on", "bluetooth off", "bluetooth toggle", "bluetooth list", "bluetooth connect", "bluetooth disconnect",
 	"brightness display", "brightness keyboard",
-	"capture screenshot fullscreen", "clipboard",
+	"capture screenshot fullscreen", "capture screenrecording", "clipboard",
 	"device touchpad", "device touchscreen", "display text size", "dock position", "dock visibility", "dock pin", "dock unpin",
-	"font list", "font current", "font set",
+	"font list", "font current", "font set", "icons list", "icons current", "icons set",
 	"hyprland corners", "hyprland monitor internal", "hyprland monitor scaling", "hyprland monitor resolution", "hyprland monitor rotate",
-	"hyprland window gaps toggle", "hyprland window transparency", "hyprland window minimize", "hyprland window pop", "hyprland workspace layout",
+	"hyprland window gaps toggle", "hyprland window transparency", "hyprland window minimize", "hyprland window pop", "hyprland window tile", "hyprland workspace layout", "monitor state",
 	"menu toggle", "menu summon", "menu close", "menu keybindings", "menu clipboard", "menu emoji",
 	"network status", "network speedtest", "network wifi status", "network wifi on", "network wifi off", "network wifi toggle", "network wifi list",
 	"notification time", "notification weather", "notification battery",
@@ -244,6 +277,9 @@ var omarchyAllowed = []string{
 	"toggle animations", "toggle bar", "toggle fullscreen desktop", "toggle idle", "toggle nightlight", "toggle notification silencing", "toggle screensaver",
 	"version", "weather status",
 }
+
+// omarchyExact may run only without arguments, which for most would be a command line.
+var omarchyExact = []string{"launch about", "launch browser", "launch files", "launch manual", "launch spotify", "launch terminal", "launch signal"}
 
 // spokenFor names commands that end the session. The model's word is not enough for
 // these: the user must have said one of the words themselves.
@@ -278,6 +314,11 @@ func (d *Desktop) allowed(argv []string) error {
 		}
 		return fmt.Errorf("%q needs the user to ask for it in their own words", p)
 	}
+	for _, p := range omarchyExact {
+		if line == p {
+			return nil
+		}
+	}
 	for _, p := range omarchyAllowed {
 		if has(p) {
 			return nil
@@ -292,9 +333,16 @@ func (d *Desktop) omarchy(ctx context.Context, command string) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if err := d.allowed(argv); err != nil {
-		return Result{}, err
+	switch {
+	case argv[0] == "find" && len(argv) > 1:
+		return Result{Text: d.find(argv[1:])}, nil
+	case describes(argv):
+	default:
+		if err := d.allowed(argv); err != nil {
+			return Result{}, err
+		}
 	}
+	argv = exactVolume(argv)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	c := exec.CommandContext(ctx, "omarchy", argv...)
@@ -360,12 +408,15 @@ func (d *Desktop) ControlHint() string {
 		return s
 	}
 	s += `
-- window manages a window without the mouse. op is to_monitor (to: a monitor name, or "other"), to_workspace (to: number), swap (to: left/right/up/down), resize (to: WIDTHxHEIGHT), fullscreen, maximize, restore, float, tile, center or close. id defaults to the focused window. Only close a window if the user asked.
+- window manages a window without the mouse. op is to_monitor (to: a monitor name, or "other"), to_workspace (to: number), swap (to: left/right/up/down), resize (to: WIDTHxHEIGHT), fullscreen, maximize, restore, float, tile, center, minimize or close; to also takes "laptop" and "external". id defaults to the focused window. Only close a window if the user asked.
+- The System and window lines are read from the system itself just now: trust them over the screenshot, and over what was said earlier. The same app can have several windows; if it matters which one the user means, take the one that makes their sentence true (told to move it to the laptop, it is one that is not there yet) and mention the other.
+- media controls whatever is playing, without its window (op: play, pause, toggle, next, previous). Always prefer it to clicking a player's buttons.
 - workspace switches workspace (to: number, next, previous, back). monitor moves your view, pointer and focus to another monitor (to: its name, or "other"). Your screenshots show one monitor at a time.`
 	if _, err := exec.LookPath("omarchy"); err == nil {
 		s += `
-- omarchy runs a system command and returns its output; much faster than menus or settings windows. Allowed: ` + strings.Join(omarchyAllowed, "; ") + `.
-  Arguments: audio output volume raise|lower|mute-toggle|+N|-N; brightness display +N%|N%-|N%; theme set NAME (see theme list); powerprofiles set power-saver|balanced|performance; reminder MINUTES "text", reminder show|clear; toggle idle stay-awake|allow-idle; hyprland monitor scaling|resolution|rotate --monitor NAME VALUE; hyprland workspace layout toggle dwindle|floating|scrolling; display text size N.`
+- omarchy runs a system command and returns its output; much faster than menus or settings windows. Allowed: ` + strings.Join(append(slices.Clone(omarchyExact), omarchyAllowed...), "; ") + `.
+  find WORDS searches everything Omarchy can do, and COMMAND --help explains one; use them before saying that something is not possible.
+  Arguments: audio output volume N%|raise|lower|mute-toggle; brightness display +N%|N%-|N%; theme set NAME (see theme list); powerprofiles set power-saver|balanced|performance; reminder MINUTES "text", reminder show|clear; toggle idle stay-awake|allow-idle; hyprland monitor scaling|resolution|rotate --monitor NAME VALUE; hyprland workspace layout toggle dwindle|floating|scrolling; display text size N.`
 	}
 	return s
 }

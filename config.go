@@ -29,11 +29,18 @@ executor = claude-haiku-5-5
 # claude-haiku-5-5 is far cheaper but misses more; off is cheapest.
 planner = claude-sonnet-5-6
 
+# gemini-helium-low goes through Google's agy CLI and its plan. It cannot see, so the
+# executor writes down for it what is on the screen.
+
 # Decides whether the planner is needed at all. off: always ask the planner.
 triage = claude-haiku-5-5
 
 # Asked only when the other two are stuck.
 advisor = claude-opus-5-6
+
+# true keeps recordings of what you say in ~/.local/state/swoop/voice, on this machine
+# only: the last 500. They show which words are misheard. "swoop voice" lists them.
+record = false
 
 # DeepSeek, for any of these, needs DEEPSEEK_API_KEY in the environment. Your screen
 # is then sent to DeepSeek.

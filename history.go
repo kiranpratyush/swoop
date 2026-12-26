@@ -16,6 +16,7 @@ import (
 type entry struct {
 	At      time.Time `json:"at"`
 	Said    string    `json:"said"`
+	Alt     string    `json:"alt,omitempty"` // what the other recogniser heard first, if it differs
 	Reply   string    `json:"reply,omitempty"`
 	Outcome string    `json:"outcome"` // done, stopped or an error
 	Seconds float64   `json:"seconds"`

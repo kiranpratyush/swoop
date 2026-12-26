@@ -13,6 +13,10 @@ import (
 	sherpa "github.com/k2-fsa/sherpa-onnx-go-linux"
 )
 
+// hintScore is how strongly the expected names are favoured. At 1.5, noise turned into
+// "Spotify" and "delete this function" into "default dysfunction"; see TestHints.
+const hintScore = 0.8
+
 const RefineID = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
 
 // Refiner hears a finished sentence again, whole. Unlike the streaming model it has the
@@ -54,7 +58,7 @@ func (f *Refiner) load(words []string) (*sherpa.OfflineRecognizer, error) {
 			Tokens: filepath.Join(f.dir, "tokens.txt"), ModelType: "nemo_transducer", NumThreads: 4, Provider: "cpu",
 			ModelingUnit: "bpe", BpeVocab: filepath.Join(f.dir, "bpe.vocab"),
 		},
-		DecodingMethod: "modified_beam_search", MaxActivePaths: 4, HotwordsScore: 1.5,
+		DecodingMethod: "modified_beam_search", MaxActivePaths: 4, HotwordsScore: hintScore,
 	}
 	h, err := os.CreateTemp(os.Getenv("XDG_RUNTIME_DIR"), "swoop-words-")
 	if err != nil {
@@ -201,7 +205,7 @@ var beforeLine = map[string]bool{"to": true, "at": true, "from": true, "select":
 var dangling = func() map[string]bool {
 	m := map[string]bool{}
 	for _, w := range strings.Fields("the a an to and or with called named of in for if is equals equal dot public private protected static void return returns then from by at line lines " +
-		"class function method int string new import into that plus less greater than not while let const var def takes taking which where as on also") {
+		"class function method int string new import into that plus less greater than not while let const var def takes taking which where as on also my your our its their another other") {
 		m[w] = true
 	}
 	return m

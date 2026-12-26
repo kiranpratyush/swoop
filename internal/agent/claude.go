@@ -462,7 +462,7 @@ func actTool(with []apps.App) map[string]any {
 	num := func(d string) map[string]any { return map[string]any{"type": "number", "description": d} }
 	names := []string{"left_click", "right_click", "middle_click", "double_click", "triple_click",
 		"left_click_drag", "mouse_move", "left_mouse_down", "left_mouse_up", "scroll", "type", "key", "hold_key", "wait", "zoom",
-		"focus_window", "launch_app", "open_url", "window", "workspace", "monitor", "omarchy", "ask_planner"}
+		"focus_window", "launch_app", "open_url", "window", "workspace", "monitor", "media", "omarchy", "ask_planner"}
 	props := map[string]any{
 		"coordinate":       point("[x, y] for clicks, mouse_move, scroll, and the end of a drag"),
 		"start_coordinate": point("[x, y] where a drag starts"),
@@ -475,7 +475,7 @@ func actTool(with []apps.App) map[string]any {
 		"id":               str("focus_window, window: id from the window list"),
 		"name":             str("launch_app: name from the list of installed apps"),
 		"url":              str("open_url: full https address, opened in the default browser"),
-		"op":               str("window: what to do"),
+		"op":               str("window, media: what to do"),
 		"to":               str("window, workspace, monitor: the target"),
 		"command":          str("omarchy: the command and its arguments"),
 	}

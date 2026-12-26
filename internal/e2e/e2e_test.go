@@ -82,7 +82,7 @@ type world struct {
 
 func custom(name string) bool {
 	switch name {
-	case "focus_window", "launch_app", "open_url", "window", "workspace", "monitor", "omarchy", "ask_planner":
+	case "focus_window", "launch_app", "open_url", "window", "workspace", "monitor", "media", "omarchy", "ask_planner":
 		return true
 	}
 	return false
@@ -251,7 +251,11 @@ func (w *world) start(name string, args ...string) {
 
 func (w *world) until(what string, ok func() bool) {
 	w.t.Helper()
-	for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+	limit := 15 * time.Second
+	if os.Getenv("SWOOP_LIVE") != "" { // real models can be slow without being wrong
+		limit = 45 * time.Second
+	}
+	for end := time.Now().Add(limit); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 		if ok() {
 			return
 		}

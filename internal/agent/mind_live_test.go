@@ -69,7 +69,11 @@ func mindOf(t *testing.T, model, prompt string) loop.Mind {
 	case strings.HasPrefix(model, "opencode/"):
 		return newOpenMind(t, model, prompt)
 	case strings.HasPrefix(model, "gemini"):
-		return newAgyMind(t, model, prompt)
+		m, err := NewAgyMind(model, prompt)
+		if err != nil {
+			t.Skip(err)
+		}
+		return m
 	}
 	m, err := NewCLIMind(model, "", prompt)
 	if err != nil {
@@ -177,8 +181,6 @@ func TestLiveMinds(t *testing.T) {
 				price = fmt.Sprintf("$%.4f per decision", float64(m.cost.Load())/1e6/n)
 			case *openMind:
 				price = fmt.Sprintf("tokens per decision: %.0f in, %.0f of them cached, %.0f out", float64(m.in)/n, float64(m.cached)/n, float64(m.out)/n)
-			case *agyMind:
-				price = fmt.Sprintf("tokens per decision: %.0f in, %.0f of them cached, %.0f out", float64(m.tokens[0])/n, float64(m.tokens[1])/n, float64(m.tokens[2])/n)
 			}
 			t.Logf("%s: %d of %d right, mean %.2fs, slowest %.1fs, %s\n%s", model, right, len(decisions), total.Seconds()/(n-1), slowest.Seconds(), price, b.String())
 			if right < len(decisions)*3/4 {

@@ -30,11 +30,12 @@ For web pages, switch on remote debugging once at `brave://inspect/#remote-debug
   3. Haiku alone, for direct commands. It can ask for advice while it works;
   4. Haiku, with a second Haiku that decides alongside whether the planner is needed. For most requests it is not, which makes them about three times cheaper;
   5. Haiku with Sonnet beside it, for what needs judgement. Haiku starts at once and never waits. Sonnet either steps aside, gives a one-line hint, answers outright (which cancels Haiku), or plans the work and checks the result;
-  6. Opus, only when no progress is being made or a result was sent back twice.
+  6. Opus, only when the planner's own advice did not help or a result was sent back twice.
 - **Filler is ignored.** "Okay" and "wow" neither start work nor interrupt it, unless swoop just asked a question.
-- **Apps over pixels.** VS Code and the browser describe themselves in text and take exact commands, so no screenshot is sent. Windows, workspaces and monitors go through Hyprland's socket, and system settings through an allowlisted part of the `omarchy` command. Everything else is mouse, keyboard and screenshots.
+- **Apps over pixels.** VS Code and the browser describe themselves in text and take exact commands, so no screenshot is sent. Windows, workspaces and monitors go through Hyprland's socket, media players through MPRIS, and system settings through an allowlisted part of the `omarchy` command, which the models can search. They are also told the time, volume, brightness, battery, theme, what is playing, and which windows are minimised, hidden or on another workspace. Everything else is mouse, keyboard and screenshots.
 - **Speech stays local.** A streaming model shows words as you speak. A second one hears each sentence again, primed with the names in the open file or page. Where they disagree, Claude gets both versions.
-- **Fixed phrases skip the model**: "go to line forty two", "delete lines ten to fifteen", "undo", "save", "run it", "workspace three", "move this window to the other screen". See `internal/grammar`.
+- **Fixed phrases skip the model**: "go to line forty two", "delete lines ten to fifteen", "undo", "save", "run it", "workspace three", "move Spotify to the laptop screen", "close the terminal", "volume to forty", "next song", "scroll down" and then "more". See `internal/grammar`.
+- **Unfinished sentences get more time.** After "open my" it waits almost a second longer for the rest.
 
 ## Coding by voice
 
@@ -64,9 +65,11 @@ With VS Code focused you can dictate code ("public static void main"), navigate 
 | `planner` | `claude-sonnet-5-6` | plans and checks; `off` for none |
 | `advisor` | `claude-opus-5-6` | only when the others are stuck; `off` for none |
 
+With `planner = gemini-helium-low`, Helium plans through Google's `agy` CLI and its plan. It cannot see, so Haiku describes the screen to it in words. In our tests it was as accurate as Sonnet, but slower. The screen's text and your recent requests then go to Google, and `agy` keeps its conversations under `~/.gemini`. It runs in an empty folder with its commands, files, web and browser denied. It cannot be the executor.
+
 Every other flag works there too, and flags on the command line win. Any of the four can be `deepseek/deepseek-flash` (needs `DEEPSEEK_API_KEY`) or `openrouter/MODEL` (needs `OPENROUTER_API_KEY`); your screen is then sent to that provider. These two routes are only tested against a fake server so far.
 
-`./swoop usage` shows what your requests cost at list prices and how much of your Claude plan is used.
+`./swoop usage` shows what your requests cost at list prices and how much of your Claude plan is used, and of `agy`'s if that is the planner.
 
 To compare models: `SWOOP_LIVE=1 SWOOP_MINDS="claude-haiku-5-5 claude-sonnet-5-6" go test ./internal/agent -run 'LiveMinds|LiveAim|LiveChoose' -v`. `opencode/MODEL` goes through the OpenCode CLI, `gemini…` through agy, and `jev` (LiveChoose only) needs `TYPESAFE_API_KEY`.
 
@@ -96,7 +99,7 @@ Enforced in code:
 
 Only instructions to the model, not limits: asking before sending, buying or deleting. Actions run before a reply is complete, so one that is cut off may already have acted.
 
-What leaves the machine: your words as text, and what is on show, to Claude. What stays: audio, and a list of your requests and replies in `~/.local/state/swoop/history.jsonl`, of which the planner is shown the last 30 (`-history=false` turns this off).
+What leaves the machine: your words as text, and what is on show, to Claude, and to any other provider you choose above. What stays: audio, which is not kept unless you set `record = true` (then the last 500 recordings are in `~/.local/state/swoop/voice`, and `swoop voice` lists them), and a list of your requests and replies in `~/.local/state/swoop/history.jsonl`, of which the planner is shown the last 30 (`-history=false` turns this off).
 
 ## Limits
 

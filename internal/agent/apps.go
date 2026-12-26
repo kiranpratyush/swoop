@@ -154,12 +154,8 @@ func (d *Desktop) Called(name string) (window, app string) {
 	if want == "" {
 		return "", ""
 	}
-	if ws, err := d.hypr.Windows(); err == nil {
-		for _, w := range ws { // most recently used first
-			if bare(w.Class) == want {
-				return w.Address, ""
-			}
-		}
+	if ws := d.Open(name); len(ws) > 0 {
+		return ws[0].Address, ""
 	}
 	for _, a := range installed() {
 		if bare(a.id) == want || bare(a.name) == want {

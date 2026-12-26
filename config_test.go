@@ -19,6 +19,7 @@ func TestConfig(t *testing.T) {
 		f.String("planner", "", "")
 		f.String("advisor", "", "")
 		f.String("triage", "", "")
+		f.Bool("record", false, "")
 		return f, m, f.Bool("panel", true, "")
 	}
 	path := filepath.Join(t.TempDir(), "swoop", "config")

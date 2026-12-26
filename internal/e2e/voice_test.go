@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -128,6 +129,12 @@ func liveApp(t *testing.T, script string) *world {
 		}
 	}
 	w.env = keep
+	if agy, err := exec.LookPath("agy"); err == nil { // it alone may use the session's keyring, to sign in
+		sh := fmt.Sprintf("#!/bin/sh\nXDG_RUNTIME_DIR='%s' DBUS_SESSION_BUS_ADDRESS='%s' exec '%s' \"$@\"\n", os.Getenv("XDG_RUNTIME_DIR"), os.Getenv("DBUS_SESSION_BUS_ADDRESS"), agy)
+		if err := os.WriteFile(filepath.Dir(w.log)+"/bin/agy", []byte(sh), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	t.Cleanup(func() { t.Logf("cost:\n%s", w.usage()) })
 	return w
 }
@@ -155,7 +162,7 @@ func TestLiveMeter(t *testing.T) {
 	for _, planner := range strings.Fields(cmp.Or(os.Getenv("SWOOP_PLANNERS"), "claude-sonnet-5-6 claude-haiku-5-5 off")) {
 		t.Run(planner, func(t *testing.T) {
 			w := live(t)
-			out, in := w.session("-via", "claude", "-voice=false", "-planner", planner)
+			out, in := w.session("-via", "claude", "-voice=false", "-planner", planner, "-advisor", cmp.Or(os.Getenv("SWOOP_ADVISOR"), "claude-opus-5-6"))
 			for i, a := range asks {
 				io.WriteString(in, a+"\n")
 				w.until("the reply to "+a, func() bool { return strings.Count(out.String(), "  done in") > i })

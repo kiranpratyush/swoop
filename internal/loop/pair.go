@@ -42,7 +42,7 @@ Rules:
 - Do not guess facts. If the screen does not show something the answer depends on, have the hands look it up.
 - What the user sees is a small popup: at most 35 words, plain text, no markdown. Lead with the answer or result and the facts that matter, say what you could not confirm, and add one useful next step only if there is an obvious one.
 - In VS Code and in web pages the hands work through the program itself, by line number, symbol name and form field. Say what to achieve there, never which keys to press.
-- The hands can open URLs, launch and focus apps, click, type, scroll and press keys; move, resize, float, fullscreen and close windows across monitors and workspaces; and run Omarchy commands for volume, brightness, theme, network, power profile, reminders and the like. The screenshot shows one monitor; they can look at another.`
+- The hands can open URLs, launch and focus apps, click, type, scroll and press keys; move, resize, float, fullscreen and close windows across monitors and workspaces; and run Omarchy commands for volume, brightness, theme, network, power profile, reminders and the like; and play, pause or skip whatever is playing without touching its window. The System line says what is playing and how things are set. The screenshot shows one monitor; they can look at another.`
 
 const (
 	maxFollowUps = 4
@@ -126,8 +126,11 @@ type thought struct {
 	err  error
 }
 
-// unchecked finds the admission that an answer is a guess: "I haven't checked whether".
-var unchecked = regexp.MustCompile(`(?i)\b(haven.t|have not|not yet|didn.t|did not|without|not) (been )?(check|confirm|verif|look)\w*`)
+// unchecked finds the admission that an answer is a guess: "I haven't checked whether",
+// "seats aren't shown", "I can check that".
+var unchecked = regexp.MustCompile(`(?i)\b(haven.t|have not|not yet|didn.t|did not|without|not) (been )?(check|confirm|verif|look)\w*` +
+	`|(n.t|\bnot|\bnever) (yet |currently )?(shown|listed|visible|displayed|given|stated|confirmed)\b` +
+	`|\bI (can|could|will|.ll)( also)? (check|look|find out|open|verify)\b|\bI.ll (check|look|find out|open|verify)\b`)
 
 func parseThought(s string) (kind, text string) {
 	s = strings.TrimSpace(s)
@@ -264,7 +267,7 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 	)
 	job := unknown
 	answer := ""
-	followUps, rescuedAt := 0, 0
+	followUps, rescuedAt, rescues := 0, 0, 0
 	// Asked once the hands have a view to share. The first line of the task is what the
 	// user said, without the second recogniser's version.
 	question := "NEW: " + task
@@ -316,7 +319,7 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 				continue
 			}
 			forget()
-			job, answer, followUps, rescuedAt = unknown, "", 0, 0
+			job, answer, followUps, rescuedAt, rescues = unknown, "", 0, 0, 0
 			p.world.Begin()
 			question = "NEW: the user interrupted, changing or adding to the last request: " + s
 			if working {
@@ -336,8 +339,9 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 				question = ""
 			case !working || thinking:
 			case still >= 2 && turns-rescuedAt >= 2, job == simple && turns-rescuedAt >= 4, turns-rescuedAt >= 8:
-				rescuedAt, job = turns, planned // whatever it looked like, it was not simple
-				think("STUCK: what the hands did so far:\n"+p.world.Journal(), p.world.LastView(), true)
+				rescuedAt, job = turns, planned                                                                 // whatever it looked like, it was not simple
+				think("STUCK: what the hands did so far:\n"+p.world.Journal(), p.world.LastView(), rescues > 0) // the dearest model only once the planner's way failed too
+				rescues++
 			}
 
 		case o := <-done:

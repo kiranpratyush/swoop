@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -54,15 +55,17 @@ type Desktop struct {
 	sight   bool          // something was done since then that only the screen shows
 	note    string        // how the focused app last described itself
 
-	mu     sync.Mutex // guards what others read and write while actions run
-	views  map[string]*view
-	heard  []string
-	advice string
-	last   loop.View
-	log    []string
-	turns  int
-	still  int
-	viewed chan struct{}
+	mu      sync.Mutex // guards what others read and write while actions run
+	views   map[string]*view
+	heard   []string
+	advice  string
+	state   string // see system
+	stateAt time.Time
+	last    loop.View
+	log     []string
+	turns   int
+	still   int
+	viewed  chan struct{}
 
 	consult func(context.Context, string) (string, error)
 	script  []Step // what was done for the current request
@@ -137,7 +140,7 @@ func (d *Desktop) Observe(ctx context.Context, acted, look bool) (*Observation, 
 	if words != "" && (!look || private != "") {
 		o.Settle = time.Since(t0)
 		o.Changed = words != d.note
-		o.Note = words + private + "\n\n" + d.windows()
+		o.Note = words + private + "\n\n" + d.scene()
 		d.note, d.seen, d.since, d.sight, d.resting = words, nil, 0, false, false
 		d.finish(o, acted)
 		return o, nil
@@ -168,7 +171,7 @@ func (d *Desktop) Observe(ctx context.Context, acted, look bool) (*Observation, 
 	t1 := time.Now()
 	o.JPEG, err = screen.Encode(f, image.Rect(0, 0, f.W, f.H), d.w, d.h, d.cfg.Quality)
 	o.Encode = time.Since(t1)
-	o.Note = d.windows()
+	o.Note = d.scene()
 	if words != "" {
 		o.Note = words + "\n\n" + o.Note
 	}
@@ -241,7 +244,7 @@ func (d *Desktop) awaitOpened(ctx context.Context) {
 func (d *Desktop) Look(ctx context.Context) (loop.View, error) {
 	app, words := d.describe(ctx)
 	if words != "" {
-		return loop.View{Note: words + "\n\n" + d.windows()}, nil
+		return loop.View{Note: words + "\n\n" + d.scene()}, nil
 	}
 	if app != nil && app.Private() {
 		return loop.View{}, errors.New("a password is readable on screen")
@@ -251,7 +254,7 @@ func (d *Desktop) Look(ctx context.Context) (loop.View, error) {
 		return loop.View{}, err
 	}
 	jpeg, err := screen.Encode(f, image.Rect(0, 0, f.W, f.H), d.w, d.h, d.cfg.Quality)
-	return loop.View{JPEG: jpeg, Note: d.windows()}, err
+	return loop.View{JPEG: jpeg, Note: d.scene()}, err
 }
 
 // windows describes what is open and where, in screenshot coordinates. Without it the
@@ -293,7 +296,11 @@ func (d *Desktop) windows() string {
 		if len(title) > 70 {
 			title = append(title[:70], '…')
 		}
-		fmt.Fprintf(&b, "\n%s %s %s %q", w.Address, w.Class, d.place(w, mons, covered[w.Workspace.ID]), string(title))
+		class := w.Class
+		if n := known(class); webApp.MatchString(class) && len(n) > 0 {
+			class = strings.Join(n, " ") + " web app"
+		}
+		fmt.Fprintf(&b, "\n%s %s %s %q", w.Address, class, d.place(w, mons, covered[w.Workspace.ID]), string(title))
 	}
 	return b.String()
 }
@@ -303,8 +310,13 @@ func (d *Desktop) place(w hypr.Window, mons []hypr.Monitor, covered bool) string
 		if m.ID != w.Monitor {
 			continue
 		}
-		if m.Active.ID != w.Workspace.ID || (covered && w.Fullscreen == 0) {
-			return "[hidden]"
+		switch {
+		case w.Workspace.Name == minimised:
+			return "[minimised; focus_window brings it back]"
+		case m.Active.ID != w.Workspace.ID:
+			return "[not visible: on workspace " + w.Workspace.Name + " of monitor " + m.Name + "]"
+		case covered && w.Fullscreen == 0:
+			return "[hidden behind a full-screen window on monitor " + m.Name + "]"
 		}
 		if m.Name != d.out.Name {
 			return "[on monitor " + m.Name + ", outside the screenshot]"
@@ -327,6 +339,22 @@ func (d *Desktop) focus(id string) (Result, error) {
 	ws, _ := d.hypr.Windows()
 	if len(ws) > 0 && ws[0].Address == id && ws[0].Focus == 0 {
 		return Result{Text: "That window already had focus."}, nil
+	}
+	for _, w := range ws {
+		if w.Address != id || w.Workspace.Name != minimised {
+			continue
+		}
+		to := from(w)
+		if to == "" { // nobody noted where it came from: here, then
+			for _, m := range d.monitors() {
+				if m.Focused {
+					to = strconv.Itoa(m.Active.ID)
+				}
+			}
+		}
+		if err := d.hypr.Lua(fmt.Sprintf(`hl.dsp.window.move({ workspace = "%s", follow = false, window = "address:%s" })`, to, w.Address)); err != nil {
+			return Result{}, err
+		}
 	}
 	err := d.hypr.Focus(id)
 	d.followFocus() // it may be on another monitor
@@ -377,7 +405,7 @@ type Result struct {
 var touches = map[string]bool{
 	"left_click": true, "right_click": true, "middle_click": true, "double_click": true, "triple_click": true,
 	"left_click_drag": true, "left_mouse_up": true, "key": true, "hold_key": true, "launch_app": true, "open_url": true, "focus_window": true,
-	"window": true, "workspace": true, "monitor": true, "omarchy": true,
+	"window": true, "workspace": true, "monitor": true, "omarchy": true, "media": true,
 }
 
 func (d *Desktop) point(p []int) error {
@@ -518,12 +546,15 @@ func (d *Desktop) Do(ctx context.Context, name string, raw json.RawMessage) (Res
 	case "focus_window":
 		return d.focus(a.ID)
 	case "window":
-		return d.window(a)
+		return d.window(ctx, a)
 	case "workspace":
 		return ok, d.workspace(a.To)
 	case "monitor":
 		return ok, d.lookAt(a.To)
+	case "media":
+		return d.media(ctx, a.Op)
 	case "omarchy":
+		defer d.stale()
 		return d.omarchy(ctx, a.Command)
 	case "launch_app":
 		d.opening = d.windows()

@@ -189,6 +189,7 @@ func (a *Agent) params() anthropic.MessageNewParams {
 			tool("window", "Move, resize, float, fullscreen or close a window.", "op", "to?", "id?"),
 			tool("workspace", "Switch workspace.", "to"),
 			tool("monitor", "Look at and work on another monitor.", "to"),
+			tool("media", "Control whatever is playing.", "op"),
 			tool("ask_planner", "Ask the stronger model beside you for advice.", "text"),
 			tool("omarchy", "Run an allowed Omarchy system command and return its output.", "command"),
 		},

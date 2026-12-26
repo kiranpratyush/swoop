@@ -26,9 +26,11 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/v2"
 
 	"swoop/internal/agent"
+	"swoop/internal/apps"
 	"swoop/internal/apps/browser"
 	"swoop/internal/apps/code"
 	"swoop/internal/grammar"
+	"swoop/internal/hypr"
 	"swoop/internal/loop"
 	"swoop/internal/screen"
 	"swoop/internal/speech"
@@ -45,6 +47,7 @@ const usage = `swoop: a low-latency computer-use agent
   swoop mute               turn its microphone off or on (bind this too)
   swoop mics [NAME]        show microphones and levels, or choose one
   swoop usage              what your requests cost, and how much of your plan is used
+  swoop voice              list the recordings made with -record, and where they are
   swoop config             show the settings file, creating it if needed
   swoop bench              measure capture, encode and input on this machine
   swoop shot FILE.jpg      save exactly what the model would see
@@ -74,6 +77,7 @@ func run() error {
 	speak := flag.Bool("speak", false, "also say replies aloud")
 	panel := flag.Bool("panel", true, "show a panel at the side of the screen, and a pointer of its own")
 	source := flag.String("mic", "", "microphone to use: any part of its name, see swoop mics")
+	record := flag.Bool("record", false, "keep recordings of what you say on this machine, to improve recognition; see swoop voice")
 	mute := flag.Bool("mute", false, "start with the microphone muted; toggle with swoop mute")
 	room := flag.Int64("context", 0, "tokens after which the conversation starts afresh with a summary (0: the default)")
 	pause := flag.Duration("pause", 400*time.Millisecond, "silence that ends what you are saying")
@@ -101,8 +105,17 @@ func run() error {
 		return signalRunning(syscall.SIGUSR1)
 	case "mics":
 		return mics(flag.Arg(1))
+	case "voice":
+		return openClips().report(os.Stdout)
 	case "usage":
-		return usageReport(os.Stdout, openHistory().recent(1<<30), time.Now())
+		err := usageReport(os.Stdout, openHistory().recent(1<<30), time.Now())
+		if strings.Contains(*brain+*triage+*expert, "gemini-") {
+			fmt.Println("\nLeft of the plan that agy uses:")
+			c := exec.Command("agy", "usage")
+			c.Stdout, c.Stderr = os.Stdout, os.Stderr
+			c.Run()
+		}
+		return err
 	case "config":
 		return showConfig(os.Stdout, configPath())
 	case "bench":
@@ -173,6 +186,9 @@ func run() error {
 		go readLines(os.Stdin, s.in)
 		return s.work(event{text: task})
 	}
+	if *record {
+		s.clips = openClips()
+	}
 	if useVoice {
 		if err := s.listen(*source, *pause, *mute, *speak); err != nil {
 			return fmt.Errorf("%w (or use -voice=false)", err)
@@ -200,6 +216,10 @@ func open(via string, cfg agent.Config, desk *agent.Desktop, brain, triage, expe
 	if via != "claude" && via != "api" {
 		return nil, "", fmt.Errorf("unknown -via %q", via)
 	}
+	seer := cfg.Model // looks at the screen for minds that cannot
+	if strings.HasPrefix(cfg.Model, "gemini-") {
+		return nil, "", errors.New("Gemini models can plan but not act: agy takes no screenshots")
+	}
 	hands := func() (loop.Hands, error) {
 		name, client, elsewhere, err := agent.Elsewhere(cfg.Model)
 		if err != nil {
@@ -214,7 +234,15 @@ func open(via string, cfg agent.Config, desk *agent.Desktop, brain, triage, expe
 		cfg.Model = name
 		return agent.New(cfg, client, desk), nil
 	}
-	mind := func(model string) (loop.Mind, error) {
+	var mind func(model, prompt string) (loop.Mind, error)
+	mind = func(model, prompt string) (loop.Mind, error) {
+		if strings.HasPrefix(model, "gemini-") {
+			m, err := agent.NewAgyMind(model, prompt)
+			if err != nil {
+				return nil, err
+			}
+			return agent.WithEyes(m, func(p string) (loop.Mind, error) { return mind(seer, p) })
+		}
 		name, client, elsewhere, err := agent.Elsewhere(model)
 		if err != nil {
 			return nil, err
@@ -232,17 +260,17 @@ func open(via string, cfg agent.Config, desk *agent.Desktop, brain, triage, expe
 	if err != nil || !think {
 		return b, name, err
 	}
-	m, err := mind(brain)
+	m, err := mind(brain, prompt)
 	if err != nil {
 		b.Close()
 		return nil, "", err
 	}
 	p := loop.NewPair(b, m, desk, cfg.Log)
 	if expert != "" && expert != "off" && expert != brain {
-		p.Senior = func() (loop.Mind, error) { return mind(expert) }
+		p.Senior = func() (loop.Mind, error) { return mind(expert, prompt) }
 	}
 	if triage != "" && triage != "off" && triage != brain {
-		if p.Triage, err = mind(triage); err != nil {
+		if p.Triage, err = mind(triage, prompt); err != nil {
 			p.Close()
 			return nil, "", err
 		}
@@ -272,6 +300,8 @@ type session struct {
 	second  *voice.Refiner
 	lis     *voice.Listener
 
+	clips     *clips      // nil unless -record
+	last      *repeatable // may be nil
 	asked     time.Time   // when swoop last asked the user something
 	dictating atomic.Bool // everything that is not a command is code
 	partial   chan string // the latest unfinished words, for the preview
@@ -298,6 +328,7 @@ func (s *session) listen(source string, pause time.Duration, muted, speak bool) 
 		fmt.Fprintln(os.Stderr, "Run ./setup-voice.sh to add the second speech model: much better at code.")
 	}
 	s.lis = &voice.Listener{Rec: rec, EndSilence: pause, Second: s.second}
+	s.lis.Keep = s.clips != nil
 	s.lis.Whole = func(said string) bool { return grammar.Whole(said, isEditor(s.desk.Focused().Class)) }
 	if speak {
 		if s.spk, err = voice.LoadSpeaker(); err != nil {
@@ -354,6 +385,7 @@ func (s *session) listen(source string, pause time.Duration, muted, speak bool) 
 			case voice.Final:
 				fmt.Fprintf(os.Stderr, "\r\033[K> %s  (heard %dms after you stopped)\n", e.Text, e.Lag.Milliseconds())
 				fresh = true
+				s.clips.add(e.Audio, e.Text, e.Alt)
 				s.in <- event{text: e.Text, alt: e.Alt}
 			}
 		})
@@ -520,12 +552,23 @@ func (s *session) dictate(e event) bool {
 	return true
 }
 
+// repeatable is a command that "more" does again, as long as the same window has focus.
+type repeatable struct {
+	cmd    grammar.Command
+	window apps.Window
+}
+
 // quick carries out a fixed command at once, without a model.
 func (s *session) quick(e event) bool {
 	w := s.desk.Focused()
 	inEditor := isEditor(w.Class)
+	last := s.last
+	s.last = nil
 	for _, said := range []string{e.text, e.alt} {
 		c, ok := grammar.Match(said, inEditor)
+		if !ok && last != nil && grammar.More(said) && last.window == w {
+			c, ok = last.cmd, true
+		}
 		if !ok {
 			continue
 		}
@@ -545,6 +588,9 @@ func (s *session) quick(e event) bool {
 			} else if _, err = s.desk.Do(ctx, c.Action, raw); err != nil {
 				return false
 			}
+		}
+		if c.Again {
+			s.last = &repeatable{c, w}
 		}
 		fmt.Fprintf(os.Stderr, "  %s: done in %dms\n", c.Say, time.Since(t0).Milliseconds())
 		s.ui.Idle("✓ "+c.Say, false)
@@ -581,11 +627,19 @@ var byName = regexp.MustCompile(`^(open|launch|start|show|show me|focus|focus on
 
 // app brings up a program by name at once: its window if it has one, else a new one.
 func (s *session) app(e event) bool {
-	m := byName.FindStringSubmatch(speech.Clean(e.text))
-	if m == nil || s.dry {
+	if s.dry {
 		return false
 	}
 	t0 := time.Now()
+	said := speech.Clean(e.text)
+	if s.arrange(said) {
+		fmt.Fprintf(os.Stderr, "  %s: done in %dms\n", said, time.Since(t0).Milliseconds())
+		return true
+	}
+	m := byName.FindStringSubmatch(said)
+	if m == nil {
+		return false
+	}
 	window, app := s.desk.Called(m[2])
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -610,6 +664,59 @@ func (s *session) app(e event) bool {
 	}
 	fmt.Fprintf(os.Stderr, "  %s %s: done in %dms\n", m[1], m[2], time.Since(t0).Milliseconds())
 	s.ui.Idle("✓ "+m[1]+" "+m[2], false)
+	return true
+}
+
+var (
+	dismiss = regexp.MustCompile(`^(close|quit|minimi[sz]e) (?:the |my )?(.+?)(?: (?:app|application|window))?$`)
+	carry   = regexp.MustCompile(`^(?:move|send|throw|put|bring|shift) (?:(?:the |my )?(.+?)(?: (?:app|application|window|screen))? )?(?:to|on|onto|in|into) (?:the |my )?(.+?)(?: (?:screen|monitor|display))?$`)
+	place   = regexp.MustCompile(`^workspace (\d+)$`)
+	it      = map[string]bool{"": true, "it": true, "this": true, "that": true, "window": true, "this window": true, "that window": true}
+)
+
+// arrange closes, minimises or moves windows by name at once. If it is not plain which
+// window is meant, it does nothing and reports false.
+func (s *session) arrange(said string) bool {
+	in := map[string]any{"action": "window"}
+	var name string
+	if m := dismiss.FindStringSubmatch(said); m != nil {
+		if in["op"] = "minimize"; m[1] == "close" || m[1] == "quit" {
+			if in["op"] = "close"; it[m[2]] && m[2] != "window" && m[2] != "this window" && m[2] != "that window" {
+				return false // "close it" may well mean a tab or a dialog
+			}
+		}
+		name = m[2]
+	} else if m := carry.FindStringSubmatch(said); m != nil {
+		in["op"], in["to"], name = "to_monitor", m[2], m[1]
+	} else {
+		return false
+	}
+	if it[name] {
+		name = ""
+	}
+	ws := s.desk.Open(name)
+	if to, _ := in["to"].(string); to != "" {
+		if n := place.FindStringSubmatch(to); n != nil {
+			in["op"], in["to"] = "to_workspace", n[1]
+		} else {
+			// The one that is not there yet must be the one they mean.
+			ws = slices.DeleteFunc(ws, func(w hypr.Window) bool {
+				m, ok := s.desk.Screen(to, w)
+				return !ok || m.ID == w.Monitor
+			})
+		}
+	}
+	if len(ws) == 0 || len(ws) > 1 && in["op"] == "close" {
+		return false
+	}
+	in["id"] = ws[0].Address
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	raw, _ := json.Marshal(in)
+	if _, err := s.desk.Do(ctx, "window", raw); err != nil {
+		return false // it may be asking something, which the model can look at
+	}
+	s.ui.Idle("✓ "+said, false)
 	return true
 }
 
@@ -675,7 +782,7 @@ func (s *session) work(first event) error {
 		if eof {
 			s.in <- event{eof: true}
 		}
-		note := entry{At: t0, Said: strings.Join(said, " / "), Reply: strings.TrimSpace(out.reply), Outcome: "done",
+		note := entry{At: t0, Alt: first.alt, Said: strings.Join(said, " / "), Reply: strings.TrimSpace(out.reply), Outcome: "done",
 			Seconds: math.Round(time.Since(t0).Seconds()*10) / 10, Actions: s.desk.Deeds()}
 		if cost, l := agent.Spent(); len(cost) > 0 {
 			note.Cost, note.Limits = cost, &l

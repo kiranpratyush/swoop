@@ -126,7 +126,7 @@ const commands = {
   back: "workbench.action.navigateBack", forward: "workbench.action.navigateForward", split: "workbench.action.splitEditor",
   definition: "editor.action.revealDefinition", references: "editor.action.goToReferences", quick_fix: "editor.action.quickFix",
   organize_imports: "editor.action.organizeImports", next_problem: "editor.action.marker.next", problems: "workbench.actions.view.problems",
-  explorer: "workbench.view.explorer", sidebar: "workbench.action.toggleSidebarVisibility", source_control: "workbench.view.scm",
+  explorer: "workbench.view.explorer", sidebar: "workbench.action.toggleSidebarVisibility", hide_sidebar: "workbench.action.closeSidebar", source_control: "workbench.view.scm",
   terminal: "workbench.action.terminal.toggleTerminal", run: "workbench.action.debug.run", debug: "workbench.action.debug.start",
   copy: "editor.action.clipboardCopyAction", cut: "editor.action.clipboardCutAction", paste: "editor.action.clipboardPasteAction",
   select_all: "editor.action.selectAll", select_line: "expandLineSelection", select_more: "editor.action.smartSelect.expand", select_less: "editor.action.smartSelect.shrink",

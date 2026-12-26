@@ -50,7 +50,8 @@ type Event struct {
 	Text string
 	Alt  string // what the other model heard, if a Final and it differs
 	// Lag is how long after the speaker fell silent this was produced.
-	Lag time.Duration
+	Lag   time.Duration
+	Audio []float32 // what was said, if a Final and the listener has Keep set
 }
 
 // Recognizer pairs two models. The large one writes sentences but works in 560ms
@@ -129,6 +130,7 @@ type Listener struct {
 	// out the pause. May be nil.
 	Whole func(string) bool
 	Muted atomic.Bool
+	Keep  bool // add the sound to final events
 }
 
 // Listen reads 16 kHz mono s16le audio until EOF.
@@ -272,7 +274,7 @@ func (l *Listener) Listen(audio io.Reader, out func(Event)) error {
 			}
 			second = nil
 		}
-		if ended && !whole && quiet < l.EndSilence+600*time.Millisecond && unfinished(better) {
+		if ended && !whole && quiet < l.EndSilence+900*time.Millisecond && unfinished(better) {
 			continue
 		}
 		// The backstop for noisy rooms, where the level never drops.
@@ -304,12 +306,23 @@ func (l *Listener) Listen(audio io.Reader, out func(Event)) error {
 				alt = text
 			}
 		}
+		if !meaningful(text) && ghost(better) {
+			best = "" // only one model heard anything, and it is what they make of noise
+		}
 		if !echo && meaningful(best) && !(stopped && (isOnlyStop(text) || isOnlyStop(best))) {
-			out(Event{Kind: Final, Text: best, Alt: alt, Lag: quiet + time.Since(t0)})
+			e := Event{Kind: Final, Text: best, Alt: alt, Lag: quiet + time.Since(t0)}
+			if l.Keep {
+				e.Audio = all
+			}
+			out(e)
 		}
 		reset()
 	}
 }
+
+var ghosts = map[string]bool{"i m sorry": true, "sorry": true, "yeah": true, "yes": true, "okay": true, "ok": true, "thank you": true, "bye": true, "oh": true, "hmm": true, "spotify": true, "you": true}
+
+func ghost(s string) bool { return ghosts[strings.ReplaceAll(strings.Join(words(s), " "), "'", " ")] }
 
 // noiseFloor tracks the room's background level as the quietest 100ms of the last two
 // seconds. Speech always has gaps, so this follows a hissy microphone or a fan within

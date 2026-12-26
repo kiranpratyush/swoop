@@ -50,6 +50,7 @@ type Window struct {
 	// Fullscreen is 0 for none, else maximised or fullscreen.
 	Fullscreen int       `json:"fullscreen"`
 	Workspace  Workspace `json:"workspace"`
+	Tags       []string  `json:"tags"`
 }
 
 type Workspace struct {

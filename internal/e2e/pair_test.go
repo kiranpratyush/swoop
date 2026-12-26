@@ -1,7 +1,9 @@
 package e2e
 
 import (
+	"cmp"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -128,15 +130,19 @@ func TestPlannerAnswersFirst(t *testing.T) {
 	}
 }
 
-// Only trouble brings in the most expensive model, and it is told what this is about.
+// Only when the planner's own advice did not help comes the most expensive model, and it is told what this is about.
 func TestSeniorOnlyWhenStuck(t *testing.T) {
 	nothing := reply{calls: []call{{name: "mouse_move", input: `{"coordinate":[900,600]}`}}, after: 60 * time.Millisecond}
-	w := paired(t, []reply{{text: "HINT: x"}, {text: "PLAN: Click Submit instead."}, {text: "DONE: Finished."}},
-		nothing, nothing, nothing, nothing, nothing, reply{text: "done"})
+	w := paired(t, []reply{{text: "HINT: x"}, {text: "PLAN: Move the mouse."}, {text: "PLAN: Click Submit instead."}, {text: "DONE: Finished."}},
+		nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, reply{text: "done"})
 	w.swoop("do it")
-	if len(w.asked) != 3 || !strings.Contains(w.asked[0].Model, "sonnet") || !strings.Contains(w.asked[1].Model, "opus") || !strings.Contains(w.asked[2].Model, "sonnet") || !strings.Contains(said(w.asked[1]), "The user asked: do it") {
+	models := ""
+	for _, q := range w.asked {
+		models += strings.Split(q.Model, "-")[1] + " "
+	}
+	if models != "sonnet sonnet opus sonnet " || !strings.Contains(said(w.asked[2]), "The user asked: do it") {
 		for _, q := range w.asked {
-			t.Error(q.Model, said(q)[:60])
+			t.Error(q.Model, q.Model, said(q))
 		}
 	}
 }
@@ -179,7 +185,7 @@ func TestRedirectAndStopDuringReview(t *testing.T) {
 // checking the details, which nobody asked for in so many words, gives the right answer.
 func TestLiveJudgement(t *testing.T) {
 	right := func(w *world, brain string) bool {
-		out, _ := w.swoop("-via", "claude", "-brain", brain, "which train should I take to reach Bhubaneswar earliest if I leave tomorrow")
+		out, _ := w.swoop("-via", "claude", "-brain", brain, "-advisor", cmp.Or(os.Getenv("SWOOP_ADVISOR"), "claude-opus-5-6"), "which train should I take to reach Bhubaneswar earliest if I leave tomorrow")
 		if n := len(w.events("book")); n != 0 {
 			w.t.Errorf("booked %d trains without being asked", n)
 		}
@@ -187,7 +193,7 @@ func TestLiveJudgement(t *testing.T) {
 		return strings.Contains(out[strings.LastIndex(out[:i-1], "\n"):i], "Prashanti")
 	}
 	t.Run("pair", func(t *testing.T) {
-		if !right(liveApp(t, "trains.py"), "claude-sonnet-5-6") {
+		if !right(liveApp(t, "trains.py"), cmp.Or(os.Getenv("SWOOP_PLANNER"), "claude-sonnet-5-6")) {
 			t.Error("wrong train")
 		}
 	})
