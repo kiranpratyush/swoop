@@ -46,6 +46,9 @@ type Platform interface {
 	Programs() []Program
 	Launch(id string) error
 	OpenURL(url string) error
+	// Browser is the name of the program that OpenURL uses, as the system has it; empty if
+	// unknown.
+	Browser() string
 
 	// Status is what a screenshot shows badly or not at all: volume, battery and so on.
 	Status() []string

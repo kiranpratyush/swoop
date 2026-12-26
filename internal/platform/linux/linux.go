@@ -233,6 +233,19 @@ func (l *Linux) Programs() []platform.Program { return installed() }
 func (l *Linux) Launch(id string) error       { return launch(id) }
 func (l *Linux) OpenURL(url string) error     { return start("xdg-open", url) }
 
+func (l *Linux) Browser() string {
+	// On Omarchy the usual answer is a script that looks up the real one.
+	for _, c := range [][]string{{"omarchy-cmd-default-browser"}, {"xdg-settings", "get", "default-web-browser"}} {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		out, err := exec.CommandContext(ctx, c[0], c[1:]...).Output()
+		cancel()
+		if s := strings.TrimSpace(string(out)); err == nil && s != "" {
+			return strings.TrimSuffix(s, ".desktop")
+		}
+	}
+	return ""
+}
+
 func (l *Linux) Adjust(ctx context.Context, what, to string) error {
 	command := map[string]string{
 		"volume up": "audio output volume raise", "volume down": "audio output volume lower", "volume mute": "audio output volume mute-toggle",

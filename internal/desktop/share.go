@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -375,8 +376,9 @@ func (d *Desktop) browse(ctx context.Context) error {
 	ws, _ := d.sys.Windows()
 	ms := d.sys.Monitors()
 	class := ""
+	usual := bare(d.sys.Browser()) // another one on swoop's monitor would not get the address
 	for _, w := range ws {
-		if n := known(w.Class); !webApp.MatchString(w.Class) && slices.Contains(n, "browser") {
+		if n := known(w.Class); !webApp.MatchString(w.Class) && slices.Contains(n, "browser") && (usual == "" || strings.Contains(usual, n[0])) {
 			if showing(w, ms, d.co.on) {
 				return d.sys.Focus(w.ID)
 			}

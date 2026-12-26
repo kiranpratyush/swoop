@@ -377,7 +377,8 @@ func (d *Desktop) Do(ctx context.Context, name string, raw json.RawMessage) (too
 			return tool.Result{}, err
 		}
 	}
-	if d.apart() && shared[name] {
+	tab := d.apart() && opensTab(name, raw)
+	if d.apart() && (shared[name] || tab) {
 		if d.in.Name() != d.co.on {
 			d.watch(d.co.on)
 			return tool.Result{}, errTheirs
@@ -387,7 +388,19 @@ func (d *Desktop) Do(ctx context.Context, name string, raw json.RawMessage) (too
 		}
 		defer d.acted()
 	}
+	if tab { // like an address, it goes to the window used last
+		d.opening = d.windows()
+		d.expect()
+		if err := d.browse(ctx); err != nil {
+			return tool.Result{}, err
+		}
+	}
 	return t.Do(ctx, d.expand(raw))
+}
+
+func opensTab(name string, raw json.RawMessage) bool {
+	var a struct{ Op string }
+	return name == "browser" && json.Unmarshal(raw, &a) == nil && a.Op == "new_tab"
 }
 
 // kept stands for what an app has remembered for the model, which need not repeat it.

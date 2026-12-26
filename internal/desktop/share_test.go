@@ -57,12 +57,16 @@ func (p *pair) focus(id string) {
 		p.ws[i].Focused = p.ws[i].ID == id
 	}
 }
-func (p *pair) FocusMonitor(string) error    { return errors.New("no") }
-func (p *pair) Programs() []platform.Program { return []platform.Program{{ID: "app", Name: "App"}} }
-func (p *pair) Launch(string) error          { defer p.lock()(); p.launches(p); return nil }
-func (p *pair) Status() []string             { return nil }
-func (p *pair) Playing() string              { return "" }
-func (p *pair) Ops() []string                { return []string{platform.ToMonitor} }
+func (p *pair) FocusMonitor(string) error { return errors.New("no") }
+func (p *pair) Programs() []platform.Program {
+	return []platform.Program{{ID: "app", Name: "App"}, {ID: "brave-browser", Name: "Brave"}}
+}
+func (p *pair) Browser() string      { return "brave-browser" }
+func (p *pair) OpenURL(string) error { return nil }
+func (p *pair) Launch(string) error  { defer p.lock()(); p.launches(p); return nil }
+func (p *pair) Status() []string     { return nil }
+func (p *pair) Playing() string      { return "" }
+func (p *pair) Ops() []string        { return []string{platform.ToMonitor} }
 func (p *pair) Tools(func(...string) bool) []tool.Tool {
 	return nil
 }
@@ -272,5 +276,43 @@ func TestClaimsOnlyWhatMoved(t *testing.T) {
 	}
 	if p.stuck = false; !d.claim(context.Background()) {
 		t.Error("did not try again")
+	}
+}
+
+// An address goes to the user's usual browser. If only another one is open on swoop's
+// monitor, that is no help: it would end up in the user's window.
+func TestOpensPagesOnItsScreen(t *testing.T) {
+	for _, own := range []bool{false, true} {
+		p, d, do := beside(t)
+		p.ws = append(p.ws, platform.Window{ID: "theirs", Class: "brave-browser", Monitor: "A"}, platform.Window{ID: "other", Class: "google-chrome", Monitor: "B"})
+		launched := 0
+		p.launches = func(p *pair) {
+			launched++
+			p.ws = append(p.ws, platform.Window{ID: "new", Class: "brave-browser", Monitor: "A"})
+			p.focus("new")
+		}
+		want := "new"
+		if own {
+			want = "ours"
+			p.ws = append(p.ws, platform.Window{ID: want, Class: "brave-browser", Monitor: "B"})
+		}
+		if err := do("open_url", `{"url":"https://example.com"}`); err != nil {
+			t.Fatal(err)
+		}
+		if p.focused() != want || (launched == 1) == own {
+			t.Errorf("own window %v: opened in %q after %d launches", own, p.focused(), launched)
+		}
+		for _, w := range p.ws {
+			if w.ID == want && w.Monitor != "B" {
+				t.Errorf("%s is on the user's screen", w.ID)
+			}
+		}
+		d.Leave()
+	}
+}
+
+func TestOpensTab(t *testing.T) {
+	if !opensTab("browser", []byte(`{"op":"new_tab"}`)) || opensTab("browser", []byte(`{"op":"click"}`)) || opensTab("code", []byte(`{"op":"new_tab"}`)) {
+		t.Error("opensTab")
 	}
 }
