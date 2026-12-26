@@ -217,7 +217,8 @@ func (o *Office) Observe(_ context.Context, acted, _ bool) (*tool.Seen, error) {
 	s := o.screen(true)
 	seen := &tool.Seen{Note: o.told.News(s, status), Changed: s != o.last}
 	o.last = s
-	seen.Note = o.Viewing(loop.View{Note: s + "\n\n" + status}, acted, seen.Changed) + seen.Note
+	said := o.Viewing(loop.View{Note: s + "\n\n" + status}, acted, seen.Changed)
+	seen.Note, seen.Told = said+seen.Note, said != ""
 	return seen, nil
 }
 

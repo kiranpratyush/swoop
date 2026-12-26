@@ -18,3 +18,12 @@ func TestParseCombo(t *testing.T) {
 		}
 	}
 }
+
+func TestBrowserKeyNames(t *testing.T) { // models use them for both
+	for a, b := range map[string]string{"ArrowDown": "Down", "ctrl+ArrowLeft": "ctrl+Left"} {
+		x, err := ParseCombo(a)
+		if y, _ := ParseCombo(b); err != nil || x != y {
+			t.Errorf("%s: %v %v", a, x, err)
+		}
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -32,6 +33,7 @@ type copilotProc struct {
 	next    int
 	waiting map[int]func(json.RawMessage, error)
 	session string
+	keeps   string // where the CLI leaves its record of the session; empty if in a home that goes with us
 	prompt  string // told with the first message: the protocol has no other place for it
 	text    strings.Builder
 }
@@ -58,7 +60,8 @@ func startCopilot(dir, model, effort, prompt string, act *actor) (process, error
 		args = append(args, "--reasoning-effort", effort)
 	}
 	cmd := exec.Command("copilot", args...)
-	cmd.Dir, cmd.Env = dir, copilotEnv(dir)
+	env, keeps := copilotEnv(dir)
+	cmd.Dir, cmd.Env = dir, env
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -68,7 +71,7 @@ func startCopilot(dir, model, effort, prompt string, act *actor) (process, error
 		return nil, err
 	}
 	p := &copilotProc{cmd: cmd, stdin: in, events: make(chan cliEvent, 1024), errs: &tail{}, model: "copilot/" + model,
-		ready: make(chan struct{}), waiting: map[int]func(json.RawMessage, error){}, prompt: prompt}
+		ready: make(chan struct{}), waiting: map[int]func(json.RawMessage, error){}, prompt: prompt, keeps: keeps}
 	cmd.Stderr = p.errs
 	if err := proc.Tether(cmd); err != nil {
 		return nil, err
@@ -80,13 +83,21 @@ func startCopilot(dir, model, effort, prompt string, act *actor) (process, error
 			"headers": []any{map[string]string{"name": "Authorization", "value": "Bearer " + act.token}}})
 	}
 	opened := func(r json.RawMessage, err error) {
-		var s struct{ SessionID string }
+		var s struct {
+			SessionID     string
+			ConfigOptions []copilotOption
+		}
 		if err == nil {
 			err = json.Unmarshal(r, &s)
 		}
 		p.mu.Lock()
 		p.session, p.broken = s.SessionID, err
 		p.mu.Unlock()
+		if id, least := leastEffort(s.ConfigOptions, act != nil); err == nil && effort == "" && id != "" {
+			p.call("session/set_config_option", map[string]any{"sessionId": s.SessionID, "configId": id, "value": least},
+				func(json.RawMessage, error) { close(p.ready) }) // if it will not, it is only slower
+			return
+		}
 		close(p.ready)
 	}
 	p.call("initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}}, func(_ json.RawMessage, err error) {
@@ -99,20 +110,70 @@ func startCopilot(dir, model, effort, prompt string, act *actor) (process, error
 	return p, nil
 }
 
+type copilotOption struct {
+	ID, Category string
+	Options      []struct{ Value string }
+}
+
+// leastEffort finds the setting for how much a model thinks, and the least that it offers:
+// left to itself Copilot takes medium, which costs a second or more at every turn. A model
+// that plans should think a little. Which levels there are differs by model, and some have
+// none to choose from.
+func leastEffort(all []copilotOption, acts bool) (id, value string) {
+	levels := []string{"low"}
+	if acts {
+		levels = []string{"none", "minimal", "low"}
+	}
+	for _, o := range all {
+		if o.Category != "thought_level" {
+			continue
+		}
+		for _, l := range levels {
+			for _, v := range o.Options {
+				if v.Value == l {
+					return o.ID, l
+				}
+			}
+		}
+	}
+	return "", ""
+}
+
 // copilotEnv gives the CLI a home of its own where possible, so that it neither loads the
 // user's extensions nor keeps a history with pictures of their screen. It is signed in with
-// the GitHub CLI's account then; without that it needs its usual home, where its login is.
-func copilotEnv(dir string) []string {
-	env := os.Environ()
+// the GitHub CLI's account then; without that it needs its usual home, where its login is,
+// and what it keeps there of our sessions is for us to clear away.
+func copilotEnv(dir string) (env []string, keeps string) {
+	env = os.Environ()
 	token := os.Getenv("COPILOT_GITHUB_TOKEN")
 	if token == "" {
 		out, _ := exec.Command("gh", "auth", "token").Output()
 		token = strings.TrimSpace(string(out))
 	}
 	if token != "" {
-		env = append(env, "COPILOT_GITHUB_TOKEN="+token, "COPILOT_HOME="+filepath.Join(dir, "copilot"))
+		return append(env, "COPILOT_GITHUB_TOKEN="+token, "COPILOT_HOME="+filepath.Join(dir, "copilot")), ""
 	}
-	return env
+	home := os.Getenv("COPILOT_HOME")
+	if home == "" {
+		h, err := os.UserHomeDir()
+		if err != nil {
+			return env, ""
+		}
+		home = filepath.Join(h, ".copilot")
+	}
+	return env, filepath.Join(home, "session-state")
+}
+
+var sessionID = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
+
+// forget removes the pictures and words of a session that is over: this one and no other.
+func (p *copilotProc) forget() {
+	p.mu.Lock()
+	id, in := p.session, p.keeps
+	p.mu.Unlock()
+	if in != "" && sessionID.MatchString(id) {
+		os.RemoveAll(filepath.Join(in, id))
+	}
 }
 
 func (p *copilotProc) write(v map[string]any) error {
@@ -184,6 +245,7 @@ func (p *copilotProc) kill() {
 		}
 	}()
 	p.cmd.Wait()
+	p.forget()
 }
 
 // read turns what Copilot says into the events of the Claude CLI.

@@ -67,6 +67,8 @@ type Turn struct {
 	In          int64   `json:"input_tokens"`
 	Cached      int64   `json:"cache_read_tokens"`
 	Out         int64   `json:"output_tokens"`
+
+	run *runner
 }
 
 func ms(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
@@ -144,6 +146,10 @@ func (a *Agent) once(ctx context.Context, task string) (string, error) {
 		}
 		a.msgs = append(a.msgs, anthropic.NewUserMessage(blocks(results)...))
 		a.cfg.report(turn)
+		if reply, ok := turn.run.over(obs); ok {
+			a.msgs = append(a.msgs, anthropic.NewAssistantMessage(anthropic.NewTextBlock(reply)))
+			return reply, nil
+		}
 	}
 	return "", fmt.Errorf("stopped after %d turns; say \"continue\" to keep going (%w)", a.cfg.MaxTurns, loop.ErrTurns)
 }
@@ -154,7 +160,7 @@ var native = []string{"left_click", "right_click", "middle_click", "double_click
 
 func (a *Agent) tools() []anthropic.ToolUnionParam {
 	var out []anthropic.ToolUnionParam
-	own := a.env.Tools()
+	own := toolsOf(a.env)
 	if isClaude(a.cfg.Model) && tool.Find(own, "left_click") != nil {
 		out = append(out, anthropic.ToolUnionParam{OfComputerToolset20260801: &anthropic.ComputerToolset20260801Param{}})
 		own = slices.DeleteFunc(slices.Clone(own), func(t tool.Tool) bool { return slices.Contains(native, t.Name()) })
@@ -283,7 +289,7 @@ func (a *Agent) execute(ctx context.Context, queue <-chan anthropic.ToolUseBlock
 			r.Content = append(r.Content, imagePart(res.Image))
 		}
 	}
-	t.FirstAction = run.first
+	t.FirstAction, t.run = run.first, run
 	return results, run.halt
 }
 

@@ -6,6 +6,8 @@ What swoop gives up for being small and fast, and what does not work yet.
 
 - Actions run while the model is still writing its answer. That saves seconds, but an answer that is cut off may already have acted.
 - The fast model starts at once and the planner thinks alongside, so a hint can come after the first click.
+- For a request whose outcome is plain, the model gives its reply along with the actions, and you see it as soon as they are through and the screen has changed. It has not looked at the result then. Whatever the planner is in on is still checked.
+- What you say over work in progress reaches the model with its next look, usually within a few seconds. Only words that may call it off ("no", "wait", "don't", "close") break it off at once, and those are known in English only.
 - Asking before sending, buying or deleting is an instruction to the model, not a lock.
 - Simple commands are recognised without a model. That covers common English phrases only; anything else goes to a model and takes a second or more.
 
@@ -23,7 +25,7 @@ What swoop gives up for being small and fast, and what does not work yet.
 ## Models
 
 - **agy** plans, but cannot act. It cannot see either, so Haiku describes the screen to it in words. In our tests it was as accurate as Sonnet, but slower. The screen's text and your recent requests go to Google, and `agy` keeps its conversations under `~/.gemini`. It runs in an empty folder with its commands, files, web and browser denied.
-- **Copilot** gets only swoop's own tools. In three live trials two went well, and one was refused by Copilot's service.
+- **Copilot** gets only swoop's own tools. In three live trials two went well, and one was refused by Copilot's service. It works at the least reasoning effort that the model offers; with plain `copilot` it chooses both itself, so naming a model is faster. Without the GitHub CLI's sign-in its record of a session, pictures included, lands in `~/.copilot/session-state`: swoop deletes its own when it ends, but not if it is killed, and the text stays in Copilot's `session-store.db`.
 - **DeepSeek and OpenRouter** are only tested against a fake server so far.
 
 ## Linux

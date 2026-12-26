@@ -74,6 +74,38 @@ type Settle struct {
 // Noise is how many changing tiles still count as quiet: a blinking caret, a clock.
 const Noise = 2
 
+// WaitChanged waits for something slow: until a good part of the screen is another and has
+// come to rest, or for as long as max. A spinner or a progress bar is not enough.
+func (s *Eye) WaitChanged(ctx context.Context, quiet, max time.Duration) error {
+	first, err := s.Grab(ctx)
+	if err != nil {
+		return err
+	}
+	base := first.Clone()
+	prev := base
+	much := base.W*base.H/(tile*tile)/50 + Noise
+	start := time.Now()
+	for last := start; time.Since(start) < max; {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(min(100*time.Millisecond, quiet)):
+		}
+		cur, err := s.Grab(ctx)
+		if err != nil {
+			return err
+		}
+		if Diff(prev, cur, s.Ignore...) > Noise {
+			last = time.Now()
+		}
+		prev = cur
+		if time.Since(last) >= quiet && Diff(base, cur, s.Ignore...) > much {
+			return nil
+		}
+	}
+	return nil
+}
+
 // WaitSettled captures frames until the screen reacts and then stops changing,
 // and returns the last one, so observing costs nothing extra after settling.
 // If base is given, a difference from it counts as the reaction having started already.

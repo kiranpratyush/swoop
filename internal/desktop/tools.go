@@ -132,10 +132,7 @@ func (d *Desktop) makeTools() []tool.Tool {
 		if t := seconds(a.Duration); t <= 5*time.Second {
 			d.eye.WaitSettled(ctx, screen.Settle{Quiet: 250 * time.Millisecond, NoReact: 700 * time.Millisecond, Max: t}, nil)
 		} else {
-			select {
-			case <-ctx.Done():
-			case <-time.After(t):
-			}
+			d.eye.WaitChanged(ctx, time.Second, t)
 		}
 		return tool.OK, ctx.Err()
 	}, tool.Num("duration", "seconds")))

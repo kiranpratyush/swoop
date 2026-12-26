@@ -74,7 +74,7 @@ func run() error {
 	expert := flag.String("expert", "claude-opus-5-6", "strongest model, asked only when the others are stuck; off for none")
 	triage := flag.String("triage", "claude-haiku-5-5", "cheap model that decides whether the planner is needed; off to always ask the planner")
 	keep := flag.Bool("history", true, "remember requests and replies on this machine, so the planner learns what you usually mean")
-	effort := flag.String("effort", "", "thinking effort of the acting model (low, medium, ...); empty is the fastest it allows")
+	effort := flag.String("effort", "", "thinking effort of the acting model (low, medium, ...); empty is none or low, whichever is the least it is known to take")
 	speech := flag.Bool("voice", true, "listen to the microphone; -voice=false for typing only")
 	speak := flag.Bool("speak", false, "also say replies aloud")
 	panel := flag.Bool("panel", true, "show a panel at the side of the screen, and a pointer of its own")
@@ -197,7 +197,12 @@ func run() error {
 			desk.Wait = s.ui.Typed
 		}
 	}
-	go web.Warm()
+	go func() {
+		web.Warm()
+		if !web.Offered() {
+			fmt.Fprintf(os.Stderr, "\r\033[KWeb pages go by sight, which is slow. To let swoop read them, open %s in your browser and switch it on.\n", browser.Switch)
+		}
+	}()
 	s.dry = *dry
 	w, h := desk.Size()
 	who := *executor
@@ -469,7 +474,7 @@ func (s *session) loop() error {
 				s.ui.Idle("", false)
 				continue
 			}
-			if s.quick(e) || s.dictate(e) || s.app(e) || s.habit(e) {
+			if s.quick(e) || s.dictate(e) || s.app(e) || s.visit(e) || s.habit(e) {
 				if !s.dictating.Load() {
 					s.backend.Aside(e.text)
 				}
@@ -671,6 +676,22 @@ func (s *session) habit(e event) bool {
 	}
 	fmt.Fprintf(os.Stderr, "  as before: done in %dms\n", time.Since(t0).Milliseconds())
 	s.ui.Idle("✓ "+speech.Clean(e.text), false)
+	return true
+}
+
+// instant does one thing without a model, and reports whether it worked.
+func (s *session) instant(say, action string, raw json.RawMessage) bool {
+	if s.dry {
+		return false
+	}
+	t0 := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := s.desk.Do(ctx, action, raw); err != nil {
+		return false
+	}
+	fmt.Fprintf(os.Stderr, "  %s: done in %dms\n", say, time.Since(t0).Milliseconds())
+	s.ui.Idle("✓ "+say, false)
 	return true
 }
 

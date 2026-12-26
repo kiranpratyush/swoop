@@ -68,7 +68,7 @@ func pickMonitor(ms []platform.Monitor, word, on string) (platform.Monitor, bool
 }
 
 var nicknames = map[string]string{"vscode": "code", "visualstudiocode": "code", "vs": "code", "bravebrowser": "brave", "googlechrome": "chrome",
-	"edge": "msedge", "microsoftedge": "msedge", "filemanager": "folio", "files": "folio"}
+	"browsers": "browser", "webbrowser": "browser", "edge": "msedge", "microsoftedge": "msedge", "filemanager": "folio", "files": "folio"}
 
 func bare(s string) string {
 	s = strings.ToLower(s)

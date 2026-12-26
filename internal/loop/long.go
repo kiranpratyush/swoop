@@ -294,8 +294,15 @@ func ago(d time.Duration) string {
 	return fmt.Sprintf("%.0f minutes", d.Minutes())
 }
 
+// urgent are words that may call off what the hands are about to do. They only decide how
+// soon the hands hear of it: anything else said over work in progress reaches them with
+// their next look, because breaking off costs the whole turn, and much of what a
+// microphone picks up was not meant for them.
+var urgent = regexp.MustCompile(`(?i)\b(no|nope|not|never|stop|wait|hold on|cancel|abort|quit|close|enough|wrong|instead|actually|rather|undo|forget|leave|change|changed|i (said|meant|mean)|(don|doesn|didn|isn|won)['’]?t)\b`)
+
 // stretch lets the hands work once, noting what the user says to them meanwhile. During a
-// job that goes on, that need not disturb them in the middle of a step.
+// job that goes on, that need not disturb them in the middle of a step, nor does it
+// otherwise once they are at work, unless it sounds urgent.
 func (l *Long) stretch(ctx context.Context, task string, steer <-chan string, goes bool) (reply string, heard []string, err error) {
 	type outcome struct {
 		reply string
@@ -318,7 +325,7 @@ func (l *Long) stretch(ctx context.Context, task string, steer <-chan string, go
 					continue
 				}
 				heard = append(heard, s)
-				if goes {
+				if turns, _ := l.World.Progress(); goes || turns > 0 && !urgent.MatchString(s) {
 					l.World.Overheard(s)
 					continue
 				}

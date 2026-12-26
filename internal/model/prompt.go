@@ -11,7 +11,7 @@ import (
 // need explaining.
 func (c Config) prompt(env tool.Env) string {
 	s := env.About() + "\n" + system
-	for _, t := range env.Tools() {
+	for _, t := range toolsOf(env) {
 		s += t.Hint()
 	}
 	return s + c.Extra
@@ -46,7 +46,7 @@ You are woken as soon as the screen changes, and after that many seconds at the 
 What the user says during such a job reaches you as "The user says meanwhile" or "The user now says". Usually it belongs to the job. If they push you to look or to go on, you have been waiting too long: choose fewer seconds from then on.
 
 Your reply:
-- When the request is done, or you need an answer, reply in one or two short sentences without calling a tool. Otherwise do not narrate.
+- When the request is done, or you need an answer, reply in one or two short sentences without calling a tool, or with finish. Otherwise do not narrate.
 - Say what came of the request, and nothing beside it: not what else is open, playing or unchanged, not how you understood the words, not what you did for earlier requests.
 `
 
