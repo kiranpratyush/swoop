@@ -25,7 +25,7 @@ const (
 	frame     = rate / 50 // 20ms
 	DefaultID = "sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25"
 	StopID    = "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
-	VoiceID   = "vits-piper-en_US-lessac-medium"
+	VoiceID   = "vits-piper-en_US-ljspeech-medium"
 )
 
 // ModelDir is where models live.

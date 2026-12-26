@@ -170,3 +170,7 @@ What leaves the machine: your words as text, and what is on show, to Claude, and
 ## Tests
 
 `go test ./...` runs the real binary against a scripted model server in headless sway, VS Code and Brave in throwaway profiles, so it never touches your session. `SWOOP_LIVE=1` adds tests against your real Claude CLI, which use a little of your plan. [Linux](.github/workflows/linux.yml) and [Windows](.github/workflows/windows.yml) are tested on GitHub with every change, Windows on a real desktop. The demo is recorded by `TestFilm…` in `internal/e2e`.
+
+## Licence
+
+[MIT](LICENSE). The libraries and speech models it uses have their own licences, listed in [THIRD_PARTY.md](THIRD_PARTY.md).

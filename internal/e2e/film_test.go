@@ -108,7 +108,7 @@ func TestFilmWeb(t *testing.T) {
 		t.Run(x.take, func(t *testing.T) {
 			w := liveApp(t, "")
 			w.env = append(w.env, "SWOOP_FOCUS=brave-browser")
-			w.browse(x.url)
+			w.browse(x.url, "1.5")
 			time.Sleep(6 * time.Second)
 			film(t, w, x.take, 150*time.Second, []string{"-planner", "off"}, x.typed, x.parts...)
 		})
@@ -144,11 +144,12 @@ func TestFilmCode(t *testing.T) {
 }
 
 // browse opens a page in a new browser, in which links from elsewhere open too.
-func (w *world) browse(url string) {
+func (w *world) browse(url, zoom string) {
 	dir := filepath.Dir(w.log)
 	os.WriteFile(dir+"/Local State", []byte(`{"brave":{"p3a":{"enabled":false,"notice_acknowledged":true}}}`), 0o600)
 	args := []string{"--user-data-dir=" + dir, "--remote-debugging-port=0", "--no-first-run", "--ozone-platform=wayland", "--disable-gpu", "--password-store=basic",
-		"--disable-extensions", "--lang=en", "--force-device-scale-factor=1.5"}
+		"--disable-extensions", "--lang=en", "--force-device-scale-factor=" + zoom,
+		"--host-resolver-rules=MAP *.googlesyndication.com 0.0.0.0, MAP *.doubleclick.net 0.0.0.0, MAP *.adtrafficquality.google 0.0.0.0, MAP *.googletagservices.com 0.0.0.0"}
 	// Links open in this browser too, as they do on a desktop.
 	os.WriteFile(dir+"/bin/xdg-open", []byte("#!/bin/sh\nexec brave '"+strings.Join(args, "' '")+"' \"$1\" >/dev/null 2>&1\n"), 0o700)
 	w.start("brave", append(args, url)...)
@@ -201,7 +202,7 @@ func TestFilmGame(t *testing.T) {
 			w := liveApp(t, "")
 			w.env = append(w.env, "SWOOP_FOCUS=brave-browser")
 			if name == "Ada" {
-				w.browse("https://skribbl.io/")
+				w.browse("https://skribbl.io/", "1.25")
 				time.Sleep(6 * time.Second)
 				w.script(fmt.Sprintf(enter, "swoop Ada", ".button-create"))
 				time.Sleep(3 * time.Second)
@@ -213,7 +214,7 @@ func TestFilmGame(t *testing.T) {
 					w.script(`document.querySelector('#button-start-game').click()`)
 				}()
 			} else {
-				w.browse(<-invite)
+				w.browse(<-invite, "1.25")
 				time.Sleep(6 * time.Second)
 				w.script(fmt.Sprintf(enter, "swoop Bob", ".button-play"))
 				time.Sleep(2 * time.Second)

@@ -27,7 +27,7 @@ const source = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
 var models = []model{
 	{"asr-models", "sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25", "78e2b79fcf7271553a74402a76b771b09ea40117a39566a79f52235b23db6358"},
 	{"asr-models", "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8", "32138e576b4f074155bb3c51f3a7c242c741948b5fce2c6e670cfbf43ccd4775"},
-	{"tts-models", "vits-piper-en_US-lessac-medium", "9e3febfacf0abf4270172d2958bcec246032b7e88efc2720840cc80c93de334e"},
+	{"tts-models", "vits-piper-en_US-ljspeech-medium", "3dfb4b759d8be032a4903a9538d128b0fda2a06ab1de6cbc2d93a97e2dd83dba"},
 	{"kws-models", "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01", "f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a"},
 }
 

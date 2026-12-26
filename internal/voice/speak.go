@@ -25,7 +25,7 @@ func LoadSpeaker() (*Speaker, error) {
 	dir := filepath.Join(ModelDir(), VoiceID)
 	t := sherpa.NewOfflineTts(&sherpa.OfflineTtsConfig{Model: sherpa.OfflineTtsModelConfig{
 		Vits: sherpa.OfflineTtsVitsModelConfig{
-			Model:  filepath.Join(dir, "en_US-lessac-medium.onnx"),
+			Model:  filepath.Join(dir, "en_US-ljspeech-medium.onnx"),
 			Tokens: filepath.Join(dir, "tokens.txt"), DataDir: filepath.Join(dir, "espeak-ng-data"),
 			NoiseScale: 0.667, NoiseScaleW: 0.8, LengthScale: 1,
 		},

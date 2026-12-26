@@ -30,6 +30,12 @@ jobs:
           go build -o out/swoop.exe .
           cp "$(go list -m -f '{{.Dir}}' github.com/k2-fsa/sherpa-onnx-go-windows)"/lib/x86_64-pc-windows-gnu/*.dll out/
           for d in libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll; do f=$(which $d 2>/dev/null) && cp "$f" out/ || true; done
+          mkdir out/licences && cp LICENSE THIRD_PARTY.md out/licences/
+          curl -fsSL -o out/licences/espeak-ng-GPL-3.0.txt https://www.gnu.org/licenses/gpl-3.0.txt
+          go list -deps -f '{{with .Module}}{{if .Dir}}{{.Path}} {{.Dir}}{{end}}{{end}}' . | sort -u | while read -r m d; do
+            for f in "$(cygpath "$d")"/LICEN[CS]E* "$(cygpath "$d")"/NOTICE*; do [ -f "$f" ] && cp "$f" "out/licences/$(echo "$m" | tr / _)-$(basename "$f")" || true; done
+          done
+          git rev-parse HEAD > out/licences/built-from-commit.txt
           cd out && ./swoop.exe bench && ./swoop.exe shot see.jpg && ls -l && ./swoop.exe mics || true
           test -s see.jpg
       - name: Speech

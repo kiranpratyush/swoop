@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	sherpa "github.com/k2-fsa/sherpa-onnx-go-linux"
+	sherpa "github.com/k2-fsa/sherpa-onnx-go/sherpa_onnx"
 )
 
 // Names on show help recognition, but favoured too strongly they are heard in noise and
