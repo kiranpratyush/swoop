@@ -315,6 +315,8 @@ type event struct {
 	alt  string // what the other recogniser heard
 	stop bool
 	eof  bool
+
+	typed bool // rather than said
 }
 
 // session joins everything the user can say or type into one stream of instructions.
@@ -843,6 +845,9 @@ func (s *session) work(first event) error {
 					said = append(said, e.text)
 					s.desk.Heard(e.text)
 					s.ui.Working(e.text)
+					if e.typed {
+						s.backend.Typed(e.full())
+					}
 					select {
 					case steer <- e.full():
 					default:
@@ -905,7 +910,7 @@ func typed(line string) event {
 	if voice.OnlyStop(line) {
 		return event{stop: true}
 	}
-	return event{text: line}
+	return event{text: line, typed: true}
 }
 
 func readLines(r io.Reader, out chan<- event) {

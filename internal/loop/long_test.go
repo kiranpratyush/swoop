@@ -261,7 +261,8 @@ func TestOnlyUrgentWordsInterrupt(t *testing.T) {
 		says  string
 		turns int
 		stops bool
-	}{{"you can search in Google also", 3, false}, {"the king", 3, false}, {"No, not that one", 3, true}, {"don't send it", 3, true}, {"and play some music", 0, true}} {
+		typed bool
+	}{{"mach es lieber blau", 3, true, true}, {"mach es lieber blau", 3, false, false}, {"you can search in Google also", 3, false, false}, {"the king", 3, false, false}, {"No, not that one", 3, true, false}, {"don't send it", 3, true, false}, {"and play some music", 0, true, false}} {
 		steer, w := make(chan string), &watched{turns: x.turns}
 		interrupted := false
 		h := during(func(inner <-chan string) {
@@ -273,7 +274,11 @@ func TestOnlyUrgentWordsInterrupt(t *testing.T) {
 			}
 			w.Unheard() // a look came for it
 		})
-		if _, err := keepAt(h, w).Run(context.Background(), "x", steer); err != nil || interrupted != x.stops {
+		l := keepAt(h, w)
+		if x.typed {
+			l.Typed(x.says)
+		}
+		if _, err := l.Run(context.Background(), "x", steer); err != nil || interrupted != x.stops {
 			t.Errorf("%q after %d turns: interrupted %v, %v", x.says, x.turns, interrupted, err)
 		}
 	}
