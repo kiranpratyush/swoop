@@ -1,4 +1,4 @@
-package desktop
+package draw
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"swoop/internal/keys"
+	"swoop/internal/plugin"
 	"swoop/internal/screen"
 	"swoop/internal/studio"
 	"swoop/internal/tool"
@@ -29,53 +29,41 @@ const (
 type palette struct{ swatches, dialog, hex, ok []int }
 
 // mix gives the program a colour by its code.
-func (d *Desktop) mix(ctx context.Context, by palette, code string) error {
+func (d *Draw) mix(ctx context.Context, by palette, code string) error {
 	click := func(at []int, then screen.Settle) error {
-		if err := d.point(at); err != nil {
+		if err := d.Click(at); err != nil {
 			return err
 		}
-		if err := d.in.Click(keys.Left, 1, 0); err != nil {
-			return err
-		}
-		d.ignore(d.cx, d.cy)
-		_, _, err := d.eye.WaitSettled(ctx, then, nil)
-		return err
-	}
-	press := func(s string) error {
-		c, err := keys.ParseCombo(s)
-		if err != nil {
-			return err
-		}
-		return d.in.Press(ctx, c, 0)
+		d.Bare()
+		return d.Rest(ctx, then)
 	}
 	if len(by.dialog) > 0 {
-		if err := click(by.dialog, fieldOpens); err != nil {
+		if err := click(by.dialog, plugin.Opening); err != nil {
 			return err
 		}
 	}
-	if err := click(by.hex, fieldOpens); err != nil {
+	if err := click(by.hex, plugin.Opening); err != nil {
 		return err
 	}
-	if err := press("ctrl+a"); err != nil { // the old code goes
+	if err := d.Press(ctx, "ctrl+a"); err != nil { // the old code goes
 		return err
 	}
-	if _, err := d.typeOut(ctx, code); err != nil {
+	if _, err := d.Type(ctx, code); err != nil {
 		return err
 	}
 	if len(by.ok) > 0 {
-		return click(by.ok, fieldOpens)
+		return click(by.ok, plugin.Opening)
 	}
-	if err := press("Return"); err != nil {
+	if err := d.Press(ctx, "Return"); err != nil {
 		return err
 	}
-	_, _, err := d.eye.WaitSettled(ctx, fieldOpens, nil)
-	return err
+	return d.Rest(ctx, plugin.Opening)
 }
 
 // paint puts on the colours of a picture, one coat after the other. It picks them itself, and
 // looks at the first stroke of each: only what is on the screen says how wide the brush is
 // and whether the colour was taken.
-func (d *Desktop) paint(ctx context.Context, p *studio.Picture, region []int, by palette, from int, background bool) (tool.Result, error) {
+func (d *Draw) paint(ctx context.Context, p *studio.Picture, region []int, by palette, from int, background bool) (tool.Result, error) {
 	swatches := by.swatches
 	w, h := float64(region[2]-region[0]-1), float64(region[3]-region[1]-1)
 	shades, flat := p.Shades(w, h, colours)
@@ -110,13 +98,14 @@ func (d *Desktop) paint(ctx context.Context, p *studio.Picture, region []int, by
 	if len(swatches)%2 != 0 {
 		return tool.Result{}, errors.New("swatches needs pairs: [x, y, x, y, ...]")
 	}
-	f, err := d.eye.Grab(ctx)
+	f, err := d.Grab(ctx)
 	if err != nil {
 		return tool.Result{}, err
 	}
+	across, down := d.Size()
 	var has []color.RGBA
 	for s := swatches; len(s) > 0; s = s[2:] {
-		if s[0] < 0 || s[1] < 0 || s[0] >= d.w || s[1] >= d.h {
+		if s[0] < 0 || s[1] < 0 || s[0] >= across || s[1] >= down {
 			return tool.Result{}, fmt.Errorf("swatch %v is outside the screenshot", s[:2])
 		}
 		has = append(has, d.colourAt(f, float64(s[0]), float64(s[1])))
@@ -163,13 +152,10 @@ func (d *Desktop) paint(ctx context.Context, p *studio.Picture, region []int, by
 			} else {
 				at := best(want)
 				want = has[at]
-				if err := d.point(swatches[2*at : 2*at+2]); err != nil {
+				if err := d.Click(swatches[2*at : 2*at+2]); err != nil {
 					return tool.Result{}, err
 				}
-				if err := d.in.Click(keys.Left, 1, 0); err != nil {
-					return tool.Result{}, err
-				}
-				d.eye.WaitSettled(ctx, betweenActions, nil)
+				d.Rest(ctx, plugin.Soon)
 			}
 			if m, err = d.try(ctx, ls[0][:2], region[0], region[1]); err != nil {
 				return tool.Result{}, err
@@ -202,7 +188,7 @@ func (d *Desktop) paint(ctx context.Context, p *studio.Picture, region []int, by
 }
 
 // thinPen draws the first line of a picture, and says so if the pen is too wide for the rest.
-func (d *Desktop) thinPen(ctx context.Context, l []studio.Pt, x0, y0 int) error {
+func (d *Draw) thinPen(ctx context.Context, l []studio.Pt, x0, y0 int) error {
 	m, err := d.try(ctx, l, x0, y0)
 	if err != nil || !m.ok || m.wide <= hair || d.toldWide {
 		return err
@@ -218,8 +204,8 @@ type mark struct {
 }
 
 // try draws one line and looks what it left on the screen.
-func (d *Desktop) try(ctx context.Context, l []studio.Pt, x0, y0 int) (m mark, err error) {
-	before, err := d.eye.Grab(ctx)
+func (d *Draw) try(ctx context.Context, l []studio.Pt, x0, y0 int) (m mark, err error) {
+	before, err := d.Grab(ctx)
 	if err != nil {
 		return m, err
 	}
@@ -227,8 +213,8 @@ func (d *Desktop) try(ctx context.Context, l []studio.Pt, x0, y0 int) (m mark, e
 	if _, err := d.stroke(ctx, [][]studio.Pt{l}, x0, y0, studio.Near); err != nil {
 		return m, err
 	}
-	pause(200 * time.Millisecond) // it may be shown late
-	after, err := d.eye.Grab(ctx)
+	Pause(200 * time.Millisecond) // it may be shown late
+	after, err := d.Grab(ctx)
 	if err != nil || after.W != before.W || after.H != before.H {
 		return m, err
 	}
@@ -244,7 +230,7 @@ func (d *Desktop) try(ctx context.Context, l []studio.Pt, x0, y0 int) (m mark, e
 }
 
 // measure compares the screen before and after a stroke from a to b, across it in some places.
-func (d *Desktop) measure(before, after *screen.Frame, a, b studio.Pt) (m mark) {
+func (d *Draw) measure(before, after *screen.Frame, a, b studio.Pt) (m mark) {
 	long := math.Hypot(b.X-a.X, b.Y-a.Y)
 	if long < 1 {
 		return m
@@ -279,9 +265,10 @@ func (d *Desktop) measure(before, after *screen.Frame, a, b studio.Pt) (m mark) 
 }
 
 // colourAt is the colour of a place on the screenshot.
-func (d *Desktop) colourAt(f *screen.Frame, x, y float64) color.RGBA {
-	px := min(max(int(x*float64(f.W)/float64(d.w)), 0), f.W-1)
-	py := min(max(int(y*float64(f.H)/float64(d.h)), 0), f.H-1)
+func (d *Draw) colourAt(f *screen.Frame, x, y float64) color.RGBA {
+	w, h := d.Size()
+	px := min(max(int(x*float64(f.W)/float64(w)), 0), f.W-1)
+	py := min(max(int(y*float64(f.H)/float64(h)), 0), f.H-1)
 	q := f.Pix[py*f.Stride+4*px:]
 	if f.RGB {
 		return color.RGBA{q[0], q[1], q[2], 255}

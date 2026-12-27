@@ -117,6 +117,15 @@ func spotter(score, threshold float32) *sherpa.KeywordSpotter {
 	})
 }
 
+// Second hears a finished sentence again, as a whole. Any recogniser will do.
+type Second interface {
+	// Hear transcribes one utterance. If stale reports true before it begins, nobody waits
+	// for the answer any more.
+	Hear(samples []float32, stale func() bool) string
+	// Expect tells it which names are around. It must not block.
+	Expect(names []string)
+}
+
 // Listener turns an audio stream into events.
 type Listener struct {
 	Rec *Recognizer
@@ -126,7 +135,7 @@ type Listener struct {
 	// the middle of those for longer than between two commands.
 	Patience time.Duration
 	Ready    func(string) bool // may be nil
-	Second   *Refiner          // may be nil
+	Second   Second            // may be nil
 	// Echo reports whether swoop itself is speaking. Whatever is heard then is
 	// probably our own voice, so only "stop" gets through.
 	Echo func() bool
@@ -254,7 +263,7 @@ func (l *Listener) Listen(audio io.Reader, out func(Event)) error {
 			turn := asked.Add(1)
 			go func(out chan<- string, samples []float32) {
 				// Someone who hesitates asks several times over; only the last one counts.
-				out <- l.Second.hear(samples, func() bool { return asked.Load() != turn })
+				out <- l.Second.Hear(samples, func() bool { return asked.Load() != turn })
 			}(second, slices.Clone(all))
 		}
 		if second != nil {
@@ -306,7 +315,7 @@ func (l *Listener) Listen(audio io.Reader, out func(Event)) error {
 			decode()
 		}
 		if stalled && !ended && l.Second != nil && !echo {
-			better = l.Second.Hear(all)
+			better = l.Second.Hear(all, func() bool { return false })
 		}
 		if !stopped && (isStop(text) || isStop(better)) {
 			stopped = true

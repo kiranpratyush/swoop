@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"swoop/internal/dirs"
+	"swoop/internal/draw"
 	"swoop/internal/keys"
 	"swoop/internal/platform"
 	"swoop/internal/screen"
@@ -38,7 +40,10 @@ type easel struct {
 	down    bool
 }
 
-const rowOfColours = 30
+const (
+	rowOfColours = 30
+	other        = 0.1 // colours less alike than this are not the same one
+)
 
 func newEasel(w, h int, brush float64, colours ...color.RGBA) *easel {
 	e := &easel{pair: newPair(), w: w, h: h, brush: brush, pix: make([]byte, w*h*4)}
@@ -199,7 +204,7 @@ func (g easelGlass) Type(_ context.Context, s string) error {
 // use gives a way to call draw.
 func (e *easel) use(t *testing.T) func(in map[string]any) (tool.Result, error) {
 	t.Helper()
-	d, err := Open(Config{MaxLong: e.w, Quality: 50}, e)
+	d, err := Open(Config{MaxLong: e.w, Quality: 50}, e, draw.New(studio.NewFinder(filepath.Join(dirs.State(), "swoop", "pictures"))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,9 +216,9 @@ func (e *easel) use(t *testing.T) func(in map[string]any) (tool.Result, error) {
 }
 
 func TestPaintsWhatIsOnTheScreen(t *testing.T) {
-	defer func(p func(time.Duration)) { pause = p }(pause)
+	defer func(p func(time.Duration)) { draw.Pause = p }(draw.Pause)
 	took := time.Duration(0)
-	pause = func(d time.Duration) { took += d }
+	draw.Pause = func(d time.Duration) { took += d }
 	wall, coat, spot := color.RGBA{120, 170, 230, 255}, color.RGBA{40, 40, 60, 255}, color.RGBA{220, 40, 40, 255}
 	m := image.NewRGBA(image.Rect(0, 0, 420, 420))
 	for y := range 420 {

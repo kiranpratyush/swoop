@@ -1,50 +1,38 @@
-package desktop
+// Package draw is a plugin with which a model draws and paints by hand, with the mouse, in
+// whatever program is open.
+package draw
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strconv"
 	"time"
 
-	"swoop/internal/apps/browser"
-	"swoop/internal/dirs"
-	"swoop/internal/keys"
+	"swoop/internal/plugin"
 	"swoop/internal/studio"
 	"swoop/internal/tool"
 )
 
-// workshop gives the tools for making things to look at, and for drawing by hand in
-// whatever program is open.
-func (d *Desktop) workshop() []tool.Tool {
-	s := &studio.Studio{Finder: studio.NewFinder(filepath.Join(dirs.State(), "swoop", "pictures")), State: filepath.Join(dirs.State(), "swoop", "made"), Folder: dirs.Documents(), Around: dirs.Around(), Later: true}
-	d.studio = s
-	s.Show = func(ctx context.Context, file string) error {
-		if d.apart() { // it may come up in front of what the user is doing
-			if err := d.take(ctx, false); err != nil {
-				return err
-			}
-			defer d.acted()
-			defer d.awaitOpened(ctx)
-		}
-		d.opening = d.windows()
-		d.expect()
-		return d.sys.Show(file)
-	}
-	for _, a := range d.apps {
-		if w, ok := a.(interface {
-			Pictures(context.Context) ([]browser.Picture, error)
-		}); ok {
-			s.OnPage = func(ctx context.Context) (out []studio.Shot, _ error) {
-				ps, err := w.Pictures(ctx)
-				for _, p := range ps {
-					out = append(out, studio.Shot(p))
-				}
-				return out, err
-			}
-		}
-	}
+// Draw is the plugin that draws by hand.
+type Draw struct {
+	plugin.Host
+	pictures *studio.Finder
+
+	makesDo  bool // was told once that the program lacks colours
+	toldWide bool // and that the pen is too wide for lines
+}
+
+// New draws from the pictures that f has found.
+func New(f *studio.Finder) *Draw { return &Draw{pictures: f} }
+
+func (*Draw) Name() string { return "draw" }
+
+// Start forgets what the model was told: it may be another program now.
+func (d *Draw) Start() { d.makesDo, d.toldWide = false, false }
+
+func (d *Draw) Tools(h plugin.Host) []tool.Tool {
+	d.Host = h
 	type sketch struct {
 		Region, Part, Crop []int
 		SVG, Picture       string
@@ -54,7 +42,7 @@ func (d *Desktop) workshop() []tool.Tool {
 		From               int
 	}
 	small := map[string]bool{} // pictures that were said to be too small
-	return append(s.Tools(), tool.New("draw", "Draw by hand with the mouse in the program that is open.", `
+	return []tool.Tool{tool.With(tool.New("draw", "Draw by hand with the mouse in the program that is open.", `
 - draw moves the mouse along lines, with the button held, in any program one can draw in: Paint, a whiteboard, a drawing game. If something with an empty canvas is open, draw there and start nothing else. region is where, inside the canvas on the latest screenshot; use most of the canvas, as more detail fits. There are two ways:
   picture: an id from pictures; it is drawn as an artist would who looks at it, contours first, then details. For anything that exists, such as a person, an animal, a building or a product, this comes out far better than your own svg, so begin with pictures, unless a simple or cartoon drawing is wanted. Ask for the thing itself ("horse"), not for an outline of it, and take the photo that shows all of it, large and sharp, before a calm background. What is small on the canvas can have no detail, so fill it with what matters: crop is the part of the picture to draw, in percent, with a little space around the subject. For a portrait take head and shoulders. Leave crop out if the whole scene is wanted. Afterwards part, with the same picture, region and crop, looks closer at the places that make it what it is, and puts in fine lines and shades. Name up to six in one call, each tightly but with a little space around it: first the main one, such as the face, then the small ones in it, each eye by itself, the mouth; or the dial of a watch and its hands, or the middle of a flower. This makes the likeness, so do it once for every picture that has such places.
   In colour: 1. Call draw with paint, picture, region and crop. It draws nothing and lists the few colours the picture needs. 2. Choose a round brush in the program, about a fortieth of region wide, full opacity, no fill. 3. Find where the program takes the code of a colour: often a text box marked hex or #, in a dialog behind a button such as edit colours, or beside the colours. Open it once to see where things are, and close it again. 4. Call draw again with the same and hex: the place of that text box. If a button has to be clicked first to open it, give it as dialog, and if one has to be clicked to confirm, as ok. It then sets each colour and paints all coats by itself, looks whether the colour and the width are right, and says what is wrong if something is. Never type the codes yourself. Only if there is no such box, give swatches instead: the places of all the colour buttons, [x, y, x, y, ...]. If it says that it is not done, call it again with from. 5. Only then the lines: a dark colour and the thinnest pen, and draw with picture, and then with part, as above. Paint covers lines, so to colour what has only lines, paint over it and draw the lines again. This is far better than your own coloured shapes, or a fill tool, which runs out through gaps in the lines. background: paint that too, which takes longer.
@@ -64,9 +52,10 @@ func (d *Desktop) workshop() []tool.Tool {
 			if len(a.Region) != 4 || a.Region[2]-a.Region[0] < 8 || a.Region[3]-a.Region[1] < 8 {
 				return tool.Result{}, errors.New("draw needs region [x0, y0, x1, y1]")
 			}
+			across, down := d.Size()
 			for _, p := range [][]int{a.Region[:2], {a.Region[2] - 1, a.Region[3] - 1}} {
-				if p[0] < 0 || p[1] < 0 || p[0] >= d.w || p[1] >= d.h {
-					return tool.Result{}, fmt.Errorf("region %v is not inside the %dx%d screenshot", a.Region, d.w, d.h)
+				if p[0] < 0 || p[1] < 0 || p[0] >= across || p[1] >= down {
+					return tool.Result{}, fmt.Errorf("region %v is not inside the %dx%d screenshot", a.Region, across, down)
 				}
 			}
 			w, h := float64(a.Region[2]-a.Region[0]-1), float64(a.Region[3]-a.Region[1]-1)
@@ -74,7 +63,7 @@ func (d *Desktop) workshop() []tool.Tool {
 			from := ""
 			var like []byte
 			if a.Picture != "" {
-				p, err := s.Finder.Get(ctx, a.Picture)
+				p, err := d.pictures.Get(ctx, a.Picture)
 				if err != nil {
 					return tool.Result{}, err
 				}
@@ -133,7 +122,7 @@ func (d *Desktop) workshop() []tool.Tool {
 			}
 			n, err := d.stroke(ctx, lines, a.Region[0], a.Region[1], studio.Near)
 			return tool.Result{Text: fmt.Sprintf("Drew %d of %d lines.", n, len(lines)) + from, Image: like}, err
-		}, tool.Ints("region", "[x0, y0, x1, y1] in the latest full screenshot"), tool.Str("svg?", "what to draw"), tool.Str("picture?", "id from pictures, instead of svg"), tool.Ints("crop?", "[left, top, right, bottom] in percent of the picture: draw only this part of it"), tool.Bool("paint?", "in colour: list the colours that are needed, or paint with swatches"), tool.Ints("swatches?", "[x, y, x, y, ...] the colour buttons of the program on the screenshot"), tool.Ints("hex?", "[x, y] the text box that takes the code of a colour"), tool.Ints("dialog?", "[x, y] what opens the dialog with that box, if it is not always there"), tool.Ints("ok?", "[x, y] what confirms that dialog, if Return does not"), tool.Int("from?", "the coat to go on with"), tool.Bool("background?", "paint the background too"), tool.Ints("part?", "[x0, y0, x1, y1] on the screenshot, or several of these in one list: add detail only there")))
+		}, tool.Ints("region", "[x0, y0, x1, y1] in the latest full screenshot"), tool.Str("svg?", "what to draw"), tool.Str("picture?", "id from pictures, instead of svg"), tool.Ints("crop?", "[left, top, right, bottom] in percent of the picture: draw only this part of it"), tool.Bool("paint?", "in colour: list the colours that are needed, or paint with swatches"), tool.Ints("swatches?", "[x, y, x, y, ...] the colour buttons of the program on the screenshot"), tool.Ints("hex?", "[x, y] the text box that takes the code of a colour"), tool.Ints("dialog?", "[x, y] what opens the dialog with that box, if it is not always there"), tool.Ints("ok?", "[x, y] what confirms that dialog, if Return does not"), tool.Int("from?", "the coat to go on with"), tool.Bool("background?", "paint the background too"), tool.Ints("part?", "[x0, y0, x1, y1] on the screenshot, or several of these in one list: add detail only there")), tool.Traits{Changes: true, Hands: true})}
 }
 
 const (
@@ -145,39 +134,33 @@ const (
 	stride   = 60.0             // the longest way in one step, so that it stays a movement
 )
 
-// pause is a variable for tests, whose programs are never slow.
-var pause = time.Sleep
+// Pause is a variable for tests, whose programs are never slow.
+var Pause = time.Sleep
 
 // stroke draws lines and says how many were finished. It stops when the user takes the mouse.
-func (d *Desktop) stroke(ctx context.Context, lines [][]studio.Pt, x0, y0 int, near float64) (int, error) {
-	// Finer than the screenshot, or curves get corners.
-	const fine = 8
-	to := func(p studio.Pt) error {
-		d.cx, d.cy = x0+int(p.X), y0+int(p.Y)
-		return d.in.Move(int((float64(x0)+p.X)*fine), int((float64(y0)+p.Y)*fine), d.w*fine, d.h*fine)
-	}
-	was, wasY, watched := 0, 0, false
-	defer d.in.Button(keys.Left, false)
+func (d *Draw) stroke(ctx context.Context, lines [][]studio.Pt, x0, y0 int, near float64) (int, error) {
+	pen := d.Pen()
+	to := func(p studio.Pt) error { return pen.To(float64(x0)+p.X, float64(y0)+p.Y) }
+	taken := func() error { return nil }
+	defer pen.Down(false)
 	for i, l := range lines {
 		if err := ctx.Err(); err != nil {
 			return i, err
 		}
-		if d.cfg.Takeover && watched {
-			if x, y, ok := d.sys.Cursor(); ok && (max(x-was, was-x) > 25 || max(y-wasY, wasY-y) > 25) {
-				return i, ErrTakeover
-			}
+		if err := taken(); err != nil {
+			return i, err
 		}
 		if err := to(l[0]); err != nil {
 			return i, err
 		}
-		if d.OnPoint != nil && i%4 == 0 {
-			d.OnPoint(d.in.Name(), float64(d.cx)/float64(d.w), float64(d.cy)/float64(d.h), false)
+		if i%4 == 0 {
+			pen.Shown()
 		}
-		pause(studio.Frame / 2)
-		if err := d.in.Button(keys.Left, true); err != nil {
+		Pause(studio.Frame / 2)
+		if err := pen.Down(true); err != nil {
 			return i, err
 		}
-		pause(studio.Frame)
+		Pause(studio.Frame)
 		at := l[0]
 		if len(l) == 1 { // a dot
 			l = append(l, studio.Pt{X: at.X + 1, Y: at.Y})
@@ -190,9 +173,9 @@ func (d *Desktop) stroke(ctx context.Context, lines [][]studio.Pt, x0, y0 int, n
 					return i, err
 				}
 				if k == n {
-					pause(studio.Pace)
+					Pause(studio.Pace)
 				} else {
-					pause(studio.Pace / 4)
+					Pause(studio.Pace / 4)
 				}
 			}
 			at = p
@@ -200,11 +183,11 @@ func (d *Desktop) stroke(ctx context.Context, lines [][]studio.Pt, x0, y0 int, n
 				return i, ctx.Err()
 			}
 		}
-		if err := d.in.Button(keys.Left, false); err != nil {
+		if err := pen.Down(false); err != nil {
 			return i, err
 		}
-		d.in.Sync()
-		was, wasY, watched = d.sys.Cursor()
+		pen.Sync()
+		taken = d.Watch()
 	}
 	return len(lines), nil
 }

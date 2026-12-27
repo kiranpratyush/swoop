@@ -27,12 +27,21 @@ type omarchy struct {
 
 func (o *omarchy) tool() tool.Tool {
 	type args struct{ Command string }
-	return tool.New("omarchy", "Run an allowed Omarchy system command and return its output.", `
+	return tool.With(tool.New("omarchy", "Run an allowed Omarchy system command and return its output.", `
 - omarchy runs a system command and returns its output; much faster than menus or settings windows. Allowed: `+strings.Join(append(slices.Clone(omarchyExact), omarchyAllowed...), "; ")+`.
   find WORDS searches everything Omarchy can do, and COMMAND --help explains one; use them before saying that something is not possible.
   Arguments: audio output volume N%|raise|lower|mute-toggle; brightness display +N%|N%-|N%; theme set NAME (see theme list); powerprofiles set power-saver|balanced|performance; reminder MINUTES "text", reminder show|clear; toggle idle stay-awake|allow-idle; hyprland monitor scaling|resolution|rotate --monitor NAME VALUE; hyprland workspace layout toggle dwindle|floating|scrolling; display text size N.`,
 		func(ctx context.Context, a args) (tool.Result, error) { return o.run(ctx, a.Command) },
-		tool.Str("command", "the command and its arguments"))
+		tool.Str("command", "the command and its arguments")), tool.Traits{Changes: true, Again: again})
+}
+
+// again reports whether a command does the same thing the second time.
+func again(in json.RawMessage) (json.RawMessage, tool.Repeat) {
+	var a struct{ Command string }
+	if json.Unmarshal(in, &a) != nil || strings.Contains(a.Command, "toggle") || strings.Contains(a.Command, "system") || strings.Contains(a.Command, "reminder") {
+		return nil, tool.Never
+	}
+	return in, tool.Always
 }
 
 // omarchyAllowed lists what the omarchy tool may run, by prefix. Left out on purpose:

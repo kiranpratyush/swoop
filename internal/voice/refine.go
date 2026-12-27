@@ -36,8 +36,16 @@ type Refiner struct {
 	last    time.Time
 }
 
-// LoadRefiner returns nil without error if the model is not installed: it is optional.
-func LoadRefiner() (*Refiner, error) {
+// LoadSecond returns nil without error if the model is not installed: it is optional.
+func LoadSecond() (Second, error) {
+	f, err := loadRefiner()
+	if f == nil { // not an interface that holds nil
+		return nil, err
+	}
+	return f, err
+}
+
+func loadRefiner() (*Refiner, error) {
 	f := &Refiner{dir: filepath.Join(ModelDir(), RefineID)}
 	if _, err := os.Stat(filepath.Join(f.dir, "tokens.txt")); err != nil {
 		return nil, nil
@@ -78,11 +86,7 @@ func (f *Refiner) load(words []string) (*sherpa.OfflineRecognizer, error) {
 }
 
 // Hear transcribes one utterance.
-func (f *Refiner) Hear(samples []float32) string {
-	return f.hear(samples, func() bool { return false })
-}
-
-func (f *Refiner) hear(samples []float32, stale func() bool) string {
+func (f *Refiner) Hear(samples []float32, stale func() bool) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if stale() {
@@ -98,9 +102,6 @@ func (f *Refiner) hear(samples []float32, stale func() bool) string {
 // Expect tells it which names are around. They are built into the recogniser, so a real
 // change means loading another; that happens in the background and not too often.
 func (f *Refiner) Expect(names []string) {
-	if f == nil {
-		return
-	}
 	want := phrasesFor(names)
 	f.wmu.Lock()
 	defer f.wmu.Unlock()
