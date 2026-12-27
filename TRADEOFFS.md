@@ -21,12 +21,15 @@ What swoop gives up for being small and fast, and what does not work yet.
 ## Hearing and obeying
 
 - English only. The microphone is open while swoop runs, so use `swoop mute` around other conversations.
+- Speech is recognised on your computer, and not perfectly: on 77 recordings of one person, about one word in six was wrong. The model gets both recognisers' versions and mostly works out what was meant. With `hear = true` Gemini listens itself, which more than halves that, but sends your recordings to Google.
+- What only the second recogniser hears is ignored, or songs would become requests. Now and then that loses something said very softly.
 - A lone "stop" is caught about 9 times in 10, "okay, stop" 12 in 12. For certainty, move the mouse.
 - It does not always do as told: in our 36 text-only trials with many conditions, Haiku met all of them in 34 to 36, depending on the version.
 
 ## Sight
 
 - Outside VS Code and the browser it goes by sight, and in turns, so it cannot follow moving targets.
+- Whether a page is loading is seen by the browser's bar. A page that changes itself without the browser showing it, as many web apps do, is only watched until it is calm, so a slow one may still be looked at too early.
 - Passwords and card numbers in web forms are recognised by the field's type and name, so an oddly named field can slip through. This needs the browser connection.
 
 ## Slides and drawings
@@ -42,8 +45,8 @@ What swoop gives up for being small and fast, and what does not work yet.
 
 ## Models
 
-- **agy** plans and acts over ACP with direct screenshot vision (calling only swoop's local HTTP MCP `act` tool when acting). Your screenshots, the screen's text, and your recent requests go to Google, and `agy` keeps its conversations under `~/.gemini`. It runs sandboxed in an empty folder with all non-swoop tool permissions rejected.
-- **Copilot** gets only swoop's own tools. In three live trials two went well, and one was refused by Copilot's service. It works at the least reasoning effort that the model offers; with plain `copilot` it chooses both itself, so naming a model is faster. Without the GitHub CLI's sign-in its record of a session, pictures included, lands in `~/.copilot/session-state`: swoop deletes its own when it ends, but not if it is killed, and the text stays in Copilot's `session-store.db`.
+- **agy** plans and acts over ACP with direct screenshot vision (calling only swoop's local HTTP MCP `act` tool when acting). Your screenshots, the screen's text, and your recent requests go to Google, and `agy` keeps its conversations under `~/.gemini`. It runs sandboxed in an empty folder with all non-swoop tool permissions rejected. It does not pass on pictures that a tool returns, so swoop sends them as messages of their own while the tool runs. That was found by trying, with version 1.6.4, and another version may behave differently.
+- **Copilot** gets only swoop's own tools. Whether it shows the model all pictures that they return has not been checked. In three live trials two went well, and one was refused by Copilot's service. It works at the least reasoning effort that the model offers; with plain `copilot` it chooses both itself, so naming a model is faster. Without the GitHub CLI's sign-in its record of a session, pictures included, lands in `~/.copilot/session-state`: swoop deletes its own when it ends, but not if it is killed, and the text stays in Copilot's `session-store.db`.
 - **DeepSeek and OpenRouter** are only tested against a fake server so far.
 
 ## Linux

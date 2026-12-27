@@ -94,7 +94,8 @@ Things to say:
 - **The agent decides, tools are plain.** Tools are small and know no site, language or job. To gather a long list, for example, the model picks one entry, `keep` collects all that look like it, with their links, and `{{kept}}` puts them where they belong, without the model copying a line.
 - **Jobs that go on.** "Tell me when the build is done", "keep playing until it ends". Between steps no model runs: swoop compares the screen and wakes the model when something changes. You can talk to it meanwhile. Moving the mouse only pauses such a job, "stop" ends it, and "continue" takes it up again. It ends by itself after two hours (`max-job = 5h`) or at 95% of your Claude plan's 5-hour limit.
 - **Work side by side.** With two screens, swoop asks at every start which one it may have; you keep the other. There is only one pointer and one keyboard focus, so you take turns: swoop acts when you have paused for a second, then puts both back where you had them. Moving the mouse makes it wait instead of stopping it; "stop" still ends it. Say "work on the other screen" or "stop co-working" to change that. `cowork = off` in the settings skips the question.
-- **Speech stays on your machine.** A streaming model shows words as you speak, and a second one hears each sentence again, primed with names from the open file or page.
+- **It waits for as long as things take.** After a click on a link swoop sees in the browser's bar whether a page is loading, and looks once it is there. A model that tries the same thing in vain is told to go another way.
+- **Speech stays on your machine.** A streaming model shows words as you speak, and a second one hears each sentence again, primed with names from the open file or page. If you want, Gemini [listens for itself](#gemini-for-everything-and-by-ear) instead.
 
 ## Slides, diagrams and drawings
 
@@ -162,13 +163,27 @@ For example, Haiku acting on your Claude plan with Gemini planning on your Googl
 
 What is on your screen goes to the providers you choose. Every other flag works in the settings file too, and flags on the command line win.
 
-`swoop usage` shows what your requests cost at list prices and how much of your Claude plan is used, and of `agy`'s if you use it. It also says where the time of the last week's requests went, for every model.
+### Gemini for everything, and by ear
+
+Gemini can do all of the work, and it is the only model here that can listen to you, rather than read what a recogniser made of it:
+
+    executor = gemini-helium-low
+    planner = off
+    triage = off
+    advisor = off
+    hear = true
+
+On 77 recordings of one person, it got 7% of the words wrong this way, against 16 to 17% for the recognisers on the computer. With `hear = true`, **recordings of what you say go to Google**. Leave that line out to send text only. "Stop" and simple commands still work on your machine, without a model.
+
+### What it costs, and where the time goes
+
+`swoop usage` shows what your requests cost at list prices and how much of your Claude plan is used, and of `agy`'s if you use it. It also says where the time of the last week's requests went, for every model: thinking, acting or waiting, and how many turns failed or changed nothing. [How to read it](docs/ARCHITECTURE.md#finding-out-what-is-slow).
 
 To compare models: `SWOOP_LIVE=1 SWOOP_MINDS="claude-haiku-5-5 claude-sonnet-5-6" go test ./internal/model -run 'LiveMinds|LiveAim|LiveChoose' -v`. `opencode/MODEL` goes through the OpenCode CLI, `gemini…` through agy, and `jev` (LiveChoose only) needs `TYPESAFE_API_KEY`.
 
 ## Layers
 
-New to this? [How swoop works, and how to build it](docs/ARCHITECTURE.md) explains everything from the beginning, with a [tiny agent](docs/mini/main.go) to start from.
+New to this? [How swoop works, and how to build it](docs/ARCHITECTURE.md) explains everything from the beginning, with a [tiny agent](docs/mini/main.go) to start from. [What changed lately, and what it brought](docs/UPDATES-DRAW-LATENCY-RECHECK.md) has the details and the measurements.
 
 Each knows only the one below it through an interface, so the loop can be put on top of something else, and a new system needs nothing above `platform`.
 
@@ -201,7 +216,7 @@ Not covered: on Wayland desktops other than Hyprland, swoop cannot tell which wi
 
 Asked of the model, but not enforced: asking before sending, buying or deleting. Actions run before a reply is complete, so one that is cut off may already have acted.
 
-What leaves the machine: your words as text, and what is on show, to Claude, and to any other provider you choose above. Pictures for slides are looked for at Wikimedia and Openverse, and photos to draw from in your browser, which send the search words there. With `hear = true` and a Gemini model, recordings of what you say go to Google too. What stays otherwise: audio, which is not kept unless you set `record = true` (then the last 500 recordings are in `~/.local/state/swoop/voice`, and `swoop voice` lists them), and a list of your requests and replies in `~/.local/state/swoop/history.jsonl`, of which the planner is shown the last 30 (`-history=false` turns this off). If a tool of swoop fails by a fault of its own, swoop goes on, and `crash.txt` in the same folder says where it happened, for a bug report.
+What leaves the machine: your words as text, and what is on show, to Claude, and to any other provider you choose above. Pictures for slides are looked for at Wikimedia and Openverse, and photos to draw from in your browser, which send the search words there. With `hear = true` and a Gemini model, recordings of what you say go to Google too. What stays otherwise: audio, which is not kept unless you set `record = true` (then the last 500 recordings are in `~/.local/state/swoop/voice`, and `swoop voice` lists them), and a list of your requests and replies, with the names of the actions and their times, in `~/.local/state/swoop/history.jsonl`, of which the planner is shown the last 30 (`-history=false` turns this off). If a tool of swoop fails by a fault of its own, swoop goes on, and `crash.txt` in the same folder says where it happened, for a bug report.
 
 ## Build it yourself
 
@@ -219,7 +234,7 @@ On Windows, with [MinGW-w64](https://www.mingw-w64.org) and Git Bash, `.github/p
 
 ## Tests
 
-`go test ./...` runs the real binary against a scripted model server in headless sway, VS Code and Brave in throwaway profiles, so it never touches your session. `SWOOP_LIVE=1` adds tests against your real Claude CLI, which use a little of your plan. [Linux](.github/workflows/linux.yml) and [Windows](.github/workflows/windows.yml) are tested on GitHub with every change, Windows on a real desktop. The demo is recorded by `TestFilm…` in `internal/e2e`.
+`go test ./...` runs the real binary against a scripted model server in headless sway, VS Code and Brave in throwaway profiles, so it never touches your session. `SWOOP_LIVE=1` adds tests against your real Claude CLI, which use a little of your plan. To see whether a change makes swoop faster or better, [run the 15 everyday tasks](docs/ARCHITECTURE.md#is-it-better-now) before and after it. [Linux](.github/workflows/linux.yml) and [Windows](.github/workflows/windows.yml) are tested on GitHub with every change, Windows on a real desktop. The demo is recorded by `TestFilm…` in `internal/e2e`.
 
 ## Licence
 

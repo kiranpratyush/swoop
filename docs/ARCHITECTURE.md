@@ -336,7 +336,7 @@ After a click, the screen needs a moment. If you take the picture too early, it 
 
 So swoop watches. It takes pictures quickly one after the other and compares them. Once something has changed and then stayed the same for 60 milliseconds, it goes on. If nothing changes at all within 200 milliseconds, it goes on too. This is `WaitSettled` in [`screen/frame.go`](../internal/screen/frame.go).
 
-A web page is a special case. After a click on a link the old page stays on show, perfectly still, until the new one has come from afar, so a calm screen means nothing. `WaitArrived` watches the browser's own bar: the tabs and buttons there start to move as soon as a page is loading. So after a click or Return swoop waits up to 3 seconds if the bar moves, and only a quarter of a second if it does not. Before this, models got a picture of the old page and spent a whole turn on looking again.
+A web page is a special case. After a click on a link the old page stays on show, perfectly still, until the new one has come from afar, so a calm screen means nothing. `WaitArrived` watches the browser's own bar: the tabs and buttons there start to move as soon as a page is loading. So after a click or Return swoop waits up to 3 seconds if the bar moves, and only a quarter of a second if it does not. Before this, models got a picture of the old page and spent a whole turn on looking again. [Part 8](#waiting-for-the-right-moment) has all the ways in which swoop waits.
 
 ### Step 6: look again, and repeat
 
@@ -432,6 +432,35 @@ If something is too small to read, the model can use `zoom` and gets that part e
 
 **Comparing.** To find out whether anything has changed, swoop cuts the picture into tiles of 64 × 64 pixels and counts those that differ. One or two may be a blinking cursor or a clock, so they do not count as movement.
 
+### Waiting for the right moment
+
+*When* a picture is taken matters as much as what is on it. Too early, and the model decides by what is no longer true. Too late, and you wait for nothing. There is no single answer, so there are four ways to wait, all in [`screen/frame.go`](../internal/screen/frame.go) except the last:
+
+| Way | Used | Ends when |
+| --- | --- | --- |
+| `WaitSettled` | after most actions | something changed and has come to rest, or nothing reacts at all |
+| `WaitArrived` | after a click, Return, back or reload in a browser | the new page is there, or the browser shows no sign of loading one |
+| `WaitChanged` | when the model asks for time | something changes, or the time is up |
+| `Watch` in [`watch.go`](../internal/desktop/watch.go) | in jobs that go on | something changes where swoop is at work, or the time is up |
+
+**What never rests must not count.** A video, a spinner or a clock changes all the time. If swoop waited for a wholly calm screen, it would wait for ever. So it keeps count for every tile: one that is different in every single picture is an animation and is left out. If it comes to rest, it counts again.
+
+**How swoop knows that a page is loading.** While a page loads, a browser turns a little circle in its tab, and that moves about 30 times a second. `WaitArrived` looks at the top 90 pixels of the browser's window, where the tabs and the address bar are. It compares them *exactly*, pixel by pixel, because the circle is far too small to make a tile count as changed. The rest is simple:
+
+- The bar has not moved for a quarter of a second, and the page has not changed: nothing was asked for. Go on.
+- The bar moves: wait, although the page is perfectly still.
+- The page has changed a lot, has been calm for 120 ms, and the bar is calm too: it is there.
+- The page has been calm for 600 ms but the bar still moves: something small is still loading. The page can be used, so go on.
+- 3 seconds are over: go on in any case.
+
+It works without a connection to the browser, and on any page, because it goes by the browser and not by the site. swoop's own panel and glow are left out of what is compared, or it would be watching itself.
+
+**When the model asks to wait.** There is a tool `wait`, with a number of seconds. That number is a guess, so swoop does better than to sleep:
+
+- After something that may have loaded a page, `wait` of up to 3 seconds ends when the page has arrived.
+- If `wait` is the *first* thing a model does after a look, it has seen the screen and wants a later one. Then the wait lasts until something changes, or for the whole time. It used to be cut short after 0.7 seconds of calm. The model then saw the same screen as before, took whatever was slow for broken, and began to click around.
+- Otherwise it ends as soon as the screen has come to rest.
+
 ### Text, whenever possible
 
 Pictures are the last resort. They cost more, and a model may misread them. Some programs can say in words what they show. In swoop such a program is an **`App`** ([`internal/apps/apps.go`](../internal/apps/apps.go)). There are two.
@@ -452,6 +481,8 @@ The model answers `fill` with values for 1, 2 and 3. No picture, no aiming, no m
 ### Say only what is new
 
 With each look, the model also gets a list of open windows, the volume, what is playing, and so on. Most of that stays the same from turn to turn. [`Told`](../internal/tool/told.go) remembers what was said last time and leaves out what has not changed. Less text is faster and cheaper, and what matters stands out.
+
+The list also says what does not work at the moment. If the connection to the browser is missing, the list says so in one sentence. Before, the model found out by trying, which cost a turn every time.
 
 ## 9. Models: talking to the brain
 
@@ -493,13 +524,51 @@ What a model is told at the very beginning is the **system prompt**. swoop's is 
 
 ### Forgetting on purpose
 
-The conversation grows with every turn, and all of it is sent again each time. Two things help:
+The conversation grows with every turn, and all of it is sent again each time. Three things help:
 
 - **Caching.** The provider remembers the part that has not changed, and charges much less for it. In the log you see it as `cached`. It only works if the beginning stays exactly the same, which is why swoop only ever adds at the end.
-- **Starting afresh.** Once a conversation is longer than 60,000 tokens, or 25,000 for Gemini, which old pictures slow down more, swoop gets a new one ready beside it. The new one takes over with the next request that finds it ready, so nobody waits for it. It is told, in a few lines, what was asked and answered before.
+- **Starting afresh.** Once a conversation is longer than 60,000 tokens, swoop starts a second program beside the first. The new one takes over with the next request that finds it ready, so nobody waits for it. It is told, in a few lines, what was asked and answered before. For Gemini the limit is 25,000 tokens, because old pictures slow it down far more: with 30 of them, a turn took 5 seconds instead of 3.
 - **Dropping old pictures.** Over the API swoop holds the conversation itself. When there are more than 16 pictures of the screen in it, all but the last 4 are taken out.
 
-One more thing can be repeated for ever: a mistake. `trouble` in [`prompt.go`](../internal/model/prompt.go) counts which kinds of action failed or changed nothing. From the second time on, the model is told so, and to go another way.
+### Turns that lead nowhere
+
+A turn costs a second or more, so the best one is the one that is not needed. Reading the history of real use showed three kinds of wasted turns:
+
+- **Looking too early.** The model got a picture of the old page and had to look again. The waits in [part 8](#waiting-for-the-right-moment) take care of that.
+- **Looking twice.** A model sometimes writes "do this" and "now show me the screen" in one go. But the result of the first shows the screen already. If a call that only looks comes within 150 ms of the one before, no model can have thought in between. swoop answers it with one line instead of another picture. This is `sameBreath` in [`claude.go`](../internal/model/claude.go).
+- **Trying the same again.** Quick models click a dead button five times before they think of anything else. `trouble` in [`prompt.go`](../internal/model/prompt.go) counts, for each request, which kinds of action failed or changed nothing. From the second time on, the model is told so, along with other ways to try: the keyboard instead of the mouse, a menu instead of a button, `zoom` to see where things really are.
+
+### Gemini, through `agy`
+
+Everything above holds for every model. Gemini needed four things of its own, and each is a small lesson in itself.
+
+**It could not see.** `agy` does not show the model any picture that a tool returns. It puts the picture in a file, and the model gets the name of the file. So Gemini saw the screen once, at the start of a request, and then worked blind. In two real sessions not one of 45 later screenshots had reached it. Nothing reported an error: it just clicked in the wrong places and looked stupid.
+
+The way out is `show` in [`acp.go`](../internal/model/acp.go). In the Agent Client Protocol you may send a message while the model is still at work, and pictures in *messages* do arrive. So while the tool `act` is still running, swoop sends the picture as a message of its own, and only then lets the tool return:
+
+```mermaid
+sequenceDiagram
+  participant G as Gemini
+  participant A as agy
+  participant S as swoop
+  G->>A: act: click Search
+  A->>S: act: click Search
+  Note over S: click, wait for the page, take the picture
+  S->>A: a message with the picture
+  A-->>S: the message before it is over
+  S->>A: act has returned, in words
+  A->>G: the words and the picture together
+```
+
+The dashed arrow matters. `agy` ends the earlier message as soon as it has taken in the new one, after about 30 ms, and swoop waits for that. Without it, every picture came one step late.
+
+**It came with a lot of luggage.** `agy` is made for programmers. It brings about 14,000 tokens of instructions and tools for writing code, which Gemini would read in every turn. swoop writes a file that describes an agent of its own, `swoop.md`, and tells `agy` to use that and leave out everything else. About 430 tokens are left, and none of `agy`'s own tools.
+
+**It measures differently.** Gemini learned to give places on a grid from 0 to 1000, whatever the size of the picture. Asked for pixels, it either works them out, which takes seconds, or does not, and misses. So it may use its grid, and [`grid.go`](../internal/model/grid.go) turns the numbers into pixels.
+
+**It can hear.** See [part 11](#letting-the-model-listen).
+
+> **The trick to remember:** when a model does something stupid, find out first what it was really given.
 
 ## 10. The loop: who works when
 
@@ -549,29 +618,36 @@ The planner answers with one keyword and a sentence. Keywords are easy for a pro
 | `NEXT: …` | Not finished yet; do this now |
 | `ONGOING 60: …` | Nothing to do for now; look again after 60 seconds |
 
-**When is something stuck?** swoop does not ask the model whether it is stuck, because it would say no. It counts. If the screen has not changed after two turns in a row, or a "simple" request takes four turns, or any request takes eight, the planner is asked for another way.
+**When is something stuck?** swoop does not ask the model whether it is stuck, because it would say no. It counts. If the screen has not changed after two turns in a row, or a "simple" request takes four turns, or any request takes eight, the planner is asked for another way. The same happens in a job that goes on, if the hands only say "still waiting" three times in a row although the screen keeps changing.
 
 ### Jobs that take hours
 
 "Tell me when the build is done." It would be a waste to have a model stare at the screen. [`long.go`](../internal/loop/long.go) handles this. The model replies `ONGOING 60: waiting for the build`. Now **no model runs at all**. swoop itself compares the screen a few times per second, which costs next to nothing, and wakes the model when something changes, or after 60 seconds at the latest.
 
+Three things keep this cheap without making it slow:
+
+- **It watches only what matters.** That is the window swoop last worked in. A log running in another window does not wake the model, and neither does a spinner.
+- **It is quick while things happen.** Right after the model has done something, a change wakes it after one second.
+- **It calms down.** Each time the model wakes and finds nothing to do, the next pause gets longer: 2 seconds, then 4, 8, and so on up to a minute.
+
 Such a job ends when it is finished, when you say "stop", after two hours, or when 95% of your plan's five-hour limit is used up.
 
 ### Checking its own work
 
-If you say something long, with several parts, small models like to forget one. [`Steady`](../internal/loop/long.go) helps: if a request has 25 words or more, the hands are asked once more at the end to compare, part by part, what you wanted with what they did.
+If you say something long, with several parts, small models like to forget one. [`Steady`](../internal/loop/long.go) helps: if a request has 25 words or more, the hands are asked once more at the end to compare, part by part, what you wanted with what they did. This is only used when there is no planner. Where there is one, it does the checking, and two checks would cost twice.
 
 ### Layers like an onion
 
 These pieces are stacked by wrapping one in the other. Each is a `Hands`, and each contains a `Hands`:
 
-    Long( Pair( Steady( Claude ) ) )
+    Long( Pair( Claude ) )      with a planner
+    Long( Steady( Claude ) )    without one
 
-`Long` asks `Pair` to do something. `Pair` asks `Steady`. `Steady` asks Claude. If you switch off the planner, `Pair` is simply left out, and nothing else changes. That is what interfaces are good for.
+`Long` asks `Pair` to do something, and `Pair` asks Claude. If you switch off the planner, `Steady` takes the place of `Pair`, and nothing else changes. That is what interfaces are good for.
 
 ## 11. Hearing: from sound to words
 
-Speech recognition runs on your computer. Sound never leaves it. The library is [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), and the code is in [`internal/voice`](../internal/voice).
+Speech recognition runs on your computer, and sound does not leave it unless you [ask for that](#letting-the-model-listen). The library is [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), and the code is in [`internal/voice`](../internal/voice).
 
 ### What sound is to a computer
 
@@ -587,13 +663,35 @@ A microphone measures air pressure, here 16,000 times per second. So one second 
 
 The second one can also be told which words to expect. swoop gives it the names on show: names in the open file, in the open page, and of your apps. Unusual names are then heard correctly far more often.
 
-If the two disagree, the second one leads for commands and code, and the streaming one for everything else, unless it lost the last words. The AI model gets **both** versions and works out from the screen which one makes sense.
+### When the two disagree
 
-With `hear = true`, a model that can listen gets the recording as well, and is told to trust it over both transcripts. Of the models swoop can use, only Gemini can, through `agy`. The local recognisers still do the rest: "stop", known commands, and noticing that you have finished. It then waits for only 500 ms of silence, since going on after a pause interrupts the model before it has done anything.
+You might expect the second recogniser to be right, as it hears the whole sentence. That was the first rule here. Then we played 77 recordings of one person to swoop again and compared what it made of them with what had been said, as far as that could be worked out afterwards. With the rule below, wrong words went down from 23.9% to 17.0%. Your voice, microphone and room will give other numbers, but it shows that the later answer is not always the better one.
 
-`agy` has a trap: it does not show the model any picture that a tool returns. It puts the picture in a file and gives the model the file's name. So `show` in [`acp.go`](../internal/model/acp.go) sends each picture as a message of its own while the tool is still running, waits until `agy` has taken it in, about 30 ms, and only then lets the tool return.
+`choose` in [`listen.go`](../internal/voice/listen.go) decides:
 
-Two things make Gemini quicker. `agy` runs with an agent of swoop's own, without the 14,000 tokens of instructions and tools that it brings along. And Gemini gives places on its own grid of 0 to 1000, which [`grid.go`](../internal/model/grid.go) turns into pixels: made to give pixels itself, it either thinks for seconds or misses.
+| Case | Leads |
+| --- | --- |
+| Both heard the same words | the second, because it adds punctuation |
+| It is a command, or you are in the editor | the second, because it knows the names on show |
+| The second heard the same and a few more words at the end | the second, because the first was cut off |
+| Anything else | the streaming one |
+| Only the second heard anything | nobody. It finds words in any noise, and used to take the words of songs for requests |
+
+The AI model gets **both** versions and works out from the screen which one makes sense.
+
+### Letting the model listen
+
+Every transcript throws something away. Some models can listen for themselves, and with `hear = true` they get the recording along with both transcripts, and are told to trust their ears. Of the models swoop can use, only Gemini can do this, and only as the one that acts. On the same 77 recordings:
+
+| Given to the model | Wrong words |
+| --- | --- |
+| nothing: swoop's own recognisers, with the rule above | 17.0% |
+| the sound only, to Gemini Helium | 8.0% |
+| the sound and the transcripts, to Gemini Helium | 7.1% |
+
+The last two are too close to call one better. The first was measured on a busy computer; in use it had been 15.9%. The recognisers are still needed all the same: "stop", known commands, and noticing that you have finished all work without a model. But their transcripts need not be perfect any more, so swoop waits less for them: 500 ms of silence instead of 800, and at most 50 ms for the second recogniser instead of 600. If you were only taking a breath, no harm is done. What you say next interrupts the model before it has done anything, and it gets both recordings.
+
+The recordings travel through [`loop/sound.go`](../internal/loop/sound.go), which hands each one to a model only once. **They go to Google**, which is why this is off until you switch it on.
 
 ### When have you finished speaking?
 
@@ -603,7 +701,7 @@ This is harder than it sounds. Too early, and you are cut off in the middle of a
 - After 160 ms of silence, the second recogniser starts, just in case. If you go on speaking, its work is thrown away.
 - If what it heard is a whole command ("undo"), 240 ms of silence is enough.
 - If it could be a command, 400 ms.
-- For any other sentence, 800 ms, because people pause to think.
+- For any other sentence, 800 ms (`patience` in the settings), because people pause to think. With a model that listens, 500 ms.
 - If the sentence clearly stops in the middle, it waits up to 1.2 seconds more.
 
 > **The trick to remember:** use waiting time for work. While you are still being quiet, the second recogniser has already done its job, so it adds no delay.
@@ -699,13 +797,40 @@ All the ideas from above in one place, the most useful first:
 4. **Text instead of pictures**, wherever a program can describe itself.
 5. **The quick model never waits** for the strong one.
 6. **Reply together with the last action** (`finish`).
-7. **Watch the screen** instead of waiting for a fixed time.
-8. **Keep everything warm**: model programs, speech models and connections are started once.
-9. **Say only what is new.**
+7. **Watch the screen** instead of waiting for a fixed time, and the browser's bar for pages that are on their way.
+8. **Keep everything warm**: model programs, speech models and connections are started once, and a fresh conversation is made ready in the background.
+9. **Say only what is new**, and drop old pictures.
+10. **No turn twice**: skip a look that shows nothing new, and say so when a way leads nowhere.
 
 ### Cheap
 
 The same list makes it cheap, because time and money are both spent on the model. Two more: the strong models are asked only when there is a reason, and while nothing happens, nothing runs. `swoop usage` shows what your requests would cost at list prices.
+
+### Finding out what is slow
+
+Guessing does not work. Both of the biggest finds, blind Gemini and pictures of pages that had not loaded yet, came from reading what had been recorded, not from thinking hard.
+
+So each request leaves a line in `~/.local/state/swoop/history.jsonl` that says where its time went, whichever model did it. `waits` has the sums, and `steps` has every turn:
+
+```json
+{"model": 1.4, "acting": 0.6, "did": ["left_click", "type"], "in": 11792}
+{"model": 1.2, "acting": 0.9, "did": ["left_click"], "same": true, "in": 13100}
+```
+
+`model` is how long the model took, in seconds. `acting` is the actions and the wait for the screen. `did` has the names of the actions, never what was typed or where. `failed` names an action that failed, `same` means that nothing changed on the screen, `cut` that you broke in, and `in` is how long the conversation was, in tokens.
+
+`swoop usage` sums up the last seven days. The numbers here are made up:
+
+    Time in the last 7 days: 40 requests, half of them within 6.2 s, 2.8 turns each.
+      62% model, 24% acting (5% in the wait action), 8% paused in jobs that go on, 6% other.
+      Turns in which an action failed: 9; that changed nothing: 14; that tried the same again after that: 3.
+
+How to read it:
+
+- **Much "model" and many turns**: the model needs too many looks. Can a tool do more in one call, or return more?
+- **Much "acting"**: something waits too long.
+- **Many turns that changed nothing**: clicks miss, or pictures come too early.
+- **Many that tried the same again**: the model is stuck and does not notice. Try a stronger one, or a planner.
 
 ### Safe
 
@@ -715,7 +840,8 @@ There are two kinds of safety, and it is important not to mix them up.
 
 - "Stop", moving the mouse, Ctrl+C and `swoop stop` halt it.
 - Passwords and card numbers in web forms are not read out of the page, not filled in, and no screenshot is taken while one can be read. This needs the browser connection from part 8.
-- Every command it wants to run, and everything it wants to type into a terminal, is shown to you first and needs your click or a typed "yes". While you are asked, its own mouse and keyboard are blocked, so it cannot press the button.
+- Every command it wants to run, and everything it wants to type into a terminal, is shown to you first and needs your click or a typed "yes". While you are asked, its own mouse and keyboard are blocked, so it cannot press the button. You can switch this off with `swoop trust`. It has no shortcut and cannot be spoken, so that a video or a web page does not switch it on for you.
+- In a folder that you have not told VS Code to trust, files can be written, but nothing is run, debugged or tested through VS Code.
 - Files that hold secrets, such as `.env`, are not shown to it.
 - File edits stay inside the folder that is open in VS Code.
 
@@ -763,7 +889,28 @@ w.swoop("fill the form")
 
 Tests whose tools are not installed are skipped. `SWOOP_LIVE=1` adds tests with real models, which use a little of your plan.
 
-One of these is for comparing: `TestLiveBench` has 15 tasks like those people ask for all day, such as searching and reading, filling in a form, closing tabs, or a button that does not work. They run in small programs and on a little web site inside the test. `SWOOP_LIVE=3 SWOOP_MODEL=claude-haiku-5-5 SWOOP_BENCH=before.jsonl go test ./internal/e2e -run LiveBench -v` runs each three times and writes down whether it was right, how long it took and what was done. Do that before and after a change that is meant to make swoop faster or better.
+### Is it better now?
+
+A test says whether something works. It does not say whether swoop got *better*. For that there is `TestLiveBench` in [`bench_test.go`](../internal/e2e/bench_test.go), with 15 tasks like those people ask for all day:
+
+- typing and submitting, and changing one's mind in the middle
+- searching, opening a result and reading it, also when the page is slow, long, or the first links are dead
+- filling in a form, once through the browser connection and once by sight
+- choosing a picture, closing tabs, shopping by price and rating, picking a train
+- drawing a heart, a button that does not work, and a long session of several requests
+
+They run in small programs and on a little web site inside the test, which takes 0.7 seconds for every page, as real ones do. The real model does the work, in an empty home folder and without the tool for commands, so that a lost model cannot touch your files.
+
+    SWOOP_LIVE=3 SWOOP_MODEL=claude-haiku-5-5 SWOOP_BENCH=before.jsonl go test ./internal/e2e -run LiveBench -timeout 60m -v
+
+| Variable | Meaning |
+| --- | --- |
+| `SWOOP_LIVE` | how often each task runs |
+| `SWOOP_MODEL` | the model that acts |
+| `SWOOP_PLANNER` | the planner; none if you leave it out |
+| `SWOOP_BENCH` | a file that gets one line per run: right or not, seconds, turns and actions |
+
+Run it before and after a change that is meant to help, and compare. The same task takes a different time on every run, so do not trust a small difference after three of them. [The updates](UPDATES-DRAW-LATENCY-RECHECK.md#8-what-it-came-to) have an example with real numbers.
 
 On GitHub, each change must pass on Linux and on Windows before it can become part of `main`. This is called **continuous integration**, or CI.
 
@@ -821,6 +968,14 @@ Choose a program with some way in for other programs, such as a music player wit
 
 Then add it with `plugin.OfApp(...)` to the list in `plugins.go`, beside `editor` and `web`. From then on the model gets words instead of pictures for it.
 
+Your type can say more about itself if it has one of these methods. All are optional, and swoop looks for them by itself ([`plugin.go`](../internal/plugin/plugin.go)):
+
+| Method | Says | Example |
+| --- | --- | --- |
+| `Visual() bool` | Words alone miss something now, so send a picture too | a page with a large canvas |
+| `Loads(apps.Window) bool` | In this window a click can bring another page from afar, so wait for it | the browser |
+| `State() string` | Something the model should know before it tries, such as that there is no connection. Empty if all is well | the browser |
+
 ### Exercise 4: another operating system (weeks)
 
 Write a new folder beside `linux` and `windows` with a type that fulfils [`Platform`](../internal/platform/platform.go), and a `host_….go` file that opens it. You will also need sound input in `voice`, and the few small files ending in `_linux.go` or `_windows.go` in other folders. Begin with taking a picture and moving the mouse, and return `ErrUnsupported` for the rest. Nothing in `loop` or `model` needs to change.
@@ -831,7 +986,10 @@ Write a new folder beside `linux` and `windows` with a type that fulfils [`Platf
 | --- | --- |
 | It heard something wrong | `./swoop mics`; then set `record = true` and use `./swoop voice` |
 | It clicks beside the button | `./swoop shot see.jpg`: is this the right monitor, and the whole of it? |
-| It is slow | The `turn …` lines: is it the model, the actions, or the settling? |
+| It is slow | The `turn …` lines: is it the model, the actions, or the settling? For the whole week: `./swoop usage` |
+| It looks at a page before it is there | `browserBar` in [`desktop.go`](../internal/desktop/desktop.go): is the bar of your browser higher than 90 pixels? |
+| A model seems blind | Does it get the pictures at all? Ask it what it sees after its first action. See [part 9](#gemini-through-agy) |
+| It repeats itself | `steps` in `history.jsonl`: turns with `same` or `failed` |
 | It did the wrong thing | The list of actions it printed. Was the request unclear, or did a tool return too little? |
 | You want every detail | `./swoop -trace turns.jsonl "…"` writes the times of each turn into a file |
 
@@ -871,6 +1029,7 @@ You do not learn this by reading. Here is the order in which I would build it. A
 
 | Word | Meaning |
 | --- | --- |
+| **ACP** | Agent Client Protocol: a common language in which programs talk to agents such as Copilot and `agy` |
 | **Agent** | A program in which a model decides what to do next, does it, and looks at the result |
 | **API** | A way for programs to use other programs or services |
 | **CI** | Tests that run by themselves with every change |
@@ -881,6 +1040,7 @@ You do not learn this by reading. Here is the order in which I would build it. A
 | **DevTools protocol** | The way into Chrome-like browsers for programs |
 | **Executor, hands** | The quick model that does the work |
 | **Goroutine** (`go f()`) | In Go: a function that runs at the same time as the rest |
+| **History** | The file in which swoop notes each request, its reply and where the time went |
 | **Interface** | A list of what something must be able to do, without saying how |
 | **JSON** | A text format for data: `{"name": "Ada", "age": 36}` |
 | **Latency** | The time between asking and getting |
@@ -894,9 +1054,11 @@ You do not learn this by reading. Here is the order in which I would build it. A
 | **Settle** | Wait until the screen has stopped changing |
 | **Streaming** | Getting an answer piece by piece while it is being made |
 | **SVG** | A text format for drawings |
+| **Tile** | A square of 64 × 64 pixels. swoop compares pictures tile by tile |
 | **Token** | A piece of a word, by which models count and are paid. Also: a secret password between programs |
 | **Tool** | An action that a model may ask for, and that ordinary code carries out |
 | **Turn** | One trip around the loop: look, think, act |
+| **Transcript** | What a recogniser wrote down of what was said |
 | **Wayland** | The language in which Linux programs and the desktop talk |
 
 ---
