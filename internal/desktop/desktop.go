@@ -74,12 +74,15 @@ type Desktop struct {
 	sight   bool              // something was done since then that only the screen shows
 	note    string            // how the focused app last described itself
 
-	mu      sync.Mutex // guards what others read and write while actions run
-	views   map[string]*view
-	told    tool.Told
-	heard   []string
-	state   string // see system
-	stateAt time.Time
+	mu       sync.Mutex // guards what others read and write while actions run
+	views    map[string]*view
+	told     tool.Told
+	heard    []string
+	state    string // see system
+	stateAt  time.Time
+	shellPID int // a program found to have a shell in it, and when
+	shellAt  time.Time
+	targetID string // window swoop last acted in, for scoped watching
 }
 
 var (
@@ -250,7 +253,7 @@ func (d *Desktop) Observe(ctx context.Context, acted, look bool) (*tool.Seen, er
 	if app != nil && app.Private() {
 		private = "\n(No screenshot: a password or similar is readable on screen.)"
 	}
-	if words != "" && (!look || private != "") {
+	if words != "" && (!look && !visual(app) || private != "") {
 		o.Settle = time.Since(t0)
 		o.Changed = words != d.note
 		d.note, d.seen, d.since, d.sight, d.resting = words, nil, 0, false, false
@@ -271,6 +274,9 @@ func (d *Desktop) Observe(ctx context.Context, acted, look bool) (*tool.Seen, er
 		}
 		if f, o.Changed, err = d.eye.WaitSettled(ctx, afterBatch, base); err == nil && d.seen != nil {
 			o.Changed = o.Changed || screen.Diff(d.seen, f, d.eye.Ignore...) > 0
+		}
+		if words != "" && words != d.note {
+			o.Changed = true
 		}
 	} else {
 		f, err = d.eye.Grab(ctx)
@@ -349,10 +355,15 @@ func (d *Desktop) awaitOpened(ctx context.Context) {
 	}
 }
 
+func visual(a plugin.Reader) bool {
+	v, ok := a.(plugin.Visual)
+	return ok && v.Visual()
+}
+
 // Look sees what there is to see now, without touching what Observe tracks.
 func (d *Desktop) Look(ctx context.Context) (loop.View, error) {
 	app, words := d.describe(ctx, d.at())
-	if words != "" {
+	if words != "" && (!visual(app) || app.Private()) {
 		return loop.View{Note: words + "\n\n" + d.scene()}, nil
 	}
 	if app != nil && app.Private() {
@@ -363,7 +374,10 @@ func (d *Desktop) Look(ctx context.Context) (loop.View, error) {
 		return loop.View{}, err
 	}
 	jpeg, err := screen.Encode(f, image.Rect(0, 0, f.W, f.H), d.w, d.h, d.cfg.Quality)
-	return loop.View{JPEG: jpeg, Note: d.scene()}, err
+	if words != "" {
+		words += "\n\n"
+	}
+	return loop.View{JPEG: jpeg, Note: words + d.scene()}, err
 }
 
 func (d *Desktop) Settle(ctx context.Context, after string) {
@@ -431,10 +445,17 @@ func (d *Desktop) Do(ctx context.Context, name string, raw json.RawMessage) (too
 			return tool.Result{}, err
 		}
 	}
+	var res tool.Result
+	var err error
 	if is.Exact {
-		return t.Do(ctx, raw)
+		res, err = t.Do(ctx, raw)
+	} else {
+		res, err = t.Do(ctx, d.expand(raw))
 	}
-	return t.Do(ctx, d.expand(raw))
+	if err == nil && (is.Hands || is.Changes || is.Page != nil) {
+		d.noteTarget()
+	}
+	return res, err
 }
 
 // kept stands for what an app has remembered for the model, which need not repeat it.
@@ -504,6 +525,9 @@ func (d *Desktop) ignore(x0, y0 int) {
 // swoop is done, unless they moved it meanwhile or it would land on another window and
 // take the focus with it.
 func (d *Desktop) Home() func() {
+	d.mu.Lock()
+	d.targetID = ""
+	d.mu.Unlock()
 	if d.co.on != "" {
 		return func() {} // it does so after every turn
 	}

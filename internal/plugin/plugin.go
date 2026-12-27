@@ -35,6 +35,10 @@ type Reader interface {
 	Private() bool
 }
 
+// Visual is a Reader that can say when words alone miss what matters on screen, such as a
+// page with a large visible canvas.
+type Visual interface{ Visual() bool }
+
 // Keeper is a plugin that remembers something long, which a model can then write as
 // {{kept}} in the input of any tool.
 type Keeper interface{ Kept() string }
@@ -126,4 +130,11 @@ func (p program) Kept() string {
 		return k.Kept()
 	}
 	return ""
+}
+
+func (p program) Visual() bool {
+	if v, ok := p.App.(Visual); ok {
+		return v.Visual()
+	}
+	return false
 }

@@ -48,21 +48,37 @@ func Loose(pen float64) float64 { return max(Near, 0.6*pen) }
 // shades go on in their order, like coats: the first one of the background covers all of it,
 // and the first one of what is in front all of that, and each goes a little under those after it, so that no paper shows.
 func (p *Picture) Paint(w, h float64, n, k int, pen float64, most time.Duration) (out [][]Pt, missed int) {
+	return p.PaintGroup(w, h, n, []int{k}, pen, most)
+}
+
+// PaintGroup is Paint for one or more shades that share the same paint (such as swatches on
+// a limited palette), painted together in one coat without overlapping strokes deep inside
+// much larger later coats.
+func (p *Picture) PaintGroup(w, h float64, n int, ks []int, pen float64, most time.Duration) (out [][]Pt, missed int) {
 	f := p.fewTones(w, h, n)
-	if k < 0 || k >= len(f.shades) {
+	if len(ks) == 0 {
 		return nil, 0
 	}
+	inGroup := make([]bool, len(f.shades))
+	first := len(f.shades)
+	for _, k := range ks {
+		if k < 0 || k >= len(f.shades) {
+			return nil, 0
+		}
+		inGroup[k] = true
+		first = min(first, k)
+	}
 	mask := &toneMap{f.w, f.h, make([]float64, f.w*f.h)}
-	mine := f.shades[k].Behind
-	base := k == 0 || f.shades[k-1].Behind != mine
+	mine := f.shades[first].Behind
+	base := first == 0 || f.shades[first-1].Behind != mine
 	for i, o := range f.of {
-		if o == k || base && f.shades[o].Behind == mine {
+		if inGroup[o] || base && f.shades[o].Behind == mine {
 			mask.v[i] = 1
 		}
 	}
 	under := mask.reach(max(1, int(pen/f.s)), 1).reach(max(1, int(pen/f.s)), -1)
 	for i, o := range f.of {
-		if o > k && under.v[i] > 0.5 {
+		if o > first && !inGroup[o] && under.v[i] > 0.5 {
 			mask.v[i] = 1
 		}
 	}
@@ -162,22 +178,28 @@ func (p *Picture) reduce(w, h float64, n int) *fewTones {
 		}
 	}
 	f.of = make([]int, len(px))
-	// A plain coat is as calm as a wall. But what is in front seldom reaches the top.
+	// A plain coat is as calm as a wall. Check top, left and right borders (above the floor
+	// where subjects usually stand) so tall subjects touching the top edge still separate.
 	if len(back) > len(px)/20 {
 		f.group(px, back, 3, true)
-		top := make([]int, len(f.shades))
+		edge := make([]int, len(f.shades))
+		strip := max(1, min(f.w, f.h)/50)
+		floor := f.h * 9 / 10
 		for _, i := range back {
-			if i < f.w*max(1, f.h/50) {
-				top[f.of[i]]++
+			x, y := i%f.w, i/f.w
+			if y < strip || y < floor && (x < strip || x >= f.w-strip) {
+				edge[f.of[i]]++
 			}
 		}
+		need := f.w * strip / 12
 		for k := range f.shades {
 			f.shades[k].Behind = slices.ContainsFunc(f.shades, func(s Shade) bool {
 				j := slices.Index(f.shades, s)
-				return top[j] >= f.w*max(1, f.h/50)/12 && (j == k || apart(s.lab, f.shades[k].lab) < 0.12)
+				return edge[j] >= need && (j == k || apart(s.lab, f.shades[k].lab) < 0.12)
 			})
 		}
-		// It goes on up to the contours, which are not calm themselves.
+		// It goes on up to the contours, and across soft sky/cloud gradients into pockets
+		// behind spires or trees.
 		in := make([]bool, len(px))
 		var todo []int
 		for _, i := range back {
@@ -185,14 +207,29 @@ func (p *Picture) reduce(w, h float64, n int) *fewTones {
 				todo = append(todo, i)
 			}
 		}
+		nearBack := func(v [3]float64) (int, bool) {
+			best, at := 0.085, -1
+			for k, s := range f.shades {
+				if s.Behind {
+					if d := apart(v, s.lab); d <= best {
+						best, at = d, k
+					}
+				}
+			}
+			return at, at >= 0
+		}
 		for len(todo) > 0 {
 			i := todo[0]
 			todo = todo[1:]
 			for _, j := range [4]int{i - 1, i + 1, i - f.w, i + f.w} {
-				if j < 0 || j >= len(px) || in[j] || (j-i == 1 || i-j == 1) && j/f.w != i/f.w || apart(px[j], f.shades[f.of[i]].lab) > 0.06 {
+				if j < 0 || j >= len(px) || in[j] || (j-i == 1 || i-j == 1) && j/f.w != i/f.w {
 					continue
 				}
-				in[j], f.of[j] = true, f.of[i]
+				k, ok := nearBack(px[j])
+				if !ok {
+					continue
+				}
+				in[j], f.of[j] = true, k
 				todo = append(todo, j)
 			}
 		}
@@ -391,33 +428,38 @@ func (f *fewTones) settle(r int) {
 // calm evens out what is alike and keeps borders.
 func calm(px [][3]float64, w, h int) [][3]float64 {
 	out := make([][3]float64, len(px))
-	for i, v := range px {
-		var sum [3]float64
-		all := 0.0
-		for dy := -2; dy <= 2; dy++ {
-			for dx := -2; dx <= 2; dx++ {
-				x, y := i%w+dx, i/w+dy
-				if x < 0 || y < 0 || x >= w || y >= h {
-					continue
-				}
-				q := px[y*w+x]
-				d := apart(v, q) / 0.05
-				g := 1 / (1 + d*d*d*d)
-				all += g
-				for c := range 3 {
-					sum[c] += g * q[c]
+	const inv = 1.0 / (0.05 * 0.05)
+	for y := range h {
+		y0, y1 := max(0, y-2), min(h-1, y+2)
+		for x := range w {
+			i := y*w + x
+			v := px[i]
+			var s0, s1, s2, all float64
+			x0, x1 := max(0, x-2), min(w-1, x+2)
+			for ny := y0; ny <= y1; ny++ {
+				row := ny * w
+				for nx := x0; nx <= x1; nx++ {
+					q := px[row+nx]
+					d2 := apart2(v, q) * inv
+					g := 1 / (1 + d2*d2)
+					all += g
+					s0 += g * q[0]
+					s1 += g * q[1]
+					s2 += g * q[2]
 				}
 			}
+			out[i] = [3]float64{s0 / all, s1 / all, s2 / all}
 		}
-		out[i] = [3]float64{sum[0] / all, sum[1] / all, sum[2] / all}
 	}
 	return out
 }
 
-func apart(a, b [3]float64) float64 {
+func apart2(a, b [3]float64) float64 {
 	x, y, z := a[0]-b[0], a[1]-b[1], a[2]-b[2]
-	return math.Sqrt(x*x + 2*y*y + 2*z*z)
+	return x*x + 2*y*y + 2*z*z
 }
+
+func apart(a, b [3]float64) float64 { return math.Sqrt(apart2(a, b)) }
 
 // lab gives a colour in Oklab, where equal steps look equal.
 func lab(r, g, b uint8) [3]float64 {

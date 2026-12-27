@@ -120,9 +120,17 @@ globalThis.swoop ||= (() => {
     flush();
     // A secret in plain sight would be in a screenshot too.
     const bare = [...document.querySelectorAll("input,textarea")].some((el) => el.type !== "password" && el.type !== "hidden" && el.value && secret(el) && near(el, 0));
+    // A large visible canvas holds content (drawings, maps, games) that text alone misses.
+    const canvas = [...document.querySelectorAll("canvas")].some((el) => {
+      if (!(el.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true)) return false;
+      const r = el.getBoundingClientRect();
+      const w = Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0));
+      const h = Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0));
+      return w >= 240 && h >= 180 && w * h >= innerWidth * innerHeight * 0.12;
+    });
     const total = document.documentElement.scrollHeight;
     const pos = total > H * 1.2 ? `Scrolled ${Math.round(100 * scrollY / Math.max(1, total - H))}% of a page ${(total / H).toFixed(1)} screens long.` : "";
-    return { url: location.href, title: document.title, pos, cut, frames, bare, text: out.join("\n") };
+    return { url: location.href, title: document.title, pos, cut, frames, bare, canvas, text: out.join("\n") };
   }
 
   const fire = (el, ...types) => types.forEach((t) => el.dispatchEvent(new (win(el).Event)(t, { bubbles: true })));

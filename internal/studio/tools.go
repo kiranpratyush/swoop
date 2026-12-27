@@ -42,8 +42,8 @@ func (s *Studio) Finish(ctx context.Context) {
 
 // Shot is a picture as a web page shows it.
 type Shot struct {
-	Data        []byte
-	Title, From string
+	Data             []byte
+	Title, From, URL string
 }
 
 // made is what is remembered of a piece of work.

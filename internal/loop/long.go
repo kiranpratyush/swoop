@@ -37,6 +37,10 @@ func Ongoing(reply string) (wait time.Duration, note string, ok bool) {
 // know, so the conversation before it can go.
 const Resumed = "(Still on the same job"
 
+// passiveMark notes that several wakes after screen changes produced no action, signalling
+// a planner (if any) to inspect if the hands still wait without acting.
+const passiveMark = "(The screen has changed several times while you waited without acting"
+
 // job is what has to survive for as long as it takes, whatever happens to a conversation.
 // It is kept as it was said: what any of it means is for the hands to judge.
 type job struct {
@@ -149,9 +153,26 @@ const (
 	maxStretches = 5 // in a row that ran out of turns without the hands saying where they are
 	maxWait      = time.Minute
 	minWait      = 2 * time.Second
+	fastWait     = time.Second      // earliest wake right after an active turn
+	passiveLimit = 3                // consecutive no-op wakes on screen change before escalating
 	reopen       = 15 * time.Minute // for how long the last job may still be meant
 	answerIn     = 20 * time.Second // to a question, before going on without an answer
 )
+
+// backoff chooses how soon and how late to wake again. Right after an active turn it wakes
+// quickly on screen changes; repeated no-op wakes back off smoothly up to maxWait even when
+// the model asks for a short interval.
+func backoff(wait time.Duration, quiet int) (earliest, latest time.Duration) {
+	if quiet == 0 {
+		return min(wait, fastWait), wait
+	}
+	step := min(maxWait, minWait<<min(quiet-1, 5))
+	latest = wait
+	if quiet >= passiveLimit && latest < step {
+		latest = step
+	}
+	return min(latest, step), latest
+}
 
 var retry = []time.Duration{3 * time.Second, 15 * time.Second, 45 * time.Second}
 
@@ -169,7 +190,8 @@ func (l *Long) Run(ctx context.Context, task string, steer <-chan string) (reply
 			l.last = j
 		}
 	}()
-	quiet, failed, breathless, unanswered := 0, 0, 0, 0
+	quiet, passive, failed, breathless, unanswered := 0, 0, 0, 0, 0
+	lastChanged := false
 	for {
 		l.stretches++
 		l.World.Begin()
@@ -191,6 +213,11 @@ func (l *Long) Run(ctx context.Context, task string, steer <-chan string) (reply
 		if turns > 0 || len(heard) > 0 {
 			unanswered = 0
 		}
+		if more && turns == 0 && len(heard) == 0 && lastChanged {
+			passive++
+		} else if turns > 0 || len(heard) > 0 || !more {
+			passive = 0
+		}
 		switch {
 		case yield:
 			wait, note = 5*time.Second, "paused while you use the mouse; say stop to end it"
@@ -207,7 +234,7 @@ func (l *Long) Run(ctx context.Context, task string, steer <-chan string) (reply
 			failed, breathless = 0, 0
 		case len(unheard) > 0: // said just as they finished
 		case !j.goes:
-			return reply, nil
+			return result(reply), nil
 		case reply == "-": // that was not meant for us, so carry on
 			wait = 5 * time.Second
 		case question && unanswered < 2: // the job does not hang on one misheard word
@@ -216,7 +243,7 @@ func (l *Long) Run(ctx context.Context, task string, steer <-chan string) (reply
 			l.asking.Store(true)
 		default:
 			j.unfinished = question
-			return reply, nil
+			return result(reply), nil
 		}
 		if time.Since(j.began) > l.Max {
 			j.unfinished = true
@@ -240,16 +267,17 @@ func (l *Long) Run(ctx context.Context, task string, steer <-chan string) (reply
 			quiet = 0
 		}
 		happened := ""
+		lastChanged = false
 		if len(unheard) > 0 && !yield {
 			happened = j.told(unheard...)
 		} else if wait > 0 {
-			earliest := min(maxWait, max(wait/3, min(wait, minWait)), minWait<<min(quiet, 5))
+			earliest, latest := backoff(wait, quiet)
 			if yield || question {
-				earliest = wait
+				earliest, latest = wait, wait
 			}
-			fmt.Fprintf(l.Log, "  ongoing (%s): %s; looking again within %s\n", ago(time.Since(j.began)), note, wait)
+			fmt.Fprintf(l.Log, "  ongoing (%s): %s; looking again within %s\n", ago(time.Since(j.began)), note, latest)
 			t0 := time.Now()
-			changed, said, err := l.pause(ctx, earliest, wait, steer)
+			changed, said, err := l.pause(ctx, earliest, latest, steer)
 			if err != nil {
 				return "", err
 			}
@@ -257,12 +285,16 @@ func (l *Long) Run(ctx context.Context, task string, steer <-chan string) (reply
 			case said != "":
 				happened = j.told(said)
 				j.hear(said)
-				quiet, unanswered = 0, 0
+				quiet, passive, unanswered = 0, 0, 0
 			case changed:
+				lastChanged = true
 				happened = fmt.Sprintf("The screen changed after %s.", ago(time.Since(t0)))
 			default:
 				happened = fmt.Sprintf("The screen did not change for %s.", ago(time.Since(t0)))
 			}
+		}
+		if lastChanged && passive >= passiveLimit-1 && (passive+1)%passiveLimit == 0 {
+			happened += "\n" + passiveMark + ". Look closely at what is happening now before waiting again.)"
 		}
 		if question && j.asked != "" {
 			happened += fmt.Sprintf(" You asked the user %q and they did not answer. Decide it yourself if there is a sensible way and it is not on your ask-first list; otherwise go on with the rest of the job. Do not ask it again.", j.asked)

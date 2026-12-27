@@ -194,6 +194,9 @@ func (p *Pair) Run(parent context.Context, task string, steer <-chan string) (st
 	if p.told = ""; err == nil && !own {
 		p.told = reply
 	}
+	if err == nil && !isOngoing(reply) {
+		reply = result(reply)
+	}
 	return reply, err
 }
 
@@ -288,6 +291,7 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 	// user said, without the second recogniser's version.
 	question := "NEW: " + task
 	again := strings.HasPrefix(task, Resumed)
+	passive := strings.Contains(task, passiveMark)
 	if first, _, _ := strings.Cut(task, "\n"); again {
 		question, job = "", planned // the thinking was done at the start; the result is still checked
 	} else if Plain(first) {
@@ -342,7 +346,7 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 				continue
 			}
 			forget()
-			job, answer, followUps, rescuedAt, rescues = unknown, "", 0, 0, 0
+			job, answer, followUps, rescuedAt, rescues, passive = unknown, "", 0, 0, 0, false
 			did := ""
 			if working && len(p.world.Deeds()) > 0 {
 				did = "\n(Of the work you were in the middle of, this has been carried out, so do not do it twice:\n" + p.world.Journal() + ")"
@@ -388,7 +392,7 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 				return "", true, o.err
 			case strings.TrimSpace(o.reply) == "-":
 				return o.reply, true, nil
-			case isOngoing(o.reply), again && asks(o.reply): // nothing to check yet
+			case isOngoing(o.reply) && !(passive && len(p.world.Deeds()) == 0), again && asks(o.reply): // nothing to check yet
 				return o.reply, true, nil
 			case question != "": // finished before we could even ask
 				think(question, p.world.LastView(), false)

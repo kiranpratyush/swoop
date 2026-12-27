@@ -8,6 +8,7 @@ import (
 	"image"
 	"runtime"
 	"slices"
+	"time"
 
 	"swoop/internal/keys"
 	"swoop/internal/platform"
@@ -85,8 +86,27 @@ func (d *Desktop) focusedWindow() (platform.Window, bool) {
 	return ws[i], true
 }
 
+// shell says whether typing into a window may reach a shell. Only a yes is remembered: a
+// no may be out of date as soon as the next key opens a terminal.
 func (d *Desktop) shell(w platform.Window) bool {
-	return d.sys.Shell(w) || slices.Contains(known(w.Class), "terminal")
+	if slices.Contains(known(w.Class), "terminal") {
+		return true
+	}
+	if w.PID > 0 {
+		d.mu.Lock()
+		if d.shellPID == w.PID && time.Since(d.shellAt) < 500*time.Millisecond {
+			d.mu.Unlock()
+			return true
+		}
+		d.mu.Unlock()
+	}
+	ok := d.sys.Shell(w)
+	if ok && w.PID > 0 {
+		d.mu.Lock()
+		d.shellPID, d.shellAt = w.PID, time.Now()
+		d.mu.Unlock()
+	}
+	return ok
 }
 
 // Keys that only move about or take something back, in any shell.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
 
 	"swoop/internal/keys"
 	"swoop/internal/plugin"
@@ -14,15 +15,33 @@ import (
 // host is the desktop as plugins see it.
 type host struct{ d *Desktop }
 
+// pen caches the active monitor bounds for the duration of a stroke batch so Taken does not
+// query the window manager over IPC on every line.
+type pen struct {
+	host
+	at image.Rectangle
+	ok bool
+}
+
 var (
 	_ plugin.Host = host{}
-	_ plugin.Pen  = host{}
+	_ plugin.Pen  = pen{}
 )
 
 func (h host) Size() (int, int)                                { return h.d.Size() }
 func (h host) Grab(ctx context.Context) (*screen.Frame, error) { return h.d.eye.Grab(ctx) }
 func (h host) Bare()                                           { h.d.ignore(h.d.cx, h.d.cy) }
-func (h host) Pen() plugin.Pen                                 { return h }
+
+func (h host) Pen() plugin.Pen {
+	p := pen{host: h}
+	for _, m := range h.d.sys.Monitors() {
+		if m.Name == h.d.in.Name() {
+			p.at, p.ok = m.At, true
+			break
+		}
+	}
+	return p
+}
 
 func (h host) Rest(ctx context.Context, how screen.Settle) error {
 	_, _, err := h.d.eye.WaitSettled(ctx, how, nil)
@@ -67,19 +86,15 @@ func (h host) To(x, y float64) error {
 	return d.in.Move(int(x*fine), int(y*fine), d.w*fine, d.h*fine)
 }
 
-func (h host) Taken() error {
-	d := h.d
+func (p pen) Taken() error {
+	d := p.d
 	x, y, ok := d.sys.Cursor()
-	if !d.cfg.Takeover || !ok {
+	if !d.cfg.Takeover || !ok || !p.ok {
 		return nil
 	}
-	for _, m := range d.sys.Monitors() {
-		if m.Name == d.in.Name() {
-			tx, ty := m.At.Min.X+d.cx*m.At.Dx()/d.w, m.At.Min.Y+d.cy*m.At.Dy()/d.h
-			if max(x-tx, tx-x) > 40 || max(y-ty, ty-y) > 40 {
-				return ErrTakeover
-			}
-		}
+	tx, ty := p.at.Min.X+d.cx*p.at.Dx()/d.w, p.at.Min.Y+d.cy*p.at.Dy()/d.h
+	if max(x-tx, tx-x) > 40 || max(y-ty, ty-y) > 40 {
+		return ErrTakeover
 	}
 	return nil
 }

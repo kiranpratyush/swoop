@@ -9,17 +9,21 @@ import (
 	"time"
 )
 
-// Picture is one that a page shows, as the browser has it already: nothing is loaded for it.
+// Picture is one that a page shows. Data holds the bytes already cached by the browser when
+// available; URL is set as an https fallback when a cross-origin image lives outside the main
+// frame's resource cache.
 type Picture struct {
-	Data        []byte
-	Title, From string
+	Data             []byte
+	Title, From, URL string
 }
 
 const onShow = `[...document.images].map(i => {
   const r = i.getBoundingClientRect(), v = i.checkVisibility?.({opacityProperty: true, visibilityProperty: true}) ?? true;
   const near = i.closest("a,figure,[role=listitem],li,div");
-  return {u: i.currentSrc || i.src, t: (i.alt || i.title || near?.innerText || "").replace(/\s+/g, " ").trim().slice(0, 90), a: r.width * r.height,
-    ok: v && r.width >= 80 && r.height >= 60 && i.naturalWidth >= 100 && r.bottom > -2 * innerHeight && r.top < 3 * innerHeight};
+  const nw = i.naturalWidth, nh = i.naturalHeight, ratio = Math.max(r.width / Math.max(1, r.height), r.height / Math.max(1, r.width));
+  const a = r.width * r.height * (i.complete ? 1 : 0.1) * (Math.min(nw, nh) >= 400 ? 4 : 1);
+  return {u: i.currentSrc || i.src, t: (i.alt || i.title || near?.innerText || "").replace(/\s+/g, " ").trim().slice(0, 90), a,
+    ok: v && r.width >= 80 && r.height >= 60 && nw >= 100 && nh >= 60 && ratio < 4.5 && r.bottom > -2 * innerHeight && r.top < 3 * innerHeight};
 }).filter(i => i.ok && i.u).sort((a, b) => b.a - a.a).slice(0, 40)`
 
 // Pictures gives those of the page that was described last, the largest first.
@@ -88,9 +92,12 @@ func (b *Browser) Pictures(ctx context.Context) ([]Picture, error) {
 			}
 			if err = b.c.call(ctx, s, "Page.getResourceContent", map[string]any{"frameId": tree.FrameTree.Frame.ID, "url": i.U}, &r); err == nil && r.Base64Encoded {
 				p.Data, err = base64.StdEncoding.DecodeString(r.Content)
+			} else if strings.HasPrefix(i.U, "https://") {
+				// Cross-origin full-res previews (e.g. Google Images) may live outside the top frame cache.
+				p.URL, err = i.U, nil
 			}
 		}
-		if err == nil && len(p.Data) > 0 {
+		if err == nil && (len(p.Data) > 0 || p.URL != "") {
 			out = append(out, p)
 		}
 	}

@@ -686,12 +686,13 @@ func hatch(w, h int, angle, gap float64, dark func(Pt) bool) (out [][]Pt) {
 		}
 		var next [][]Pt
 		for _, l := range open {
+			end := l[len(l)-1]
 			best, to, turn := 1.35*gap, -1, false
 			for i, r := range runs {
-				if d := dist(l[len(l)-1], r[0]); d < best {
+				if d := dist(end, r[0]); d < best && in(Pt{(end.X + r[0].X) / 2, (end.Y + r[0].Y) / 2}) {
 					best, to, turn = d, i, false
 				}
-				if d := dist(l[len(l)-1], r[1]); d < best {
+				if d := dist(end, r[1]); d < best && in(Pt{(end.X + r[1].X) / 2, (end.Y + r[1].Y) / 2}) {
 					best, to, turn = d, i, true
 				}
 			}

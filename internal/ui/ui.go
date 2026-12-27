@@ -385,7 +385,7 @@ func (u *UI) Point(monitor string, x, y float64, click bool) {
 	}
 	w, h := u.scr.Size(monitor)
 	u.change(func(s *state) {
-		if h > 3*Height && !s.typing && over(w, h, x, y, s.low) {
+		if h > 3*Height && !s.typing && s.ask == (Question{}) && over(w, h, x, y, s.low) {
 			s.low = !s.low
 		}
 		s.monitor, s.x, s.y, s.pointer = monitor, x, y, true

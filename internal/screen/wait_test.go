@@ -2,6 +2,7 @@ package screen
 
 import (
 	"context"
+	"image"
 	"testing"
 	"time"
 )
@@ -42,5 +43,62 @@ func TestWaitChanged(t *testing.T) {
 		if early := time.Since(t0) < time.Second; early != c.early {
 			t.Errorf("%s: waited %v", name, time.Since(t0))
 		}
+	}
+}
+
+func TestWaitSettledIgnoresAnimation(t *testing.T) {
+	// A 4-tile video/GIF keeps changing (> Noise=2), while the rest of the screen is still.
+	// WaitSettled should auto-ignore the animated tiles instead of stalling for Max.
+	var frame byte
+	e := &Eye{Source: film{time.Now(), func(_ time.Duration, p []byte) {
+		frame++
+		for _, tx := range []int{0, 64, 128, 192} {
+			p[tx*4] = frame
+		}
+	}}}
+	t0 := time.Now()
+	_, _, err := e.WaitSettled(context.Background(), Settle{Quiet: 50 * time.Millisecond, NoReact: 150 * time.Millisecond, Max: 900 * time.Millisecond}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(t0); took > 450*time.Millisecond {
+		t.Errorf("stalled on animated tiles: took %v (want well below 900ms Max)", took)
+	}
+}
+
+func TestDiffInAndTrackAnimated(t *testing.T) {
+	mk := func(mark func(p []byte)) *Frame {
+		p := make([]byte, 256*128*4)
+		if mark != nil {
+			mark(p)
+		}
+		return &Frame{Pix: p, W: 256, H: 128, Stride: 256 * 4}
+	}
+	base := mk(nil)
+	// Change one pixel in tile (0,0) and one pixel in tile (3,1) (x=200, y=70).
+	cur := mk(func(p []byte) {
+		p[0] = 1
+		p[70*256*4+200*4] = 1
+	})
+	if n := DiffIn(base, cur, image.Rect(192, 64, 256, 128), nil); n != 1 {
+		t.Fatalf("DiffIn target rect = %d, want 1", n)
+	}
+	if n := DiffIn(base, cur, image.Rect(64, 0, 192, 128), nil); n != 0 {
+		t.Fatalf("DiffIn untouched rect = %d, want 0", n)
+	}
+	// Tile (0,0) flips for 4 consecutive frames -> TrackAnimated marks it in skip.
+	streak := make([]uint8, TileCount(256, 128))
+	skip := make([]bool, TileCount(256, 128))
+	prev := base
+	for i := byte(1); i <= 4; i++ {
+		next := mk(func(p []byte) { p[0] = i })
+		TrackAnimated(prev, next, streak, skip, 4)
+		prev = next
+	}
+	if !skip[0] {
+		t.Fatal("animated tile 0 was not marked in skip")
+	}
+	if n := DiffIn(base, cur, image.Rectangle{}, skip); n != 1 {
+		t.Fatalf("DiffIn with animated tile skipped = %d, want 1 (only tile (3,1))", n)
 	}
 }

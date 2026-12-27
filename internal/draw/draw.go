@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"strconv"
 	"time"
@@ -25,6 +24,10 @@ type Draw struct {
 
 	bare     bool // boxes for colours take the code without its #
 	toldWide bool // and that the pen is too wide for lines
+	thinOK   bool // the pen was already checked to be thin for lines
+	saved    palette
+	traceKey string
+	traced   [][]studio.Pt
 }
 
 // New draws from pictures that f keeps.
@@ -33,7 +36,9 @@ func New(f *studio.Finder) *Draw { return &Draw{pictures: f} }
 func (*Draw) Name() string { return "draw" }
 
 // Start forgets what the model was told: it may be another program now.
-func (d *Draw) Start() { d.toldWide, d.bare = false, false }
+func (d *Draw) Start() {
+	d.toldWide, d.bare, d.thinOK, d.saved, d.traceKey, d.traced = false, false, false, palette{}, "", nil
+}
 
 func (d *Draw) Tools(h plugin.Host) []tool.Tool {
 	d.Host = h
@@ -90,9 +95,14 @@ func (d *Draw) Tools(h plugin.Host) []tool.Tool {
 					if len(a.Part) > 0 {
 						return tool.Result{}, errors.New("part is for lines: leave out paint and swatches there")
 					}
-					return d.paint(ctx, p, a.Region, palette{a.Swatches, a.Dialog, a.Hex, a.OK}, a.From, a.Background)
+					pal := palette{a.Swatches, a.Dialog, a.Hex, a.OK}
+					if len(pal.swatches)+len(pal.hex) == 0 && a.From > 0 {
+						pal = d.saved
+					}
+					return d.paint(ctx, p, a.Region, pal, a.From, a.Background)
 				}
-				lines, like = p.Trace(w, h, tracing), studio.Small(p.All())
+				key := fmt.Sprintf("%s:%v:%v", a.Picture, a.Region, a.Crop)
+				like = studio.Small(p.All())
 				from = " They are from the picture " + strconv.Quote(p.Title) + ", which is shown here."
 				if len(a.Part) > 0 {
 					if len(a.Part)%4 != 0 || len(a.Part) > 24 {
@@ -105,12 +115,20 @@ func (d *Draw) Tools(h plugin.Host) []tool.Tool {
 						}
 						parts = append(parts, studio.Box{X: float64(q[0] - a.Region[0]), Y: float64(q[1] - a.Region[1]), W: float64(q[2] - q[0]), H: float64(q[3] - q[1])})
 					}
-					more, seen := p.Closer(w, h, parts, lines, closer)
+					done := d.traced
+					if d.traceKey != key {
+						done = p.Trace(w, h, tracing)
+						d.traceKey, d.traced = key, done
+					}
+					more, seen := p.Closer(w, h, parts, done, closer)
 					if len(more) == 0 {
 						return tool.Result{}, errors.New("there is nothing more to draw in this part: region and crop have to be those of the whole drawing, and part lie on the picture in it")
 					}
+					d.traced = append(d.traced, more...)
 					lines, like = more, studio.Small(seen)
 				} else {
+					lines = p.Trace(w, h, tracing)
+					d.traceKey, d.traced = key, slices.Clone(lines)
 					from += " Now look closer with part at what makes it what it is, such as a face and each eye in it. If there is no such place, it is done."
 				}
 			} else {
@@ -120,18 +138,16 @@ func (d *Draw) Tools(h plugin.Host) []tool.Tool {
 				}
 			}
 			if a.Picture != "" && len(lines) > 0 {
-				first := 0 // a long one, to see how wide the pen is
-				for i, l := range lines[:min(len(lines), 12)] {
-					if length(l) > length(lines[first]) {
-						first = i
+				if len(a.Part) == 0 || !d.thinOK {
+					if p := probe(lines, 20); len(p) >= 2 {
+						if err := d.thinPen(ctx, p, a.Region[0], a.Region[1]); err != nil {
+							return tool.Result{}, err
+						}
+						d.thinOK = true
 					}
 				}
-				if err := d.thinPen(ctx, lines[first], a.Region[0], a.Region[1]); err != nil {
-					return tool.Result{}, err
-				}
-				lines = slices.Delete(lines, first, first+1)
 				n, err := d.stroke(ctx, lines, a.Region[0], a.Region[1], studio.Near)
-				return tool.Result{Text: fmt.Sprintf("Drew %d of %d lines.", n+1, len(lines)+1) + from, Image: like}, err
+				return tool.Result{Text: fmt.Sprintf("Drew %d of %d lines.", n, len(lines)) + from, Image: like}, err
 			}
 			n, err := d.stroke(ctx, lines, a.Region[0], a.Region[1], studio.Near)
 			return tool.Result{Text: fmt.Sprintf("Drew %d of %d lines.", n, len(lines)) + from, Image: like}, err
@@ -149,12 +165,23 @@ func (d *Draw) take(ctx context.Context) (tool.Result, error) {
 		return tool.Result{}, fmt.Errorf("%w%s", err, how)
 	}
 	for _, s := range shots {
-		p, err := d.pictures.Take(s.Data, s.Title, s.From)
-		if err != nil {
+		var p *studio.Picture
+		var err error
+		if len(s.Data) > 0 {
+			p, err = d.pictures.Take(s.Data, s.Title, s.From)
+		} else if s.URL != "" {
+			p, err = d.pictures.Get(ctx, s.URL)
+			if err == nil && p.Title == "" {
+				p.Title = s.Title
+			}
+		}
+		if p == nil || err != nil {
 			continue
 		}
-		say := fmt.Sprintf("Took the picture shown here: id %s, %q, %dx%d pixels. Nothing is drawn yet.", p.ID, p.Title, p.W, p.H)
-		if min(p.W, p.H) < least {
+		b := p.All().Bounds()
+		w, h := max(p.W, b.Dx()), max(p.H, b.Dy())
+		say := fmt.Sprintf("Took the picture shown here: id %s, %q, %dx%d pixels. Nothing is drawn yet.", p.ID, p.Title, w, h)
+		if min(w, h) < least {
 			say += " It is too small for details: click a picture on the page so that it is shown large, wait for it, and take that one."
 		}
 		return tool.Result{Text: say, Image: studio.Small(p.All())}, nil
@@ -173,28 +200,26 @@ const (
 // Pause is a variable for tests, whose programs are never slow.
 var Pause = time.Sleep
 
-func length(l []studio.Pt) (n float64) {
-	for i := range l[1:] {
-		n += math.Hypot(l[i+1].X-l[i].X, l[i+1].Y-l[i].Y)
-	}
-	return n
-}
-
 // stroke draws lines and says how many were finished. It stops when the user takes the mouse.
 func (d *Draw) stroke(ctx context.Context, lines [][]studio.Pt, x0, y0 int, near float64) (int, error) {
 	pen := d.Pen()
 	to := func(p studio.Pt) error { return pen.To(float64(x0)+p.X, float64(y0)+p.Y) }
 	defer pen.Down(false)
 	looked := time.Now()
+	shown := looked
 	for i, l := range lines {
+		if len(l) == 0 {
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			return i, err
 		}
 		if err := to(l[0]); err != nil {
 			return i, err
 		}
-		if i%4 == 0 {
+		if i == 0 || time.Since(shown) > 50*time.Millisecond {
 			pen.Shown()
+			shown = time.Now()
 		}
 		Pause(studio.Frame / 2)
 		if err := pen.Down(true); err != nil {
@@ -221,6 +246,10 @@ func (d *Draw) stroke(ctx context.Context, lines [][]studio.Pt, x0, y0 int, near
 			at = p
 			if ctx.Err() != nil {
 				return i, ctx.Err()
+			}
+			if now := time.Now(); now.Sub(shown) > 50*time.Millisecond {
+				pen.Shown()
+				shown = now
 			}
 			if time.Since(looked) > 100*time.Millisecond { // a long line keeps the mouse for seconds
 				looked = time.Now()
