@@ -734,9 +734,10 @@ You will see file names such as `input_windows.go`, or this first line:
 
 Both mean: *only include this file when building for Windows*. So a Linux build contains no Windows code, and the other way round. [`platform/host`](../internal/platform/host) is the single place where the choice is made.
 
-### Two real problems, as a taste
+### Three real problems, as a taste
 
 - **Notepad.** Windows 11's Notepad garbled text that was typed very fast: "types ....." The cause was found by measuring: with 1 ms between characters not one of 40 texts arrived whole; with 12 ms all did. So swoop types with 20 ms between characters, to be on the safe side, in every program, rather than keeping a list of slow ones. A field may also open late, as in a whiteboard after a double click, where the first letters would then be taken for shortcuts. So before typing swoop waits until the screen has come to rest, and it types in pieces of 24 characters and looks after each whether it has.
+- **The grab that came too soon.** In LibreOffice Impress, half of all drags did nothing. A program finds out what is under the pointer as the pointer moves, and swoop pressed the button at the very moment of arrival, faster than any person. Now the pointer rests for 80 ms before it grabs. A second fault hid behind the first: shapes landed 5 to 15 pixels off, however slow the drag, because Impress snaps them to a grid. So a drag can hold `alt`, which turns that off. The key goes down *after* the grab, as before it means something else.
 - **The stuck button.** If swoop is stopped in the middle of dragging, the mouse button would stay pressed. So [`Hands`](../internal/platform/hands.go) notes everything it holds down, and `ReleaseAll` lets go of all of it, however the work ends.
 
 ## 13. The panel, and making slides and drawings

@@ -31,6 +31,7 @@ func (d *Desktop) makeTools() []tool.Tool {
 		drag struct {
 			Start []int `json:"start_coordinate"`
 			To    []int `json:"coordinate"`
+			Text  string
 		}
 		scroll struct {
 			Coordinate []int
@@ -76,13 +77,19 @@ func (d *Desktop) makeTools() []tool.Tool {
 	click("middle_click", keys.Middle, 1, paste("Middle click"))
 	click("double_click", keys.Left, 2, hands)
 	click("triple_click", keys.Left, 3, hands)
-	add(tool.New("left_click_drag", "Drag with the left button.", "", func(_ context.Context, a drag) (tool.Result, error) {
-		return tool.OK, d.drag(a.Start, a.To)
-	}, tool.Ints("start_coordinate", "[x, y] where a drag starts"), at), paste("Drag and drop"))
+	add(tool.New("left_click_drag", "Drag with the left button.", `
+- If something dragged lands a little beside where you dropped it, or does not move by a small distance, the program snaps it to a grid. Drag again with text "alt", which turns that off in office programs.`, func(_ context.Context, a drag) (tool.Result, error) {
+		mods, err := keys.ParseMods(a.Text)
+		if err != nil {
+			return tool.Result{}, err
+		}
+		return tool.OK, d.drag(a.Start, a.To, mods)
+	}, tool.Ints("start_coordinate", "[x, y] where a drag starts"), at, tool.Str("text?", "modifiers held during the drag, such as alt")), paste("Drag and drop"))
 	add(tool.New("mouse_move", "Move the pointer.", "", func(_ context.Context, a point) (tool.Result, error) {
 		return tool.OK, d.point(a.Coordinate)
 	}, at), tool.Traits{Hands: true, Again: tool.Skip})
 	add(tool.New("left_mouse_down", "Press the left button and keep it down.", "", func(context.Context, none) (tool.Result, error) {
+		time.Sleep(grip)
 		return tool.OK, d.in.Button(keys.Left, true)
 	}), tool.Traits{Hands: true})
 	add(tool.New("left_mouse_up", "Let go of the left button.", "", func(context.Context, none) (tool.Result, error) {
@@ -264,7 +271,11 @@ func (d *Desktop) point(p []int) error {
 	return d.in.Move(d.cx, d.cy, d.w, d.h)
 }
 
-func (d *Desktop) drag(from, to []int) error {
+// grip is how long the pointer rests on something before it is grabbed. Programs find out
+// what is under it as it moves, and LibreOffice misses half of the grabs that come at once.
+const grip = 80 * time.Millisecond
+
+func (d *Desktop) drag(from, to []int, mods uint32) error {
 	if len(from) != 2 || len(to) != 2 {
 		return errors.New("left_click_drag needs start_coordinate and coordinate")
 	}
@@ -272,8 +283,18 @@ func (d *Desktop) drag(from, to []int) error {
 		return err
 	}
 	x0, y0 := d.cx, d.cy
-	d.in.Button(keys.Left, true)
+	time.Sleep(grip)
+	if err := d.in.Button(keys.Left, true); err != nil {
+		return err
+	}
+	defer d.in.Hold(0)
 	defer d.in.Button(keys.Left, false)
+	if mods != 0 { // held before the grab, they would mean something else, such as to select more
+		time.Sleep(grip)
+		if err := d.in.Hold(mods); err != nil {
+			return err
+		}
+	}
 	// Toolkits only start a drag after seeing motion, so move in steps.
 	const steps = 12
 	for i := 1; i <= steps; i++ {
