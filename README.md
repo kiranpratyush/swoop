@@ -100,7 +100,7 @@ New since v0.2.0, so not in a release yet.
 - **Ordinary files.** Presentations are `.pptx`, with real text, shapes and speaker notes that you can edit in PowerPoint, LibreOffice or Google Slides. Pictures are `.png`, `.jpg` or `.svg`. They go to your Documents folder. No office program is needed to make them, and swoop never overwrites a file you have changed.
 - **Pictures** come from Wikimedia Commons, Openverse and Wikipedia, with author and licence in the slide's notes, or from the web page you have open.
 - **Your company's template.** "Put the quarterly review into our company template": swoop finds both files by name in Documents, Downloads or on the desktop, and fills the template's own layouts in one step. The original stays as it is. In a test with Haiku this took 6 seconds.
-- **Drawn by hand** in any program with a canvas, such as Paint, a whiteboard or a drawing game. From a picture, swoop draws the contours first, then the details, and looks closer at faces to put in eyes, nose and mouth; from memory, it draws the shapes that the model describes, and those in front hide what is behind them.
+- **Drawn by hand** in any program with a canvas, such as Paint, a whiteboard or a drawing game. From a picture, swoop takes the part that matters, draws the contours first, and then looks closer at what makes it what it is, such as the eyes and mouth of a face or the dial of a watch; it can also paint the picture first, in a few colours taken from it; from memory, it draws the shapes that the model describes, and those in front hide what is behind them.
 
 The same tools work without the rest of swoop, for any program or agent:
 

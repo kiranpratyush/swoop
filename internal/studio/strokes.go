@@ -536,6 +536,34 @@ const Frame = 17 * time.Millisecond
 // long enough for each to be seen.
 const Pace = Frame
 
+// Near is a distance that is not seen.
+const Near = 2.5
+
+// Firm adds points shortly before sharp corners and the end of a line. Many programs, above
+// all whiteboards, smooth what is drawn by hand: their pen trails behind the pointer, and
+// with few points it never gets to a corner, so that hatching turns into loose zigzags.
+// near is how much the pen may lack: for thin lines Near, and more with a broad brush.
+func Firm(l []Pt, near float64) []Pt {
+	out := make([]Pt, 0, len(l)+len(l)/2)
+	for i, p := range l {
+		if i > 0 && (i == len(l)-1 || bends(l[i-1], p, l[i+1])) {
+			a := l[i-1]
+			for d, all := dist(a, p), dist(a, p); d > near; {
+				d *= 0.4
+				out = append(out, Pt{p.X + (a.X-p.X)*d/all, p.Y + (a.Y-p.Y)*d/all})
+			}
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// bends says whether a line turns by more than 45 degrees at b.
+func bends(a, b, c Pt) bool {
+	x, y, u, v := b.X-a.X, b.Y-a.Y, c.X-b.X, c.Y-b.Y
+	return x*u+y*v < 0.7*math.Hypot(x, y)*math.Hypot(u, v)
+}
+
 // tone is how light each spot is, from 0 to 1.
 type toneMap struct {
 	w, h int
@@ -605,6 +633,12 @@ func edges(ts []*toneMap, low, high float64) (out [][]Pt, mag []float64) {
 			}
 		}
 	}
+	return ridges(mag, dir, w, h, low, high, max(7, w/40)), mag
+}
+
+// ridges follows where mag is highest across the direction dir, in eighths of a turn. A line
+// begins over high and goes on over low; shorter ones than least are left out.
+func ridges(mag []float64, dir []int, w, h int, low, high float64, least int) (out [][]Pt) {
 	keep := make([]bool, w*h)
 	for y := 1; y < h-1; y++ {
 		for x := 1; x < w-1; x++ {
@@ -642,10 +676,10 @@ func edges(ts []*toneMap, low, high float64) (out [][]Pt, mag []float64) {
 			l := follow(x, y)
 			slices.Reverse(l)
 			l = append(append(l, Pt{float64(x), float64(y)}), follow(x, y)...)
-			if len(l) >= max(7, w/40) {
+			if len(l) >= least {
 				out = append(out, l)
 			}
 		}
 	}
-	return out, mag
+	return out
 }

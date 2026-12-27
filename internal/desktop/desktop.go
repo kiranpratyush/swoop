@@ -57,11 +57,15 @@ type Desktop struct {
 	restX, restY int // the system's pointer when we last looked
 	resting      bool
 
+	makesDo  bool // was told once that the program lacks colours
+	toldWide bool // and that the pen is too wide for lines
+
 	start   start
 	came    map[string]string // the windows of what swoop launched, by the program's name
 	opening string            // windows as they were before something was launched, until it appears
 	seen    *screen.Frame     // the screen as last looked at
 	since   int               // actions since then
+	touched time.Time         // when something was last clicked or pressed before another action
 	sight   bool              // something was done since then that only the screen shows
 	note    string            // how the focused app last described itself
 
@@ -195,11 +199,13 @@ func (d *Desktop) Enter() {
 		d.followFocus()
 	}
 	d.ignore(d.cx, d.cy)
-	d.told = nil
+	d.told, d.makesDo, d.toldWide = nil, false, false
 }
 
 var (
 	betweenActions = screen.Settle{Quiet: 30 * time.Millisecond, NoReact: 60 * time.Millisecond, Max: 300 * time.Millisecond}
+	fieldOpens     = screen.Settle{Quiet: 120 * time.Millisecond, NoReact: 250 * time.Millisecond, Max: 900 * time.Millisecond}
+	catchUp        = screen.Settle{Quiet: 50 * time.Millisecond, NoReact: 200 * time.Millisecond, Max: 600 * time.Millisecond}
 	afterBatch     = screen.Settle{Quiet: 60 * time.Millisecond, NoReact: 200 * time.Millisecond, Max: 900 * time.Millisecond}
 )
 
@@ -347,6 +353,7 @@ var touches = map[string]bool{
 
 func (d *Desktop) Settle(ctx context.Context, after string) {
 	if touches[after] {
+		defer func() { d.touched = time.Now() }()
 		d.awaitOpened(ctx)
 		d.eye.WaitSettled(ctx, betweenActions, nil)
 	}

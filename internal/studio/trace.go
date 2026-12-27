@@ -1,6 +1,8 @@
 package studio
 
 import (
+	"cmp"
+	"errors"
 	"image"
 	"math"
 	"slices"
@@ -14,75 +16,285 @@ func (p *Picture) Trace(w, h float64, most time.Duration) [][]Pt {
 	return trace(p.img, w, h, most)
 }
 
-// Closer draws the features in one part of the w by h area, which it looks at larger.
-// Trace has drawn the contours.
-func (p *Picture) Closer(w, h float64, part Box, most time.Duration) ([][]Pt, image.Image) {
+// Part is what lies between two corners of a picture, given in hundredths of its width and
+// height, as a picture of its own.
+func (p *Picture) Part(x0, y0, x1, y1 int) (*Picture, error) {
+	b := p.img.Bounds()
+	r := image.Rect(x0*b.Dx()/100, y0*b.Dy()/100, x1*b.Dx()/100, y1*b.Dy()/100).Add(b.Min).Intersect(b)
+	if x0 >= x1 || y0 >= y1 || r.Dx() < 16 || r.Dy() < 16 {
+		return nil, errors.New("this part of the picture is empty or too small: give [left, top, right, bottom] in percent of the picture")
+	}
+	q := *p
+	q.img = clipped(p.img, r)
+	return &q, nil
+}
+
+func clipped(img image.Image, r image.Rectangle) image.Image {
+	m := image.NewRGBA(image.Rect(0, 0, r.Dx(), r.Dy()))
+	drawOver(m, img, r)
+	return m
+}
+
+// Closer draws what is in some parts of the w by h area, and looks at each one larger. done
+// is what Trace has drawn, which is not drawn again. Small parts come first, so that a large
+// one around them leaves them alone. Each gets its share of the time, so that none goes short.
+func (p *Picture) Closer(w, h float64, parts []Box, done [][]Pt, most time.Duration) (out [][]Pt, seen image.Image) {
 	b := p.img.Bounds()
 	k := min(w/float64(b.Dx()), h/float64(b.Dy()))
 	x, y := (w-float64(b.Dx())*k)/2, (h-float64(b.Dy())*k)/2
-	r := image.Rect(int((part.X-x)/k), int((part.Y-y)/k), int((part.right()-x)/k), int((part.bottom()-y)/k)).Add(b.Min).Intersect(b)
-	if r.Dx() < 8 || r.Dy() < 8 {
-		return nil, nil
-	}
-	seen := image.NewRGBA(image.Rect(0, 0, r.Dx(), r.Dy()))
-	drawOver(seen, p.img, r)
-	x, y = x+float64(r.Min.X-b.Min.X)*k, y+float64(r.Min.Y-b.Min.Y)*k
-	out := features(seen, float64(r.Dx())*k, float64(r.Dy())*k, most)
-	for _, l := range out {
-		for i := range l {
-			l[i].X, l[i].Y = l[i].X+x, l[i].Y+y
+	area := func(b Box) float64 { return b.W * b.H }
+	parts = slices.Clone(parts)
+	slices.SortStableFunc(parts, func(a, b Box) int { return cmp.Compare(area(a), area(b)) })
+	var over []Box
+	for i, part := range parts {
+		r := image.Rect(int((part.X-x)/k), int((part.Y-y)/k), int((part.right()-x)/k), int((part.bottom()-y)/k)).Add(b.Min).Intersect(b)
+		if r.Dx() < 8 || r.Dy() < 8 {
+			continue
 		}
+		at := Pt{x + float64(r.Min.X-b.Min.X)*k, y + float64(r.Min.Y-b.Min.Y)*k}
+		shift := func(b Box) Box { return Box{b.X - at.X, b.Y - at.Y, b.W, b.H} }
+		var not []Box
+		for _, o := range over {
+			not = append(not, shift(o))
+		}
+		var old [][]Pt
+		for _, l := range done {
+			var m []Pt
+			for _, q := range l {
+				m = append(m, Pt{q.X - at.X, q.Y - at.Y})
+			}
+			old = append(old, m)
+		}
+		img := clipped(p.img, r)
+		ls := detail(img, float64(r.Dx())*k, float64(r.Dy())*k, old, not, most/time.Duration(len(parts)-i))
+		for _, l := range ls {
+			most -= takes(l)
+			for i := range l {
+				l[i].X, l[i].Y = l[i].X+at.X, l[i].Y+at.Y
+			}
+		}
+		out, seen = append(out, ls...), img // the largest is shown
+		over = append(over, part)
 	}
 	return tidy(out, 0), seen
 }
 
-// features finds what is darker than what is around it, such as pupils, lashes, lips and
-// nostrils, and fills it. Seen close, these make a likeness, and edges would be wrinkles.
-func features(img image.Image, w, h float64, most time.Duration) [][]Pt {
-	gw := int(min(max(w/0.7, 60), 700))
-	s := w / float64(gw)
+// detail draws one part as an artist would who bends over it: its darkest spots, such as
+// pupils, nearly solid; the narrow dark lines, such as lids and lips; and what is half dark
+// in grey. What is light stays paper, also a small glint. All sizes go by that of the part.
+func detail(img image.Image, w, h float64, old [][]Pt, not []Box, most time.Duration) (out [][]Pt) {
+	gw := int(min(max(w/0.5, 240), 640))
+	s := w / float64(gw) // points to a cell
 	gh := max(8, int(h/s))
 	raw, _ := tones(img, gw, gh)
-	soft := raw.blur().blur().blur()
-	r := max(2, int(max(w, h)/16/s))
+	size := float64(max(gw, gh))
+	// Finer than the picture is, there is only noise, and finer than the pen nobody sees it.
+	fine := max(0.8, size/float64(max(img.Bounds().Dx(), img.Bounds().Dy()))*0.6, 0.35/s)
+	soft := raw.gauss(fine)
+	r := max(2, int(size/16))
 	filled := soft.reach(r, 1).reach(r, -1) // without what is dark between light
 	mean := soft.wide(r)
-	depth := make([]float64, len(soft.v)) // of what was filled
+	depth := &toneMap{gw, gh, make([]float64, gw*gh)}
 	for i, v := range soft.v {
-		depth[i] = min(filled.v[i]-v, 2*(mean.v[i]-v))
-		depth[i] *= 1 - 0.7*offCentre(Pt{float64(i % gw), float64(i / gw)}, gw, gh)
+		q := Pt{float64(i % gw), float64(i / gw)}
+		depth.v[i] = max(0, min(filled.v[i]-v, 2*(mean.v[i]-v))) * (1 - 0.6*offCentre(q, gw, gh))
 	}
-	sorted := slices.Clone(depth)
+	taken := make([]bool, gw*gh) // where there is a line already, or somebody else draws
+	mark := func(l []Pt, wide float64) {
+		g := max(1, int(wide/s))
+		for i := range l {
+			a, b := l[max(0, i-1)], l[i]
+			n := 1 + int(dist(a, b)/s)
+			for k := range n + 1 {
+				t := float64(k) / float64(n)
+				cx, cy := int((a.X+(b.X-a.X)*t)/s), int((a.Y+(b.Y-a.Y)*t)/s)
+				for y := max(0, cy-g); y <= min(gh-1, cy+g); y++ {
+					for x := max(0, cx-g); x <= min(gw-1, cx+g); x++ {
+						taken[y*gw+x] = true
+					}
+				}
+			}
+		}
+	}
+	mine := make([]bool, gw*gh)
+	for i := range mine {
+		q := Pt{(float64(i%gw) + 0.5) * s, (float64(i/gw) + 0.5) * s}
+		mine[i] = !slices.ContainsFunc(not, func(b Box) bool {
+			return q.X >= b.X && q.X < b.right() && q.Y >= b.Y && q.Y < b.bottom()
+		})
+	}
+	for _, l := range old {
+		mark(l, 1.6)
+	}
+	left := most
+	// add takes lines, the most important first, until their share of the time is used.
+	add := func(ls [][]Pt, share float64) {
+		stop := left - time.Duration(float64(most)*share)
+		for _, l := range ls {
+			if t := takes(l); left-t >= max(0, stop) {
+				left -= t
+				out = append(out, l)
+			}
+		}
+	}
+	sorted := slices.Clone(depth.v)
 	slices.Sort(sorted)
-	for _, share := range []float64{0.07, 0.045, 0.025} { // less, if it would take too long
-		much := max(0.03, sorted[int(float64(len(sorted)-1)*(1-share))])
+	top := func(share float64) float64 { return sorted[int(float64(len(sorted)-1)*(1-share))] }
+	fill := func(from, to, gap float64, least int) [][]Pt {
 		mask := &toneMap{gw, gh, make([]float64, gw*gh)}
-		for i, d := range depth {
-			if d > much {
+		for i, d := range depth.v {
+			if mine[i] && d > from && d <= to {
 				mask.v[i] = 1
 			}
 		}
-		cut := outside(gw, gh, func(i int) bool { return mask.v[i] > 0 }) // it goes on beyond the part
+		cut := outside(gw, gh, func(i int) bool { return depth.v[i] > from }) // it goes on beyond the part
 		for i := range cut {
 			if cut[i] {
 				mask.v[i] = 0
 			}
 		}
-		dark := areas(mask, 0.5, int(max(14, w*h/800)/s/s)) // no specks
-		hs := hatch(gw, gh, 0, 1.8/s, func(q Pt) bool { return dark[int(q.Y)*gw+int(q.X)] })
-		took := time.Duration(0)
-		for i := range hs {
-			for j := range hs[i] {
-				hs[i][j] = Pt{hs[i][j].X * s, hs[i][j].Y * s}
+		in := areas(mask, 0.5, least)
+		var hs [][]Pt
+		for _, l := range hatch(gw, gh, 0, gap/s, func(q Pt) bool { return in[int(q.Y)*gw+int(q.X)] }) {
+			for i := range l {
+				l[i] = Pt{l[i].X * s, l[i].Y * s}
 			}
-			hs[i] = thin(hs[i], 0.4)
-			took += takes(hs[i])
+			hs = append(hs, thin(l, 0.3))
 		}
-		if took <= most {
-			return hs
+		middle := func(l []Pt) float64 {
+			return offCentre(Pt{l[len(l)/2].X / s, l[len(l)/2].Y / s}, gw, gh)
+		}
+		slices.SortStableFunc(hs, func(a, b []Pt) int { return cmp.Compare(middle(a), middle(b)) })
+		return hs
+	}
+	black := min(max(0.18, top(0.06)), 0.35)
+	add(fill(black, 9, 1.6, int(5/s/s)), 0.4)
+
+	type ranked struct {
+		l []Pt
+		v float64
+	}
+	var all []ranked
+	// Where short lines lie all over, they are a texture, such as fur, seeds or cracks. A part
+	// that is nothing else is looked at less finely, until only what stands out is left.
+	var found [][]Pt
+	many := &toneMap{gw, gh, make([]float64, gw*gh)}
+	for wide := fine; ; wide *= 1.7 {
+		found = valleys(raw, wide, 0.2, 0.45)
+		n := 0
+		clear(many.v)
+		for _, l := range found {
+			n += len(l)
+			for _, q := range l {
+				many.v[int(q.Y)*gw+int(q.X)] = 1
+			}
+		}
+		if n < gw*gh*6/100 || wide > size/60 {
+			break
 		}
 	}
-	return nil
+	many = many.wide(max(4, int(size/12)))
+	for _, l := range found {
+		deep, free := 0.0, 0
+		for _, q := range l {
+			i := int(q.Y)*gw + int(q.X)
+			deep += depth.v[i]
+			if mine[i] && !taken[i] {
+				free++
+			}
+		}
+		n := float64(len(l))
+		mid := l[len(l)/2]
+		if deep /= n; deep < 0.035 || n*s < 3 || deep*n < 0.0028*size || 2*free < len(l) {
+			continue
+		}
+		for range 3 {
+			l = smooth(l)
+		}
+		for i := range l {
+			l[i] = Pt{(l[i].X + 0.5) * s, (l[i].Y + 0.5) * s}
+		}
+		all = append(all, ranked{thin(l, 0.3), deep * math.Pow(n, 0.6) / (1 + math.Pow(many.at(int(mid.X), int(mid.Y))/0.07, 4))})
+	}
+	slices.SortStableFunc(all, func(a, b ranked) int { return cmp.Compare(b.v, a.v) })
+	var ls [][]Pt
+	for _, r := range all {
+		n := 0
+		for _, q := range r.l {
+			if taken[min(gh-1, int(q.Y/s))*gw+min(gw-1, int(q.X/s))] {
+				n++
+			}
+		}
+		if 2*n < len(r.l)+1 { // not twice the same line
+			mark(r.l, 1.2)
+			ls = append(ls, r.l)
+		}
+	}
+	add(ls, 0.45)
+	add(fill(max(0.06, top(0.12)), black, 3.2, int(30/s/s)), 1)
+	return out
+}
+
+// valleys finds the middle of narrow dark lines of several widths. Edges would give both
+// sides of each.
+func valleys(t *toneMap, fine, low, high float64) [][]Pt {
+	w, h := t.w, t.h
+	mean := t.wide(max(4, w/16))
+	vary := &toneMap{w, h, make([]float64, w*h)}
+	for i, v := range t.v {
+		vary.v[i] = (v - mean.v[i]) * (v - mean.v[i])
+	}
+	vary = vary.wide(max(4, w/16))
+	mag, dir := make([]float64, w*h), make([]int, w*h)
+	for wide := fine; wide <= max(4, 2*fine); wide *= 1.6 {
+		g := t.gauss(wide)
+		for y := range h {
+			for x := range w {
+				c := g.at(x, y)
+				xx, yy := g.at(x+1, y)+g.at(x-1, y)-2*c, g.at(x, y+1)+g.at(x, y-1)-2*c
+				xy := (g.at(x+1, y+1) + g.at(x-1, y-1) - g.at(x+1, y-1) - g.at(x-1, y+1)) / 4
+				m, d := (xx+yy)/2, math.Hypot((xx-yy)/2, xy)
+				i := y*w + x
+				// How much it bends across, seen against what is usual around it.
+				if v := wide * wide * (m + d - max(0, d-m)/2) / (math.Sqrt(vary.v[i]) + 0.06); v > mag[i] {
+					mag[i] = v
+					dir[i] = (int(math.Round(math.Atan2(2*xy, xx-yy)/2/(math.Pi/4))) + 8) % 4
+				}
+			}
+		}
+	}
+	return ridges(mag, dir, w, h, low, high, 5)
+}
+
+// gauss blurs with a bell of that width.
+func (t *toneMap) gauss(wide float64) *toneMap {
+	r := int(math.Ceil(3 * wide))
+	bell, sum := make([]float64, 2*r+1), 0.0
+	for i := range bell {
+		d := float64(i-r) / wide
+		bell[i] = math.Exp(-d * d / 2)
+		sum += bell[i]
+	}
+	a, b := &toneMap{t.w, t.h, make([]float64, len(t.v))}, &toneMap{t.w, t.h, make([]float64, len(t.v))}
+	for y := range t.h {
+		for x := range t.w {
+			v := 0.0
+			for i, k := range bell {
+				v += k * t.at(x+i-r, y)
+			}
+			a.v[y*t.w+x] = v / sum
+		}
+	}
+	for y := range t.h {
+		for x := range t.w {
+			v := 0.0
+			for i, k := range bell {
+				v += k * a.at(x, y+i-r)
+			}
+			b.v[y*t.w+x] = v / sum
+		}
+	}
+	return b
 }
 
 // trace does the work for the whole picture.
@@ -249,7 +461,11 @@ func offCentre(q Pt, w, h int) float64 {
 }
 
 // takes is how long a line keeps the mouse.
-func takes(l []Pt) time.Duration { return time.Duration(len(l))*Pace + 3*Frame/2 }
+func takes(l []Pt) time.Duration { return lasts(l, Near) }
+
+func lasts(l []Pt, near float64) time.Duration {
+	return time.Duration(len(Firm(l, near)))*Pace + 3*Frame/2
+}
 
 // even brings out what is there in the dark and in the light parts alike.
 func (t *toneMap) even() *toneMap {

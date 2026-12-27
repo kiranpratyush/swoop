@@ -45,7 +45,7 @@ const (
 	reading  = 10 * time.Second       // after which they are not typing, and may as well be waited for
 	ownInput = 250 * time.Millisecond // how late swoop's own input may be reported
 	appears  = 8 * time.Second        // within which a window belongs to what swoop launched
-	bitOff   = 24                     // characters typed before looking whether the user is back
+	bitOff   = 24                     // characters typed before looking whether they arrived, and the user is back
 )
 
 var tooBusy = 45 * time.Second // variable for tests
@@ -410,25 +410,39 @@ func (d *Desktop) browse(ctx context.Context) error {
 	return errors.New("the only browser window is the user's, and no other would open on your screen. Open one there first, with launch_app")
 }
 
-// typeOut types in pieces when the keyboard is shared, so that no more than a few words
-// can go astray when the user comes back.
-func (d *Desktop) typeOut(ctx context.Context, text string) error {
-	if !d.apart() {
-		return d.in.Type(ctx, text)
+// typeOut types in pieces and lets the program catch up after each. A program that is still
+// busy opening a field loses the first characters or takes them for shortcuts, and one that
+// lags has the next click arrive before the text. When the keyboard is shared, no more than a
+// piece can go astray either when the user comes back. seen is whether anything showed.
+func (d *Desktop) typeOut(ctx context.Context, text string) (seen bool, err error) {
+	d.ignore(d.cx, d.cy) // a field opens, and text shows, just where the pointer is
+	if time.Since(d.touched) < time.Second {
+		d.eye.WaitSettled(ctx, fieldOpens, nil)
 	}
 	for r := []rune(text); len(r) > 0; {
 		n := min(bitOff, len(r))
-		if err := d.in.Type(ctx, string(r[:n])); err != nil {
-			return err
+		before, err := d.eye.Grab(ctx)
+		if err == nil {
+			before = before.Clone()
+		} else {
+			before = nil // it can type without seeing
 		}
-		d.acted()
-		if r = r[n:]; len(r) > 0 {
+		if err := d.in.Type(ctx, string(r[:n])); err != nil {
+			return seen, err
+		}
+		if d.apart() {
+			d.acted()
+		}
+		if _, did, err := d.eye.WaitSettled(ctx, catchUp, before); did || err != nil {
+			seen = true
+		}
+		if r = r[n:]; len(r) > 0 && d.apart() {
 			if err := d.take(ctx, true); err != nil {
-				return err
+				return seen, err
 			}
 		}
 	}
-	return nil
+	return seen || text == "", ctx.Err()
 }
 
 // Here does one action where the user is, though swoop may have a monitor of its own: for
