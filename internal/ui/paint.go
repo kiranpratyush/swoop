@@ -103,6 +103,8 @@ type line struct {
 // status says in a word how things are, and in a colour whether that is well.
 func (p *painter) status(s state) (label string, tone color.RGBA) {
 	switch {
+	case s.ask != Question{}:
+		return "Allow this?", p.vivid
 	case s.typing:
 		return "Type a request", p.accent
 	case s.mode == Working:
@@ -124,6 +126,10 @@ func (p *painter) status(s state) (label string, tone color.RGBA) {
 // hint is the one thing worth knowing now.
 func (p *painter) hint(s state) string {
 	switch {
+	case s.ask.note != "":
+		return s.ask.note
+	case s.ask != Question{}:
+		return "Allows it once. Saying \u201cno\u201d refuses it."
 	case s.typing:
 		return "Enter sends  \u00b7  Esc closes"
 	case s.mode == Working:
@@ -146,7 +152,15 @@ func (p *painter) panel(s state) *image.RGBA {
 			ls = append(ls, line{l, face, col, gap})
 		}
 	}
-	if s.heard != "" {
+	asks := s.ask != Question{}
+	if asks {
+		add(s.ask.Title, p.small, p.dim, 2, 12)
+		add(s.ask.Place, p.small, p.dim, 4, 0)
+		for i, l := range exact(p.body, s.ask.Text, panelWidth-2*pad) {
+			ls = append(ls, line{l, p.body, p.text, 8 * max(0, 1-i)})
+		}
+	}
+	if s.heard != "" && !asks {
 		limit := 4
 		if s.mode == Working {
 			limit = 2 // out of the way while there is something to see underneath
@@ -158,13 +172,13 @@ func (p *painter) panel(s state) *image.RGBA {
 		}
 	}
 	steps := -1 // the line with what it is doing
-	if s.doing != "" && s.mode == Working {
+	if s.doing != "" && s.mode == Working && !asks {
 		steps = len(ls)
 		for i, l := range wrap(p.small, p.drawable(s.doing), panelWidth-2*pad-stepIn, 1) {
 			ls = append(ls, line{l, p.small, p.accent, 8 * (1 - i)})
 		}
 	}
-	if s.reply != "" {
+	if s.reply != "" && !asks {
 		add(s.reply, p.body, p.text, 10, 6)
 	}
 	hint := p.hint(s)
@@ -245,6 +259,12 @@ func (p *painter) buttons(s state) (out [Buttons]placed) {
 		out[b] = placed{p.drawn[what], right}
 		right += p.drawn[what].Rect.Dx()
 	}
+	if s.ask != (Question{}) {
+		// No is where the microphone or the keyboard was: a click that was on its way refuses.
+		put(Deny, Deny, func() *image.RGBA { return p.chip(p.cross, "No", "", false) })
+		put(Allow, Allow, func() *image.RGBA { return p.chip(p.tick, "Allow", "", true) })
+		return out
+	}
 	type mic struct {
 		off  bool
 		keys string
@@ -302,6 +322,28 @@ func (p *painter) chip(sign func(img *image.RGBA, x, y float32, ground, ink colo
 	write(img, p.small, label, micSize-1, y, ink)
 	write(img, p.small, keys, micSize+font.MeasureString(p.small, label).Ceil()+2*gap-1, y, mix(ground, ink, 0.6))
 	return img
+}
+
+func (p *painter) cross(img *image.RGBA, x, y float32, _, _ color.RGBA) {
+	stroke(img, p.bad, x-4, y-4, x+4, y+4)
+	stroke(img, p.bad, x+4, y-4, x-4, y+4)
+}
+
+func (p *painter) tick(img *image.RGBA, x, y float32, _, ink color.RGBA) {
+	stroke(img, ink, x-5, y, x-1.5, y+3.8)
+	stroke(img, ink, x-1.5, y+3.8, x+5, y-4)
+}
+
+func stroke(img *image.RGBA, c color.RGBA, x0, y0, x1, y1 float32) {
+	n := float32(math.Hypot(float64(x1-x0), float64(y1-y0))) / 1.1 // half as wide as this
+	dx, dy := (y0-y1)/n, (x1-x0)/n
+	fill(img, func(z *vector.Rasterizer) {
+		z.MoveTo(x0+dx, y0+dy)
+		z.LineTo(x1+dx, y1+dy)
+		z.LineTo(x1-dx, y1-dy)
+		z.LineTo(x0-dx, y0-dy)
+		z.ClosePath()
+	}, c)
 }
 
 func (p *painter) square(img *image.RGBA, x, y float32, _, _ color.RGBA) {
@@ -585,6 +627,24 @@ func descent(f font.Face) int { return f.Metrics().Descent.Ceil() + 1 }
 func write(img *image.RGBA, f font.Face, s string, x, y int, c color.RGBA) {
 	d := font.Drawer{Dst: img, Src: image.NewUniform(c), Face: f, Dot: fixed.P(x, y)}
 	d.DrawString(s)
+}
+
+// exact breaks text into lines without leaving out or joining anything, spaces included.
+func exact(f font.Face, text string, width int) (out []string) {
+	for l := range strings.SplitSeq(strings.ReplaceAll(text, "\t", "    "), "\n") {
+		r := []rune(l)
+		for {
+			n := len(r)
+			for n > 1 && font.MeasureString(f, string(r[:n])).Ceil() > width {
+				n--
+			}
+			out = append(out, string(r[:n]))
+			if r = r[n:]; len(r) == 0 {
+				break
+			}
+		}
+	}
+	return out
 }
 
 // wrap breaks text into at most limit lines. What does not fit is cut from the front

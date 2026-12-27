@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 )
 
@@ -61,6 +62,54 @@ func TestLooks(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		defer o.Close()
+		png.Encode(o, img)
+	}
+}
+
+func TestQuestion(t *testing.T) {
+	p := newPainter(Look{})
+	text := "echo  a\n\n  " + strings.Repeat("x", 200)
+	var back strings.Builder
+	for _, l := range exact(p.body, text, 300) {
+		back.WriteString(l)
+	}
+	if back.String() != strings.ReplaceAll(text, "\n", "") {
+		t.Errorf("shown as %q", back.String())
+	}
+	s := state{mic: true, keys: true, stops: true, mode: Working, heard: "x", ask: Question{Title: "Run a command", Text: "make", Place: "in ~"}}
+	for b, x := range p.buttons(s) {
+		if want := Button(b) == Deny || Button(b) == Allow; (x.img != nil) != want {
+			t.Errorf("button %d shown: %v", b, x.img != nil)
+		}
+	}
+	short := p.panel(s).Rect.Dy()
+	s.ask.Text = text
+	if p.panel(s).Rect.Dy() <= short {
+		t.Error("a long command is cut off")
+	}
+	if f := os.Getenv("SWOOP_ASK"); f != "" {
+		var look Look
+		out, _ := exec.Command("fc-match", "-f", "%{file}", "sans").Output()
+		look.Font = string(out)
+		out, _ = exec.Command("fc-match", "-f", "%{file}", "sans:bold").Output()
+		look.Bold = string(out)
+		p = newPainter(look)
+		img := image.NewRGBA(image.Rect(0, 0, 920, 260))
+		xdraw.Draw(img, img.Rect, image.NewUniform(color.RGBA{200, 202, 210, 255}), image.Point{}, xdraw.Src)
+		for i, q := range []Question{{Title: "Run a command", Text: "git log --oneline -5 && go test ./...", Place: "in ~/Projects/swoop"},
+			{Title: "Type into a program with a terminal", Text: "sudo pacman -Syu", Place: "in zsh", note: "A voice is not enough: click Allow, or type yes."}} {
+			s.ask = q
+			panel := p.panel(s)
+			x, y := 24+i*450, 24
+			xdraw.Draw(img, panel.Rect.Add(image.Pt(x, y)), panel, image.Point{}, xdraw.Over)
+			for _, b := range p.buttons(s) {
+				if b.img != nil {
+					xdraw.Draw(img, b.img.Rect.Add(image.Pt(x+panel.Rect.Dx()-b.right-b.img.Rect.Dx(), y+micInset)), b.img, image.Point{}, xdraw.Over)
+				}
+			}
+		}
+		o, _ := os.Create(f)
 		defer o.Close()
 		png.Encode(o, img)
 	}

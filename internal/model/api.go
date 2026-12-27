@@ -33,6 +33,7 @@ type Config struct {
 	Trace    io.Writer
 	Log      io.Writer
 	Busy     func(what string) // told what the model is at when that takes long; may be nil
+	Asking   func() bool       // optional: whether the user is being asked for approval
 }
 
 func (c Config) busy(format string, a ...any) {

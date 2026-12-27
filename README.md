@@ -130,7 +130,7 @@ Spoken code is turned into text inside VS Code, with names from the open file an
 
 A grey preview shows the code while you speak, and one "undo" takes a phrase back. If a member does not exist ("fmt dot format"), the list of those that do opens. Go, Python, Java, JavaScript and TypeScript are supported. What does not clearly read as code goes to Claude. "Start dictation" treats everything as code, new names included; begin with "Claude" for anything else, and end with "stop dictation". The parser is `vscode/dictate.js`.
 
-With VS Code focused you can dictate code ("public static void main"), navigate ("go to the greet method"), edit ("make max retries five"), create, find, search and rename, use the clipboard and suggestions, debug, and run commands in the terminal. Commands that can destroy or publish something are only typed in; say "run it" to run them.
+With VS Code focused you can dictate code ("public static void main"), navigate ("go to the greet method"), edit ("make max retries five"), create, find, search and rename, use the clipboard and suggestions, and debug. For anything on the command line, swoop runs the command itself and asks you first.
 
 ## Models and cost
 
@@ -176,7 +176,7 @@ Each knows only the one below it through an interface, so the loop can be put on
 | Agent loop | `internal/loop` | how models, tools and the user take turns; no model, app or system |
 | Models | `internal/model` | Claude CLI, Copilot CLI, API, agy |
 | Desktop | `internal/tool`, `internal/desktop` | mouse, keyboard, windows, and sharing them with the user |
-| Plugins | `internal/plugin`, `internal/plugins`; `internal/studio`, `draw`, `apps/{browser,code}` | everything else an agent can do; `without = draw, studio` in the settings leaves some out |
+| Plugins | `internal/plugin`, `internal/plugins`; `internal/studio`, `draw`, `apps/{browser,code}`, `command` | everything else an agent can do; `without = draw, studio` in the settings leaves some out |
 | Platform | `internal/platform`, and under it `linux` and `windows` | screens, input, windows, panel, sound |
 | Hearing | `internal/voice`, `speech`, `grammar` | speech, and commands that need no model |
 | Panel | `internal/ui` | what the panel and pointer look like, on any system |
@@ -188,10 +188,14 @@ Each knows only the one below it through an interface, so the loop can be put on
 It drives your real desktop. "Stop", moving the mouse, Ctrl+C or `swoop stop` halts it and releases held buttons. A job that goes on resumes after the mouse has rested, so end those with "stop", Ctrl+C or `swoop stop`.
 
 Enforced in code:
+- **Commands need your approval, every one, every time.** The panel shows the exact command and its folder; click Allow, or type `yes`. A "no" may be spoken, a "yes" may not, because the voice could be a video's. While you are asked, swoop's own mouse and keyboard do nothing, so it cannot press the button. A command that is too long to show whole, or that holds invisible characters, is refused without asking. The same question comes before swoop types, presses keys, pastes or drops something in a terminal, or in a program with one, such as VS Code with its terminal open, and before it runs or debugs your project there. What you were asked and what you decided is in `~/.local/state/swoop/approvals.jsonl` (not with `-history=false`). `without = commands` in the settings takes the tool away.
+- An approved command can do whatever you can: there is no sandbox yet. Variables named like keys, tokens and passwords are not passed on to it, but it can read your files, and its output goes to the model.
 - Passwords, card numbers, codes and the like in web forms are never read out of the page or filled in, also after "show password", and no screenshot is taken while one is readable. This needs the browser connection above, and goes by each field's type and name, so an oddly named field can slip through.
-- In VS Code, the contents of `.env`, key and credential files are withheld, but a terminal command you ask for can still print them.
+- In VS Code, the contents of `.env`, key and credential files are withheld, but a command you allow can still print them.
 - The `omarchy` tool cannot install, remove, reset or reveal passwords. Shutting down, rebooting and logging out need those words from you.
 - File edits stay inside the open folder.
+
+Not covered: on Wayland desktops other than Hyprland, swoop cannot tell which window has the focus, so typing into a terminal goes unnoticed there; and other programs that can start something, such as an application launcher or the address bar of a file manager, are not recognised.
 
 Asked of the model, but not enforced: asking before sending, buying or deleting. Actions run before a reply is complete, so one that is cut off may already have acted.
 

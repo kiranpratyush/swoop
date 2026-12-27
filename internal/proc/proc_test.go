@@ -1,7 +1,6 @@
 package proc
 
 import (
-	"os"
 	"os/exec"
 	"runtime"
 	"testing"
@@ -42,10 +41,4 @@ func TestWords(t *testing.T) {
 		}
 	}
 	quit()
-}
-
-func TestAncestry(t *testing.T) {
-	if a := Ancestry(); len(a) < 2 || a[0] != os.Getpid() || a[1] != os.Getppid() {
-		t.Errorf("%v, want %d and %d first", a, os.Getpid(), os.Getppid())
-	}
 }

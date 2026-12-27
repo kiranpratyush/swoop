@@ -90,7 +90,7 @@ func (l *Linux) Windows() ([]platform.Window, error) {
 	}
 	var out []platform.Window
 	for _, w := range ws {
-		out = append(out, platform.Window{ID: w.Address, Class: w.Class, Title: w.Title, Monitor: names[w.Monitor], Workspace: w.Workspace.Name,
+		out = append(out, platform.Window{ID: w.Address, Class: w.Class, PID: w.PID, Title: w.Title, Monitor: names[w.Monitor], Workspace: w.Workspace.Name,
 			At: image.Rect(w.At[0], w.At[1], w.At[0]+w.Size[0], w.At[1]+w.Size[1]), Focused: w.Focus == 0,
 			Minimized: w.Workspace.Name == minimised, Full: w.Fullscreen != 0})
 	}

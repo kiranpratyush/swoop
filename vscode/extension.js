@@ -195,8 +195,6 @@ function situation(e, at) {
 let ghost, ghostTurn = 0;
 function clearGhost() { ghostTurn++; if (ghost) for (const e of vscode.window.visibleTextEditors) e.setDecorations(ghost, []); }
 
-let pending = null, held = 0; // a command that waits for "run it", and since when
-const risky = /\b(rm|rmdir|shred|dd|mkfs\S*|fdisk|sudo|doas|pkexec|shutdown|reboot|poweroff|truncate|killall|pkill)\b|\bgit\s+(.*\s)?(push|reset|clean|rebase|checkout\s+(--|\.)|restore|branch\s+-D|stash\s+(drop|clear))\b|\b(publish|deploy|destroy|drop\s+(table|database))\b|--force|--hard|(^|[^0-9&>])>(?!>|\s*\/dev\/null\b)|\|\s*(sh|bash|zsh|python3?|node)\b|\beval\b|\$\(|`|\b(printenv|env)\s*($|\|)|\.env\b|id_(rsa|ed25519)/i;
 
 const ops = {
   context: async () => "",
@@ -425,42 +423,6 @@ const ops = {
     return "inserted";
   },
 
-  // terminal runs a shell command the user asked for and returns what it printed. One
-  // that could destroy something is only typed in: it waits for "run it".
-  async terminal({ text, own }) {
-    const term = await terminalBeside(own || []);
-    term.show(true);
-    if (!text) return "terminal shown";
-    if (/[\r\n]/.test(text)) throw new Error("one command at a time");
-    if (pending) { pending.sendText("\x15", false); pending = null; } // wipe a held command, or this one joins it
-    if (risky.test(text)) {
-      pending = term;
-      held = Date.now();
-      term.sendText(text, false);
-      return "typed in but NOT run, because it can destroy or publish something. Ask the user; saying \"run it\" runs it";
-    }
-    for (let i = 0; !term.shellIntegration && i < 40; i++) await new Promise((r) => setTimeout(r, 50));
-    if (!term.shellIntegration) { term.sendText(text); return "running; its output is in the terminal"; }
-    const run = term.shellIntegration.executeCommand(text);
-    let out = "", code;
-    const ended = new Promise((ok) => {
-      const s = vscode.window.onDidEndTerminalShellExecution((e) => { if (e.execution === run) { code = e.exitCode; s.dispose(); ok(); } });
-      setTimeout(() => { s.dispose(); ok(); }, 6000);
-    });
-    (async () => { for await (const d of run.read()) out = (out + d).slice(-20000); })();
-    await ended;
-    await new Promise((r) => setTimeout(r, 30));
-    out = out.replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b[@-_]|\r/g, "").trim();
-    return `${code === undefined ? "still running" : `exit code ${code}`}\n${out.length > 3000 ? "…" + out.slice(-3000) : out}`;
-  },
-
-  async confirm() {
-    if (!pending || Date.now() - held > 5 * 60_000) throw new Error("nothing is waiting to be run"); // later, "run it" means something else
-    pending.sendText("", true);
-    pending = null;
-    return "running";
-  },
-
   async command({ name, count }) {
     const id = commands[name];
     const doc = vscode.window.activeTextEditor?.document;
@@ -473,17 +435,6 @@ const ops = {
     return "done";
   },
 };
-
-let spare = null; // the terminal opened because swoop runs in the user's
-
-// terminalBeside is the active terminal, unless swoop itself runs in it: whatever is typed
-// there, swoop takes for a request. own are its process and those it was started from.
-async function terminalBeside(own) {
-  const active = vscode.window.activeTerminal;
-  if (active && !own.includes(await active.processId)) return active;
-  if (!spare || !vscode.window.terminals.includes(spare)) spare = vscode.window.createTerminal({ cwd: folders()[0]?.uri });
-  return spare;
-}
 
 async function answer(line) {
   let error, text = "";

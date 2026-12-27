@@ -14,6 +14,10 @@ type Traits struct {
 	Writes   bool // goes to whatever window has the focus
 	Quiet    bool // what it did shows in words, or not at all: no picture is needed for it
 	Harmless bool // only looks, so it runs in a dry run too
+	Exact    bool // its input is taken as it was written: {{kept}} is not filled in
+
+	// Ask, if set, says what the user has to approve before this call; nil if nothing.
+	Ask func(input json.RawMessage) (*Request, error)
 
 	// Page, if set, reports that this call opens a page in the browser window used last.
 	Page func(input json.RawMessage) bool

@@ -21,7 +21,7 @@ func TestMatch(t *testing.T) {
 		{"Undo that, please.", true, `{"name":"undo","op":"command"}`},
 		{"down five", true, `{"count":5,"name":"down","op":"command"}`},
 		{"move right three words", true, `{"count":3,"name":"word_right","op":"command"}`},
-		{"Run it.", true, `{"op":"confirm"}`},
+		{"Run it.", true, ``},
 		{"Scroll down", false, `{"action":"scroll","scroll_amount":6,"scroll_direction":"down"}`},
 		{"Scroll down", true, `{"name":"page_down","op":"command"}`},
 		{"move this window to the other screen", false, `{"action":"window","op":"to_monitor","to":"other"}`},
@@ -37,7 +37,7 @@ func TestMatch(t *testing.T) {
 		{"Down a bit.", false, `{"action":"scroll","scroll_amount":3,"scroll_direction":"down"}`}, {"Okay scroll to the down.", false, `{"action":"scroll","scroll_amount":6,"scroll_direction":"down"}`}, {"Down to the end.", false, `{"action":"scroll","scroll_amount":100,"scroll_direction":"down"}`}, {"scroll up a little", false, `{"action":"scroll","scroll_amount":3,"scroll_direction":"up"}`}, {"the end", false, `{"action":"scroll","scroll_amount":100,"scroll_direction":"down"}`},
 		{"Okay, can you increase the Omar C volume to thirty percent?", false, `{"action":"adjust","to":"30","what":"volume"}`}, {"set the volume to thirty per cent", false, `{"action":"adjust","to":"30","what":"volume"}`}, {"Increase my Omar key volume.", false, `{"action":"adjust","to":"up","what":"volume"}`}, {"brightness to 0", false, `{"action":"adjust","to":"1","what":"brightness"}`}, {"volume 500", false, ``},
 		{"pause the music", false, `{"action":"media","op":"pause"}`}, {"next song", true, `{"action":"media","op":"next"}`}, {"play", false, `{"action":"media","op":"play"}`}, {"Click play.", false, `{"action":"media","op":"play"}`}, {"next", false, ``}, {"play it to me again", false, ``}, {"play artists", false, ``}, {"skip this song", false, `{"action":"media","op":"next"}`}, {"Yeah, open file explorers.", true, `{"name":"explorer","op":"command"}`},
-		{"comment out lines five to nine", true, `{"from":5,"op":"select","then":"comment","to":9}`}, {"okay", true, ``}, {"Claude open the Claude", true, ``}, {"yes run it", true, `{"op":"confirm"}`},
+		{"comment out lines five to nine", true, `{"from":5,"op":"select","then":"comment","to":9}`}, {"okay", true, ``}, {"Claude open the Claude", true, ``},
 		{"copy the function above", true, ``}, {"scroll down to the comments", false, ``},
 	} {
 		got := ""

@@ -52,9 +52,10 @@ func (d *Desktop) makeTools() []tool.Tool {
 	var ts []tool.Tool
 	add := func(t tool.Tool, is tool.Traits) { ts = append(ts, tool.With(t, is)) }
 	hands := tool.Traits{Changes: true, Hands: true}
-	keyboard := tool.Traits{Changes: true, Hands: true, Writes: true}
+	keyboard := tool.Traits{Changes: true, Hands: true, Writes: true, Ask: d.askKeys}
+	paste := func(what string) tool.Traits { return tool.Traits{Changes: true, Hands: true, Ask: d.askMouse(what)} }
 
-	click := func(name string, button uint32, times int) {
+	click := func(name string, button uint32, times int, is tool.Traits) {
 		about := strings.ToUpper(name[:1]) + strings.ReplaceAll(name[1:], "_", " ") + "."
 		add(tool.New(name, about, "", func(_ context.Context, a point) (tool.Result, error) {
 			mods, err := keys.ParseMods(a.Text)
@@ -68,16 +69,16 @@ func (d *Desktop) makeTools() []tool.Tool {
 				d.OnPoint(d.in.Name(), float64(d.cx)/float64(d.w), float64(d.cy)/float64(d.h), true)
 			}
 			return tool.OK, d.in.Click(button, times, mods)
-		}, at, tool.Str("text?", "modifiers held during the click, such as ctrl")), hands)
+		}, at, tool.Str("text?", "modifiers held during the click, such as ctrl")), is)
 	}
-	click("left_click", keys.Left, 1)
-	click("right_click", keys.Right, 1)
-	click("middle_click", keys.Middle, 1)
-	click("double_click", keys.Left, 2)
-	click("triple_click", keys.Left, 3)
+	click("left_click", keys.Left, 1, hands)
+	click("right_click", keys.Right, 1, paste("Right click"))
+	click("middle_click", keys.Middle, 1, paste("Middle click"))
+	click("double_click", keys.Left, 2, hands)
+	click("triple_click", keys.Left, 3, hands)
 	add(tool.New("left_click_drag", "Drag with the left button.", "", func(_ context.Context, a drag) (tool.Result, error) {
 		return tool.OK, d.drag(a.Start, a.To)
-	}, tool.Ints("start_coordinate", "[x, y] where a drag starts"), at), hands)
+	}, tool.Ints("start_coordinate", "[x, y] where a drag starts"), at), paste("Drag and drop"))
 	add(tool.New("mouse_move", "Move the pointer.", "", func(_ context.Context, a point) (tool.Result, error) {
 		return tool.OK, d.point(a.Coordinate)
 	}, at), tool.Traits{Hands: true, Again: tool.Skip})
@@ -86,7 +87,7 @@ func (d *Desktop) makeTools() []tool.Tool {
 	}), tool.Traits{Hands: true})
 	add(tool.New("left_mouse_up", "Let go of the left button.", "", func(context.Context, none) (tool.Result, error) {
 		return tool.OK, d.in.Button(keys.Left, false)
-	}), hands)
+	}), paste("Drop"))
 	add(tool.New("scroll", "Turn the mouse wheel.", "", func(_ context.Context, a scroll) (tool.Result, error) {
 		mods, err := keys.ParseMods(a.Text)
 		if err == nil {
@@ -111,7 +112,7 @@ func (d *Desktop) makeTools() []tool.Tool {
 			return tool.Result{Text: "Typed, but nothing on the screen changed, so it may not have arrived. Look whether the cursor is in the field before you go on."}, nil
 		}
 		return tool.OK, err
-	}, tool.Str("text", "the text")), tool.Traits{Hands: true, Writes: true})
+	}, tool.Str("text", "the text")), tool.Traits{Hands: true, Writes: true, Ask: d.askTyping})
 	press := func(ctx context.Context, a key, hold time.Duration) (tool.Result, error) {
 		c, err := keys.ParseCombo(a.Text)
 		if err != nil {

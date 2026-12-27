@@ -71,6 +71,7 @@ func (p *pair) Ops() []string        { return []string{platform.ToMonitor} }
 func (p *pair) Shortcuts([]platform.Shortcut, func(string)) (map[string]error, func()) {
 	return nil, func() {}
 }
+func (p *pair) Shell(w platform.Window) bool { return w.Class == "foot" }
 func (p *pair) Tools(func(...string) bool) []tool.Tool {
 	return nil
 }

@@ -703,6 +703,7 @@ There are two kinds of safety, and it is important not to mix them up.
 
 - "Stop", moving the mouse, Ctrl+C and `swoop stop` halt it.
 - Passwords and card numbers in web forms are not read out of the page, not filled in, and no screenshot is taken while one can be read. This needs the browser connection from part 8.
+- Every command it wants to run, and everything it wants to type into a terminal, is shown to you first and needs your click or a typed "yes". While you are asked, its own mouse and keyboard are blocked, so it cannot press the button.
 - Files that hold secrets, such as `.env`, are not shown to it.
 - File edits stay inside the folder that is open in VS Code.
 
@@ -794,7 +795,7 @@ func (Clock) Tools(plugin.Host) []tool.Tool {
 
 Then add `clock.Clock{}` to the list in [`plugins.go`](../internal/plugins/plugins.go). Build it and run `./swoop "what time is it? use the clock tool"`. In the log you will see the model call your tool. You did not have to change anything else: the description is all a model needs.
 
-A tool that *does* something on the screen has to say so, with `tool.With(..., tool.Traits{...})`: `Changes` if the screen may be different afterwards, so swoop waits for it, and `Hands` if it needs the mouse or the keyboard, which the user may be using. It gets both from the [`Host`](../internal/plugin/plugin.go) that `Tools` is given, and only from there. So whatever a plugin does, swoop still waits while you type, stops when you take the mouse, and lets go of every button. [`draw`](../internal/draw/draw.go) is a full example.
+A tool that *does* something on the screen has to say so, with `tool.With(..., tool.Traits{...})`: `Changes` if the screen may be different afterwards, so swoop waits for it, and `Hands` if it needs the mouse or the keyboard, which the user may be using. It gets both from the [`Host`](../internal/plugin/plugin.go) that `Tools` is given, and only from there. So whatever a plugin does, swoop still waits while you type, stops when you take the mouse, and lets go of every button. A tool that could do harm sets `Ask`: it says in a [`Request`](../internal/tool/request.go) what exactly is about to happen, and the [`gate`](../internal/gate/gate.go) has the user allow it first, as [`command`](../internal/command/command.go) does for every command. [`draw`](../internal/draw/draw.go) is a full example.
 
 ### Exercise 3: let another program describe itself (an evening)
 

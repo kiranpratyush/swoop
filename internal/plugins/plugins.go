@@ -9,6 +9,7 @@ import (
 
 	"swoop/internal/apps/browser"
 	"swoop/internal/apps/code"
+	"swoop/internal/command"
 	"swoop/internal/dirs"
 	"swoop/internal/draw"
 	"swoop/internal/plugin"
@@ -28,7 +29,7 @@ func Builtin(editor *code.Code, web *browser.Browser, off string) ([]plugin.Plug
 		}
 		return out, err
 	}
-	on, err := plugin.Without([]plugin.Plugin{making{s}, draw.New(s.Finder), plugin.OfApp(editor), plugin.OfApp(web)}, off)
+	on, err := plugin.Without([]plugin.Plugin{making{s}, draw.New(s.Finder), plugin.OfApp(editor), plugin.OfApp(web), command.New()}, off)
 	if !slices.ContainsFunc(on, func(p plugin.Plugin) bool { return p.Name() == web.Name() }) {
 		s.OnPage = nil
 	}

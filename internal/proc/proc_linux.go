@@ -14,8 +14,9 @@ import (
 	"swoop/internal/dirs"
 )
 
+// A session of its own also leaves it without a terminal to ask for passwords in.
 func tether(c *exec.Cmd) error {
-	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
+	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Pdeathsig: syscall.SIGKILL}
 	return c.Start()
 }
 
@@ -71,18 +72,4 @@ func listen(heard func(string)) (func(), error) {
 		}
 	}()
 	return func() { signal.Stop(c); os.Remove(pidFile()) }, nil
-}
-
-// parents returns a way to look up parents; 0 is none.
-func parents() func(pid int) int {
-	return func(pid int) int {
-		b, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-		// The name, in brackets, may hold anything, brackets too.
-		f := strings.Fields(string(b[strings.LastIndexByte(string(b), ')')+1:]))
-		if len(f) < 2 {
-			return 0
-		}
-		n, _ := strconv.Atoi(f[1])
-		return n
-	}
 }

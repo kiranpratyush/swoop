@@ -111,22 +111,9 @@ func TestCodeBridge(t *testing.T) {
 	if s := must(map[string]any{"op": "search", "query": "maxRetries"}); !strings.Contains(s, "UserService.java:4") {
 		t.Errorf("search found %q", s)
 	}
-	if s := must(map[string]any{"op": "terminal", "text": "rm -rf src"}); !strings.Contains(s, "NOT run") {
-		t.Errorf("a destructive command ran: %q", s)
+	if _, err := do(map[string]any{"op": "terminal", "text": "touch ran.txt"}); err == nil || file("ran.txt") != "" {
+		t.Error("a model can run a command through the editor")
 	}
-	if s := must(map[string]any{"op": "terminal", "text": "echo it-42; false"}); !strings.Contains(s, "it-42") || file("src/UserService.java") == "" {
-		t.Errorf("terminal said %q", s)
-	}
-	if s := must(map[string]any{"op": "terminal", "text": "rm notes.txt"}); !strings.Contains(s, "NOT run") || file("notes.txt") == "" {
-		t.Errorf("a destructive command ran: %q", s)
-	}
-	if _, err := do(map[string]any{"op": "confirm"}); err == nil || file("notes.txt") == "" {
-		t.Error("a model can release a command by itself")
-	}
-	if err := c.Confirm(ctx); err != nil {
-		t.Error(err)
-	}
-	w.until("the confirmed command", func() bool { return file("notes.txt") == "" })
 }
 
 // Dictated code, misheard the way it really is, has to come out as the code meant.

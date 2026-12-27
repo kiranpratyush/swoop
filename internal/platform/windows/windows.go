@@ -193,7 +193,7 @@ func (*Windows) Windows() ([]platform.Window, error) {
 		}
 		on := of(h)
 		at := bounds(h)
-		w := platform.Window{ID: "0x" + strconv.FormatUint(uint64(h), 16), Class: program(h), Title: title(h), Monitor: on.name, At: at,
+		w := platform.Window{ID: "0x" + strconv.FormatUint(uint64(h), 16), Class: program(h), PID: int(pid(h)), Title: title(h), Monitor: on.name, At: at,
 			Focused: h == fore, Minimized: yes(isIconic, h)}
 		w.Full = !w.Minimized && (yes(isZoomed, h) || at == on.at)
 		if w.Focused {
