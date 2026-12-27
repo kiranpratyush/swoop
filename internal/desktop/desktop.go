@@ -18,8 +18,8 @@ import (
 	"swoop/internal/apps"
 	"swoop/internal/loop"
 	"swoop/internal/platform"
+	"swoop/internal/plugin"
 	"swoop/internal/screen"
-	"swoop/internal/studio"
 	"swoop/internal/tool"
 )
 
@@ -39,11 +39,12 @@ type Desktop struct {
 	*tool.Diary
 	cfg   Config
 	sys   platform.Platform
-	apps  []apps.App
 	tools []tool.Tool
 	*view
-	co     sharing
-	studio *studio.Studio
+	co sharing
+
+	plugins []plugin.Plugin
+	readers []plugin.Reader // those of them that can describe a program
 
 	// OnAction, if set, is told of each action as it starts, and OnPoint of each place
 	// the pointer goes, as fractions of the monitor. Neither may block.
@@ -56,9 +57,6 @@ type Desktop struct {
 
 	restX, restY int // the system's pointer when we last looked
 	resting      bool
-
-	makesDo  bool // was told once that the program lacks colours
-	toldWide bool // and that the pen is too wide for lines
 
 	start   start
 	came    map[string]string // the windows of what swoop launched, by the program's name
@@ -90,8 +88,8 @@ type view struct {
 	w, h int // screenshot size, which is the model's coordinate space
 }
 
-func Open(cfg Config, sys platform.Platform, with ...apps.App) (*Desktop, error) {
-	d := &Desktop{Diary: tool.NewDiary(), cfg: cfg, sys: sys, apps: with, views: map[string]*view{}, came: map[string]string{}}
+func Open(cfg Config, sys platform.Platform, with ...plugin.Plugin) (*Desktop, error) {
+	d := &Desktop{Diary: tool.NewDiary(), cfg: cfg, sys: sys, views: map[string]*view{}, came: map[string]string{}}
 	name := cfg.Output
 	if name == "" {
 		name = d.focusedMonitor()
@@ -102,6 +100,11 @@ func Open(cfg Config, sys platform.Platform, with ...apps.App) (*Desktop, error)
 	}
 	d.view = v
 	d.tools = d.makeTools()
+	for _, p := range with {
+		if err := d.add(p); err != nil {
+			return nil, err
+		}
+	}
 	return d, nil
 }
 
@@ -112,7 +115,11 @@ func (d *Desktop) Leave() {
 	defer d.giveBack()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	d.studio.Finish(ctx)
+	for _, p := range d.plugins {
+		if f, ok := p.(plugin.Finisher); ok {
+			f.Finish(ctx)
+		}
+	}
 	d.opening = ""
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -199,12 +206,17 @@ func (d *Desktop) Enter() {
 		d.followFocus()
 	}
 	d.ignore(d.cx, d.cy)
-	d.told, d.makesDo, d.toldWide = nil, false, false
+	d.told = nil
+	for _, p := range d.plugins {
+		if s, ok := p.(plugin.Starter); ok {
+			s.Start()
+		}
+	}
 }
 
 var (
-	betweenActions = screen.Settle{Quiet: 30 * time.Millisecond, NoReact: 60 * time.Millisecond, Max: 300 * time.Millisecond}
-	fieldOpens     = screen.Settle{Quiet: 120 * time.Millisecond, NoReact: 250 * time.Millisecond, Max: 900 * time.Millisecond}
+	betweenActions = plugin.Soon
+	fieldOpens     = plugin.Opening
 	catchUp        = screen.Settle{Quiet: 50 * time.Millisecond, NoReact: 200 * time.Millisecond, Max: 600 * time.Millisecond}
 	afterBatch     = screen.Settle{Quiet: 60 * time.Millisecond, NoReact: 200 * time.Millisecond, Max: 900 * time.Millisecond}
 )
@@ -284,11 +296,11 @@ func (d *Desktop) Focused() apps.Window {
 	return apps.Window{Class: ws[0].Class, Title: ws[0].Title}
 }
 
-func (d *Desktop) describe(ctx context.Context, w apps.Window) (apps.App, string) {
+func (d *Desktop) describe(ctx context.Context, w apps.Window) (plugin.Reader, string) {
 	if len(d.sys.Monitors()) > 0 && w == (apps.Window{}) {
 		return nil, "" // an empty workspace
 	}
-	for _, a := range d.apps {
+	for _, a := range d.readers {
 		if s := a.Describe(ctx, w); s != "" {
 			return a, s
 		} else if a.Private() {
@@ -302,7 +314,7 @@ func (d *Desktop) describe(ctx context.Context, w apps.Window) (apps.App, string
 func (d *Desktop) Names(ctx context.Context) []string {
 	d.describe(ctx, d.Focused())
 	var out []string
-	for _, a := range d.apps {
+	for _, a := range d.readers {
 		out = append(out, a.Words()...)
 	}
 	return out
@@ -344,15 +356,8 @@ func (d *Desktop) Look(ctx context.Context) (loop.View, error) {
 	return loop.View{JPEG: jpeg, Note: d.scene()}, err
 }
 
-// touches lists actions that later actions in a batch may depend on visually.
-var touches = map[string]bool{
-	"left_click": true, "right_click": true, "middle_click": true, "double_click": true, "triple_click": true,
-	"left_click_drag": true, "left_mouse_up": true, "key": true, "hold_key": true, "launch_app": true, "open_url": true, "focus_window": true,
-	"window": true, "workspace": true, "monitor": true, "omarchy": true, "media": true, "adjust": true, "make": true, "draw": true,
-}
-
 func (d *Desktop) Settle(ctx context.Context, after string) {
-	if touches[after] {
+	if t := tool.Find(d.tools, after); t != nil && tool.TraitsOf(t).Changes {
 		defer func() { d.touched = time.Now() }()
 		d.awaitOpened(ctx)
 		d.eye.WaitSettled(ctx, betweenActions, nil)
@@ -383,9 +388,9 @@ func (d *Desktop) Do(ctx context.Context, name string, raw json.RawMessage) (too
 	if d.OnAction != nil {
 		d.OnAction(summary(name, raw))
 	}
-	_, app := t.(appTool)
-	d.sight = d.sight || !app && name != "ask_planner"
-	if d.cfg.DryRun && name != "zoom" && name != "cursor_position" {
+	is := tool.TraitsOf(t)
+	d.sight = d.sight || !is.Quiet
+	if d.cfg.DryRun && !is.Harmless {
 		return tool.Result{Text: "OK (dry run, not performed)"}, nil
 	}
 	if d.Wait != nil {
@@ -393,13 +398,13 @@ func (d *Desktop) Do(ctx context.Context, name string, raw json.RawMessage) (too
 			return tool.Result{}, err
 		}
 	}
-	tab := d.apart() && opensTab(name, raw)
-	if d.apart() && (shared[name] || tab) {
+	tab := d.apart() && is.Page != nil && is.Page(raw)
+	if d.apart() && (is.Hands || tab) {
 		if d.in.Name() != d.co.on {
 			d.watch(d.co.on)
 			return tool.Result{}, errTheirs
 		}
-		if err := d.take(ctx, written[name]); err != nil {
+		if err := d.take(ctx, is.Writes); err != nil {
 			return tool.Result{}, err
 		}
 		defer d.acted()
@@ -414,11 +419,6 @@ func (d *Desktop) Do(ctx context.Context, name string, raw json.RawMessage) (too
 	return t.Do(ctx, d.expand(raw))
 }
 
-func opensTab(name string, raw json.RawMessage) bool {
-	var a struct{ Op string }
-	return name == "browser" && json.Unmarshal(raw, &a) == nil && a.Op == "new_tab"
-}
-
 // kept stands for what an app has remembered for the model, which need not repeat it.
 const kept = "{{kept}}"
 
@@ -426,8 +426,8 @@ func (d *Desktop) expand(raw json.RawMessage) json.RawMessage {
 	if !strings.Contains(string(raw), kept) {
 		return raw
 	}
-	for _, a := range d.apps {
-		if h, ok := a.(interface{ Kept() string }); ok {
+	for _, a := range d.plugins {
+		if h, ok := a.(plugin.Keeper); ok {
 			if s := h.Kept(); s != "" {
 				b, _ := json.Marshal(s)
 				return json.RawMessage(strings.ReplaceAll(string(raw), kept, string(b[1:len(b)-1])))
@@ -435,19 +435,6 @@ func (d *Desktop) expand(raw json.RawMessage) json.RawMessage {
 		}
 	}
 	return raw
-}
-
-// appTool offers a program with an interface of its own as a tool.
-type appTool struct{ apps.App }
-
-func (a appTool) About() string      { return "See the instructions about " + a.Name() + "." }
-func (a appTool) Required() []string { return nil }
-func (a appTool) Do(ctx context.Context, raw json.RawMessage) (tool.Result, error) {
-	text, err := a.App.Do(ctx, raw)
-	if text == "" {
-		text = "OK"
-	}
-	return tool.Result{Text: text}, err
 }
 
 // Heard records the user's own words, for commands that need them.

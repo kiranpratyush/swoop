@@ -44,6 +44,9 @@ patience = 800ms
 # only: the last 500. They show which words are misheard. "swoop voice" lists them.
 record = false
 
+# Leaves out tools you do not want: any of studio, draw, code and browser.
+# without = draw, studio
+
 # DeepSeek, for any of these, needs DEEPSEEK_API_KEY in the environment. Your screen
 # is then sent to DeepSeek.
 # planner = deepseek/deepseek-flash

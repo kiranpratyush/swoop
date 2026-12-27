@@ -12,7 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"swoop/internal/dirs"
+	"swoop/internal/draw"
 	"swoop/internal/platform/windows"
+	"swoop/internal/studio"
 )
 
 func paper(t *testing.T) *Desktop {
@@ -21,7 +24,7 @@ func paper(t *testing.T) *Desktop {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := Open(Config{MaxLong: 1280, Quality: 80}, sys)
+	d, err := Open(Config{MaxLong: 1280, Quality: 80}, sys, draw.New(studio.NewFinder(filepath.Join(dirs.State(), "swoop", "pictures"))))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,13 +2,9 @@ package desktop
 
 import (
 	"encoding/json"
-	"strings"
 
 	"swoop/internal/tool"
 )
-
-// Editor commands that mean something else the second time.
-var toggles = map[string]bool{"comment": true, "terminal": true, "sidebar": true, "breakpoint": true, "zen": true, "run": true, "debug": true}
 
 // Script returns the steps of the current request if repeating them would do the same
 // thing again: only those that go by name rather than by place on screen, that are cheap
@@ -16,41 +12,48 @@ var toggles = map[string]bool{"comment": true, "terminal": true, "sidebar": true
 func (d *Desktop) Script() []tool.Step {
 	var out []tool.Step
 	for _, s := range d.Diary.Script() {
-		var a struct{ Op, ID, Name, Command, Path string }
-		if json.Unmarshal(s.Input, &a) != nil {
+		t := tool.Find(d.tools, s.Name)
+		if t == nil {
 			return nil
 		}
-		switch s.Name {
-		case "wait", "screenshot", "zoom", "cursor_position", "mouse_move":
+		again := tool.TraitsOf(t).Again
+		if again == nil {
+			return nil
+		}
+		in, how := again(s.Input)
+		switch how {
+		case tool.Needless:
 			continue
-		case "launch_app", "workspace", "monitor", "adjust":
-		case "omarchy":
-			if strings.Contains(a.Command, "toggle") || strings.Contains(a.Command, "system") || strings.Contains(a.Command, "reminder") {
-				return nil
-			}
-		case "window":
-			if a.Op == "close" || a.ID != "" {
-				return nil
-			}
-		case "focus_window": // ids do not last; the class does
-			class := d.classOf(a.ID)
-			if class == "" {
-				return nil
-			}
-			b, _ := json.Marshal(map[string]string{"action": "focus_window", "class": class})
-			s.Input = b
-		case "code":
-			if a.Op != "open" && (a.Op != "command" || toggles[a.Name]) {
-				return nil
-			}
-		default:
+		case tool.Never:
 			return nil
 		}
+		s.Input = in
 		if out = append(out, s); len(out) > 4 {
 			return nil
 		}
 	}
 	return out
+}
+
+// sameWindow is for what was done to whichever window had the focus.
+func sameWindow(in json.RawMessage) (json.RawMessage, tool.Repeat) {
+	var a struct{ Op, ID string }
+	if json.Unmarshal(in, &a) != nil || a.Op == "close" || a.ID != "" {
+		return nil, tool.Never
+	}
+	return in, tool.Always
+}
+
+// byClass notes the class of a window, because ids do not last.
+func (d *Desktop) byClass(in json.RawMessage) (json.RawMessage, tool.Repeat) {
+	var a struct{ ID string }
+	json.Unmarshal(in, &a)
+	class := d.classOf(a.ID)
+	if class == "" {
+		return nil, tool.Never
+	}
+	b, _ := json.Marshal(map[string]string{"action": "focus_window", "class": class})
+	return b, tool.Always
 }
 
 func (d *Desktop) classOf(id string) string {

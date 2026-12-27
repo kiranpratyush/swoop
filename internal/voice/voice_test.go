@@ -123,7 +123,7 @@ func TestSpeechRoundTrip(t *testing.T) {
 var (
 	speaker    = sync.OnceValues(func() (*Speaker, error) { return LoadSpeaker(ClearID) })
 	recogniser = sync.OnceValues(func() (*Recognizer, error) { return LoadRecognizer(DefaultID) })
-	refiner    = sync.OnceValues(LoadRefiner)
+	refiner    = sync.OnceValues(loadRefiner)
 )
 
 // holds tells whether something is so with a voice that says a line a little differently

@@ -32,6 +32,8 @@ import (
 	"swoop/internal/model"
 	"swoop/internal/platform"
 	"swoop/internal/platform/host"
+	"swoop/internal/plugin"
+	"swoop/internal/plugins"
 	"swoop/internal/proc"
 	"swoop/internal/screen"
 	"swoop/internal/speech"
@@ -89,6 +91,7 @@ func run() error {
 	room := flag.Int64("context", 0, "tokens after which the conversation starts afresh with a summary (0: the default)")
 	pause := flag.Duration("pause", 400*time.Millisecond, "silence that ends a command")
 	patience := flag.Duration("patience", 800*time.Millisecond, "silence that ends any other sentence; more if you are cut off while thinking, less for quicker answers")
+	without := flag.String("without", "", "plugins to leave out, such as draw,studio; have studio, draw, code and browser")
 	output := flag.String("output", "", "output to control, e.g. DP-3; default is the focused one")
 	size := flag.Int("size", 1280, "long edge of screenshots in pixels")
 	quality := flag.Int("quality", 75, "JPEG quality")
@@ -147,6 +150,13 @@ func run() error {
 	}
 
 	editor, web := code.New(), browser.New()
+	with, err := plugins.Builtin(editor, web, *without)
+	if err != nil {
+		return err
+	}
+	uses := func(name string) bool {
+		return slices.ContainsFunc(with, func(p plugin.Plugin) bool { return p.Name() == name })
+	}
 	defer editor.Close()
 	defer web.Close()
 	sys, err := host.Open()
@@ -154,7 +164,7 @@ func run() error {
 		return err
 	}
 	defer sys.Close()
-	desk, err := desktop.Open(dcfg, sys, editor, web)
+	desk, err := desktop.Open(dcfg, sys, with...)
 	if err != nil {
 		return err
 	}
@@ -196,6 +206,9 @@ func run() error {
 	defer backend.Close()
 	go backend.Warm(context.Background())
 	s := &session{backend: backend, desk: desk, editor: editor, past: past, habits: openHabits(past), partial: make(chan string, 1), in: make(chan event, 16), stop: make(chan struct{}, 4), mute: make(chan struct{}, 1)}
+	if !uses(editor.Name()) {
+		s.editor = nil
+	}
 	hush, err := proc.Listen(s.told)
 	if err != nil {
 		return err
@@ -219,6 +232,9 @@ func run() error {
 		}
 	}
 	go func() {
+		if !uses(web.Name()) {
+			return
+		}
 		web.Warm()
 		if !web.Offered() {
 			fmt.Fprintf(os.Stderr, "\r\033[KWeb pages go by sight, which is slow. To let swoop read them, open %s in your browser and switch it on.\n", browser.Switch)
@@ -351,7 +367,7 @@ type session struct {
 	mute    chan struct{}
 	spk     *voice.Speaker // nil unless -speak
 	ui      *ui.UI         // nil with -panel=false
-	second  *voice.Refiner
+	second  voice.Second   // nil if it is not installed
 	lis     *voice.Listener
 
 	clips     *clips      // nil unless -record
@@ -375,7 +391,7 @@ func (s *session) listen(source string, pause, patience time.Duration, muted, sp
 	if err != nil {
 		return err
 	}
-	if s.second, err = voice.LoadRefiner(); err != nil {
+	if s.second, err = voice.LoadSecond(); err != nil {
 		return err
 	}
 	if s.second == nil {
@@ -383,9 +399,9 @@ func (s *session) listen(source string, pause, patience time.Duration, muted, sp
 	}
 	s.lis = &voice.Listener{Rec: rec, EndSilence: pause, Patience: patience, Second: s.second}
 	s.lis.Keep = s.clips != nil
-	s.lis.Whole = func(said string) bool { return grammar.Whole(said, isEditor(s.desk.Focused().Class)) }
+	s.lis.Whole = func(said string) bool { return grammar.Whole(said, s.inEditor(s.desk.Focused())) }
 	s.lis.Ready = func(said string) bool {
-		editor := isEditor(s.desk.Focused().Class) // code comes in short pieces, and joins up by itself
+		editor := s.inEditor(s.desk.Focused()) // code comes in short pieces, and joins up by itself
 		_, known := grammar.Match(said, editor)
 		return known || editor
 	}
@@ -584,7 +600,7 @@ func (s *session) learn() {
 // preview shows code taking shape in the editor while it is being said.
 func (s *session) preview() {
 	for text := range s.partial {
-		if w := s.desk.Focused(); isEditor(w.Class) {
+		if w := s.desk.Focused(); s.inEditor(w) {
 			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 			s.editor.Quick(ctx, w, map[string]any{"op": "preview", "said": text, "force": s.dictating.Load()})
 			cancel()
@@ -592,7 +608,10 @@ func (s *session) preview() {
 	}
 }
 
-func isEditor(class string) bool { return strings.Contains(strings.ToLower(class), "code") }
+// inEditor reports whether w is the editor, and swoop may write into it by itself.
+func (s *session) inEditor(w apps.Window) bool {
+	return s.editor != nil && strings.Contains(strings.ToLower(w.Class), "code")
+}
 
 var (
 	startDictation = regexp.MustCompile(`(?i)^(okay |ok |please )?(start|begin|turn on|switch to|enter)? ?(dictation|dictating|code mode|coding mode|dictation mode)( on)?[.!]?$`)
@@ -614,7 +633,7 @@ func (s *session) dictate(e event) bool {
 		return true
 	}
 	w := s.desk.Focused()
-	if !isEditor(w.Class) || s.dry || addressed.MatchString(e.text) {
+	if !s.inEditor(w) || s.dry || addressed.MatchString(e.text) {
 		return false
 	}
 	t0 := time.Now()
@@ -638,10 +657,10 @@ type repeatable struct {
 // quick carries out a fixed command at once, without a model.
 func (s *session) quick(e event) bool {
 	w := s.desk.Focused()
-	inEditor := isEditor(w.Class)
+	inEditor := s.inEditor(w)
 	last := s.last
 	s.last = nil
-	if c, ok := grammar.Match(e.text, true); ok && c.Code["op"] == "confirm" && !s.dry {
+	if c, ok := grammar.Match(e.text, true); ok && c.Code["op"] == "confirm" && !s.dry && s.editor != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		if s.editor.Confirm(ctx) != nil {

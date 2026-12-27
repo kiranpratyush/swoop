@@ -170,8 +170,8 @@ Each knows only the one below it through an interface, so the loop can be put on
 | --- | --- | --- |
 | Agent loop | `internal/loop` | how models, tools and the user take turns; no model, app or system |
 | Models | `internal/model` | Claude CLI, Copilot CLI, API, agy |
-| Tools | `internal/tool`, `internal/desktop`, `internal/apps/{browser,code}` | what an agent can do |
-| Studio | `internal/studio` | slides, diagrams, charts, picture search and strokes, on any system |
+| Desktop | `internal/tool`, `internal/desktop` | mouse, keyboard, windows, and sharing them with the user |
+| Plugins | `internal/plugin`, `internal/plugins`; `internal/studio`, `draw`, `apps/{browser,code}` | everything else an agent can do; `without = draw, studio` in the settings leaves some out |
 | Platform | `internal/platform`, and under it `linux` and `windows` | screens, input, windows, panel, sound |
 | Hearing | `internal/voice`, `speech`, `grammar` | speech, and commands that need no model |
 | Panel | `internal/ui` | what the panel and pointer look like, on any system |

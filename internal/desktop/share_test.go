@@ -319,7 +319,9 @@ func TestOpensPagesOnItsScreen(t *testing.T) {
 }
 
 func TestOpensTab(t *testing.T) {
-	if !opensTab("browser", []byte(`{"op":"new_tab"}`)) || opensTab("browser", []byte(`{"op":"click"}`)) || opensTab("code", []byte(`{"op":"new_tab"}`)) {
-		t.Error("opensTab")
+	d := withPlugins(t, "")
+	opens := tool.TraitsOf(tool.Find(d.Tools(), "browser")).Page
+	if !opens([]byte(`{"op":"new_tab"}`)) || opens([]byte(`{"op":"click"}`)) {
+		t.Error("a new tab opens a page, a click does not")
 	}
 }

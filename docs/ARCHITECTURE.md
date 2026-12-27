@@ -143,7 +143,7 @@ flowchart TD
   S -->|simple command| T
   S -->|everything else| L["Agent loop<br/>loop"]
   L <--> M["Models<br/>model"]
-  M -->|actions| T["Tools<br/>tool, desktop, apps, studio"]
+  M -->|actions| T["Tools<br/>tool, desktop, plugins"]
   T --> P["Platform<br/>linux or windows"]
   P --> C([Screen, mouse, keyboard])
   C -->|what it looks like now| T
@@ -159,6 +159,8 @@ Each box is a folder, or a few, under [`internal/`](../internal):
 | **Agent loop** | [`loop`](../internal/loop) | Decides which model works when |
 | **Models** | [`model`](../internal/model) | Talks to Claude, Copilot, Gemini and others |
 | **Tools** | [`tool`](../internal/tool), [`desktop`](../internal/desktop) | What a model can do, and what it gets to see |
+| **Plugins** | [`plugin`](../internal/plugin), [`plugins`](../internal/plugins) | How tools are added, and the list of those that swoop comes with |
+| **Drawing** | [`draw`](../internal/draw) | A plugin that draws and paints with the mouse |
 | **Apps** | [`apps/browser`](../internal/apps/browser), [`apps/code`](../internal/apps/code) | Work with web pages and VS Code directly, without looking at pixels |
 | **Studio** | [`studio`](../internal/studio) | Makes slides, diagrams and charts, finds pictures |
 | **Screen** | [`screen`](../internal/screen) | Compares pictures of the screen and makes them small |
@@ -670,7 +672,7 @@ flowchart LR
 
 The studio knows nothing of models or desktops, so it also works alone: `swoop make` for people and scripts, and `swoop mcp` ([`serve.go`](../internal/tool/serve.go)) for other agents. MCP is a common way for agents to use tools of other programs: lines of JSON, in and out.
 
-**Drawing by hand** is the tool `draw`. The model describes lines as SVG, a text format for drawings, or picks a picture, and [`trace.go`](../internal/studio/trace.go) finds the lines: it looks for places where brightness or colour changes suddenly, first in a blurred copy, which gives whole contours, then in the sharp one, for the details. Long, clear lines near the middle come first, until the time is used up. What is small on the canvas cannot have detail, so the model may name a part of the picture to draw (`crop`), which then fills the canvas. After that it names the places to look closer at (`part`): a face and each eye in it, or the dial of a watch. Each is looked at larger and gets a share of the time of its own, or the long outlines would use it all up. There swoop fills what is dark *between* light, such as pupils, but not the dark background; it follows narrow dark lines along their middle, such as lids and lips; and it shades in grey what is half dark. All sizes go by that of the place, and nothing in it knows what a face is. In colour, [`shades.go`](../internal/studio/shades.go) first sorts the picture into a few flat colours, as on a poster, and tells the background from what is in front. Each colour is painted with a broad pen going to and fro, from back to front like coats of paint, so that no paper shows between them, and the lines go on top. The model only says where the program takes a colour: the text box for its code, or the buttons. The rest is not left to it, as it got that wrong in practice: [`brush.go`](../internal/desktop/brush.go) sets each colour, makes one stroke, and compares the screen before and after. That shows how wide the brush really is and whether the colour was taken. If not, it stops and says what is wrong, rather than to paint a picture in stripes or in the wrong colours. The mouse then moves along the lines with the button pressed. As it is just mouse movement, it works in Paint, on a whiteboard, or in a drawing game.
+**Drawing by hand** is the tool `draw`. The model describes lines as SVG, a text format for drawings, or picks a picture, and [`trace.go`](../internal/studio/trace.go) finds the lines: it looks for places where brightness or colour changes suddenly, first in a blurred copy, which gives whole contours, then in the sharp one, for the details. Long, clear lines near the middle come first, until the time is used up. What is small on the canvas cannot have detail, so the model may name a part of the picture to draw (`crop`), which then fills the canvas. After that it names the places to look closer at (`part`): a face and each eye in it, or the dial of a watch. Each is looked at larger and gets a share of the time of its own, or the long outlines would use it all up. There swoop fills what is dark *between* light, such as pupils, but not the dark background; it follows narrow dark lines along their middle, such as lids and lips; and it shades in grey what is half dark. All sizes go by that of the place, and nothing in it knows what a face is. In colour, [`shades.go`](../internal/studio/shades.go) first sorts the picture into a few flat colours, as on a poster, and tells the background from what is in front. Each colour is painted with a broad pen going to and fro, from back to front like coats of paint, so that no paper shows between them, and the lines go on top. The model only says where the program takes a colour: the text box for its code, or the buttons. The rest is not left to it, as it got that wrong in practice: [`brush.go`](../internal/draw/brush.go) sets each colour, makes one stroke, and compares the screen before and after. That shows how wide the brush really is and whether the colour was taken. If not, it stops and says what is wrong, rather than to paint a picture in stripes or in the wrong colours. The mouse then moves along the lines with the button pressed. As it is just mouse movement, it works in Paint, on a whiteboard, or in a drawing game.
 
 ## 14. Being fast, cheap and safe
 
@@ -765,17 +767,33 @@ Build it, put the cursor into VS Code, and say "store it". Run `go test ./intern
 
 ### Exercise 2: give it a new tool (15 minutes)
 
-In [`internal/desktop/tools.go`](../internal/desktop/tools.go), find the line `add(d.AskPlanner())` and put this above it:
+Tools are added by **plugins**. A plugin has a name and brings tools. Make a folder `internal/clock` with a file `clock.go`:
 
 ```go
-add(tool.New("clock", "Tell the date and the time.", "", func(context.Context, none) (tool.Result, error) {
-	return tool.Result{Text: time.Now().Format("Monday 2 January 2006, 15:04")}, nil
-}))
+package clock
+
+import (
+	"context"
+	"time"
+
+	"swoop/internal/plugin"
+	"swoop/internal/tool"
+)
+
+type Clock struct{}
+
+func (Clock) Name() string { return "clock" }
+
+func (Clock) Tools(plugin.Host) []tool.Tool {
+	return []tool.Tool{tool.New("clock", "Tell the date and the time.", "", func(context.Context, struct{}) (tool.Result, error) {
+		return tool.Result{Text: time.Now().Format("Monday 2 January 2006, 15:04")}, nil
+	})}
+}
 ```
 
-Build it and run `./swoop "what time is it? use the clock tool"`. In the log you will see the model call your tool. You did not have to change anything else: the description is all a model needs.
+Then add `clock.Clock{}` to the list in [`plugins.go`](../internal/plugins/plugins.go). Build it and run `./swoop "what time is it? use the clock tool"`. In the log you will see the model call your tool. You did not have to change anything else: the description is all a model needs.
 
-Two lists in the same folder matter for tools that *do* something on the screen: `touches` in `desktop.go` (the screen may change, so wait for it) and `shared` in `share.go` (it needs the mouse or the keyboard, which the user may be using).
+A tool that *does* something on the screen has to say so, with `tool.With(..., tool.Traits{...})`: `Changes` if the screen may be different afterwards, so swoop waits for it, and `Hands` if it needs the mouse or the keyboard, which the user may be using. It gets both from the [`Host`](../internal/plugin/plugin.go) that `Tools` is given, and only from there. So whatever a plugin does, swoop still waits while you type, stops when you take the mouse, and lets go of every button. [`draw`](../internal/draw/draw.go) is a full example.
 
 ### Exercise 3: let another program describe itself (an evening)
 
@@ -785,7 +803,7 @@ Choose a program with some way in for other programs, such as a music player wit
 - `Do` carries out an action.
 - `Hint` explains both to the model.
 
-Then pass it to `desktop.Open` in `main.go`, beside `editor` and `web`. From then on the model gets words instead of pictures for it.
+Then add it with `plugin.OfApp(...)` to the list in `plugins.go`, beside `editor` and `web`. From then on the model gets words instead of pictures for it.
 
 ### Exercise 4: another operating system (weeks)
 

@@ -37,7 +37,7 @@ func TestHints(t *testing.T) {
 		for j := range a {
 			a[j] = float32(rnd.NormFloat64()*0.05) * float32((j/(400+i*300))%2)
 		}
-		if h := strings.Join(words(f.Hear(a)), " "); names[h] || h != "" && !ghost(h) {
+		if h := strings.Join(words(f.Hear(a, func() bool { return false })), " "); names[h] || h != "" && !ghost(h) {
 			t.Errorf("heard %q in noise", h)
 		}
 	}
@@ -47,7 +47,7 @@ func TestHints(t *testing.T) {
 		for i := range a {
 			a[i] = a[i]*0.6 + float32(rnd.NormFloat64()*0.02)
 		}
-		h := f.Hear(a)
+		h := f.Hear(a, func() bool { return false })
 		t.Logf("%s -> %s", s, h)
 		got := " " + strings.Join(words(h), " ") + " "
 		for n := range names {
