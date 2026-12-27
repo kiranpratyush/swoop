@@ -32,7 +32,7 @@ func TestWords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, w := range []string{Mute, Type, Halt, Stop} {
+	for _, w := range []string{Mute, Type, Halt, Trust, Stop} {
 		if err := Tell(w); err != nil {
 			t.Fatal(err)
 		}

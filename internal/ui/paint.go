@@ -102,6 +102,9 @@ type line struct {
 
 // status says in a word how things are, and in a colour whether that is well.
 func (p *painter) status(s state) (label string, tone color.RGBA) {
+	if s.trusted && s.ask == (Question{}) && !s.typing {
+		defer func() { label += " \u00b7 trusted" }()
+	}
 	switch {
 	case s.ask != Question{}:
 		return "Allow this?", p.vivid

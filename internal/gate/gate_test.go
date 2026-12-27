@@ -70,3 +70,26 @@ func TestNobodyThere(t *testing.T) {
 		t.Error(err, g.Open())
 	}
 }
+
+func TestTrust(t *testing.T) {
+	var notes []Entry
+	shown := make(chan *tool.Request, 9)
+	g := &Gate{Show: func(r *tool.Request) bool { shown <- r; return true }, Note: func(e Entry) { notes = append(notes, e) }}
+	r := tool.Request{Title: "Run a command", Text: "make"}
+	if g.Passes(r) {
+		t.Error("trusted by itself")
+	}
+	c := make(chan error, 1)
+	go func() { c <- g.Ask(context.Background(), r) }()
+	<-shown
+	g.Trust(true) // while it asks
+	if err := <-c; err != nil {
+		t.Error("the open question:", err)
+	}
+	if !g.Passes(r) || len(notes) != 2 || notes[1].Decision != "trusted" {
+		t.Errorf("%+v", notes)
+	}
+	if g.Trust(false); g.Passes(r) {
+		t.Error("still trusted")
+	}
+}

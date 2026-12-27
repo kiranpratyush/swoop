@@ -47,6 +47,10 @@ record = false
 # Leaves out tools you do not want: any of studio, draw, code and browser.
 # without = draw, studio
 
+# true: swoop runs commands and types into terminals without asking you. "swoop trust"
+# switches that while it runs.
+# trust = true
+
 # Shortcuts that work anywhere while swoop runs: open the line to type in, microphone off
 # and on, and end what it is doing. off for none.
 key-type = ctrl+alt+enter

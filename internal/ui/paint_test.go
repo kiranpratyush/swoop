@@ -34,8 +34,8 @@ func TestLooks(t *testing.T) {
 	put(p.glow(Right, w, h, 1), w-GlowWidth, GlowWidth)
 	press := labels{"Ctrl+Alt+Enter", "Ctrl+Alt+M", "Ctrl+Alt+Backspace"}
 	for i, s := range []state{
-		{mode: Listening}, {mode: Listening, taught: true}, {mode: Hearing, heard: "Move this to my other monitor and make it", taught: true}, {muted: true}, {deaf: true, reply: "The microphone does not answer. You can type instead.", failed: true},
-		{mode: Working, heard: "Search for flight tickets from Bangalore to Bhubaneswar on the twenty second of February", doing: "opening google.com/travel/flights"},
+		{mode: Listening}, {mode: Listening, taught: true, trusted: true}, {mode: Hearing, heard: "Move this to my other monitor and make it", taught: true}, {muted: true}, {deaf: true, reply: "The microphone does not answer. You can type instead.", failed: true},
+		{mode: Working, trusted: true, heard: "Search for flight tickets from Bangalore to Bhubaneswar on the twenty second of February", doing: "opening google.com/travel/flights"},
 		{mode: Listening, heard: "What song is playing?", reply: "\u201cAjib Dastan Hai Yeh\u201d by Lata Mangeshkar, on Spotify. Want it on your main monitor?", taught: true},
 		{typing: true}, {typing: true, field: field{"Look for backend jobs in Bangalore, keep the ones that use Go, and wri", 70}},
 	} {

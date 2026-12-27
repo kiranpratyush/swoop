@@ -52,6 +52,7 @@ const usage = `swoop: a low-latency computer-use agent
   swoop type               open the line to type in, on the panel
   swoop mute               turn its microphone off or on
   swoop halt               end what a running swoop is doing
+  swoop trust              let it do everything without asking you, or ask again
   swoop stop               the same, and end swoop itself if it does nothing
   swoop mics [NAME]        show microphones and levels, or choose one
   swoop usage              what your requests cost, and how much of your plan is used
@@ -90,6 +91,7 @@ func run() error {
 	source := flag.String("mic", "", "microphone to use: any part of its name, see swoop mics")
 	record := flag.Bool("record", false, "keep recordings of what you say on this machine, to improve recognition; see swoop voice")
 	mute := flag.Bool("mute", false, "start with the microphone muted; toggle with swoop mute")
+	trust := flag.Bool("trust", false, "never ask before running commands or typing into terminals; toggle with swoop trust")
 	room := flag.Int64("context", 0, "tokens after which the conversation starts afresh with a summary (0: the default)")
 	pause := flag.Duration("pause", 400*time.Millisecond, "silence that ends a command")
 	patience := flag.Duration("patience", 800*time.Millisecond, "silence that ends any other sentence; more if you are cut off while thinking, less for quicker answers")
@@ -129,6 +131,8 @@ func run() error {
 		return proc.Tell(proc.Type)
 	case "halt":
 		return proc.Tell(proc.Halt)
+	case "trust":
+		return proc.Tell(proc.Trust)
 	case "mics":
 		return mics(flag.Arg(1))
 	case "voice":
@@ -246,6 +250,9 @@ func run() error {
 			s.ui.Stoppable(func() { s.told(proc.Halt) })
 			s.ui.Answered(func(yes bool) { desk.Gate.Answer(yes) })
 		}
+	}
+	if *trust {
+		s.trust(true)
 	}
 	if task == "" {
 		release, err := s.bind(sys, shortcuts)
@@ -524,10 +531,21 @@ func (s *session) bind(sys platform.Platform, wanted map[string]*string) (releas
 	return release, nil
 }
 
+// trust has swoop do everything without asking, or ask again.
+func (s *session) trust(on bool) {
+	s.desk.Gate.Trust(on)
+	s.ui.Trust(on)
+	fmt.Fprintf(os.Stderr, "\r\033[K%s\n", map[bool]string{true: "trusted: nothing needs your approval now. swoop trust turns that off", false: "asking for approval again"}[on])
+}
+
 // told acts on "swoop stop", "swoop mute" and the like. It must not block.
 func (s *session) told(word string) {
 	if word == proc.Type {
 		s.ui.Type()
+		return
+	}
+	if word == proc.Trust {
+		s.trust(!s.desk.Gate.Trusts())
 		return
 	}
 	if word == proc.Halt {

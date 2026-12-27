@@ -45,6 +45,9 @@ func (d *Desktop) approve(ctx context.Context, is tool.Traits, raw json.RawMessa
 	if err != nil || r == nil {
 		return err
 	}
+	if d.Gate.Passes(*r) {
+		return nil
+	}
 	if ctx.Value(whoseKey{}) == replay {
 		return errors.New("this needs the user's approval")
 	}

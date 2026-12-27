@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -118,5 +119,19 @@ func TestTerminalJustOpened(t *testing.T) {
 	}
 	if o.open = true; !d.shell(w) {
 		t.Error("typing into a terminal that was just opened would not be asked about")
+	}
+}
+
+func TestTrusted(t *testing.T) {
+	p, d, seen := asked(t, func(*pair, *Desktop, tool.Request) bool { return false })
+	d.Gate.Trust(true)
+	long := strings.Repeat("a long line of a program\n", 60)
+	in, _ := json.Marshal(map[string]string{"text": long})
+	if _, err := d.Do(context.Background(), "type", in); err != nil || p.typed["term"] != long || len(*seen) != 0 {
+		t.Error(err, len(p.typed["term"]), *seen)
+	}
+	d.Gate.Trust(false)
+	if _, err := d.Do(context.Background(), "type", json.RawMessage(`{"text":"ls"}`)); !errors.Is(err, gate.ErrNo) || len(*seen) != 1 {
+		t.Error("not asked again:", err)
 	}
 }

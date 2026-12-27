@@ -12,10 +12,11 @@ func Kill(c *exec.Cmd) { kill(c) }
 
 // Words that a running swoop listens to, sent by "swoop stop" and the like.
 const (
-	Stop = "stop"
-	Mute = "mute"
-	Type = "type"
-	Halt = "halt" // ends the work, but not swoop
+	Stop  = "stop"
+	Mute  = "mute"
+	Type  = "type"
+	Halt  = "halt"  // ends the work, but not swoop
+	Trust = "trust" // no questions before it acts, or questions again
 )
 
 // Tell sends a word to the running swoop.

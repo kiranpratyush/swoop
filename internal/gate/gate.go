@@ -48,6 +48,40 @@ type Gate struct {
 	mu    sync.Mutex // guards the rest
 	reply chan bool  // nil while there is no question
 	since time.Time
+	trust bool // the user wants no questions
+}
+
+// Trust turns the questions off, or on again. One that is open is thereby allowed. Only the
+// user may do this, as with Answer.
+func (g *Gate) Trust(on bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.trust = on; on && g.reply != nil {
+		select {
+		case g.reply <- true:
+		default: // answered already
+		}
+	}
+}
+
+func (g *Gate) Trusts() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.trust
+}
+
+// Passes reports whether something may be done without asking, and keeps a record of it.
+// As nobody has to read it first, it may be of any length.
+func (g *Gate) Passes(r tool.Request) bool {
+	if !g.Trusts() {
+		return false
+	}
+	g.one.Lock()
+	defer g.one.Unlock()
+	if g.Note != nil {
+		g.Note(Entry{time.Now(), r.Title, r.Text, r.Place, "trusted"})
+	}
+	return true
 }
 
 // Open reports whether the user is being asked something.
