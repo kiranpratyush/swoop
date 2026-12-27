@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,6 +29,11 @@ const (
 // something that confirms.
 type palette struct{ swatches, dialog, hex, ok []int }
 
+func shade(code string) color.RGBA {
+	n, _ := strconv.ParseUint(strings.TrimPrefix(code, "#"), 16, 32)
+	return color.RGBA{uint8(n >> 16), uint8(n >> 8), uint8(n), 255}
+}
+
 // mix gives the program a colour by its code.
 func (d *Draw) mix(ctx context.Context, by palette, code string) error {
 	click := func(at []int, then screen.Settle) error {
@@ -42,14 +48,21 @@ func (d *Draw) mix(ctx context.Context, by palette, code string) error {
 			return err
 		}
 	}
-	if err := click(by.hex, plugin.Opening); err != nil {
-		return err
+	parts := []string{code}
+	if len(by.hex) == 6 { // red, green and blue each have a box
+		c := shade(code)
+		parts = []string{strconv.Itoa(int(c.R)), strconv.Itoa(int(c.G)), strconv.Itoa(int(c.B))}
 	}
-	if err := d.Press(ctx, "ctrl+a"); err != nil { // the old code goes
-		return err
-	}
-	if _, err := d.Type(ctx, code); err != nil {
-		return err
+	for i, s := range parts {
+		if err := click(by.hex[2*i:2*i+2], plugin.Opening); err != nil {
+			return err
+		}
+		if err := d.Press(ctx, "ctrl+a"); err != nil { // the old code goes
+			return err
+		}
+		if _, err := d.Type(ctx, s); err != nil {
+			return err
+		}
 	}
 	if len(by.ok) > 0 {
 		return click(by.ok, plugin.Opening)
@@ -90,9 +103,9 @@ func (d *Draw) paint(ctx context.Context, p *studio.Picture, region []int, by pa
 		}
 		return tool.Result{Text: say + fmt.Sprintf(". Now choose a brush about %.0f pixels wide on the screenshot, find out where the program takes the code of a colour, and call draw again with hex, or with swatches if it takes none.", guess), Image: studio.Small(flat)}, nil
 	}
-	for _, at := range [][]int{by.dialog, by.hex, by.ok} {
-		if len(at) != 0 && len(at) != 2 {
-			return tool.Result{}, errors.New("dialog, hex and ok are places on the screenshot: [x, y]")
+	for _, at := range [][]int{by.dialog, by.hex[:min(len(by.hex), 6)], by.ok} {
+		if len(at) != 0 && len(at) != 2 && (len(at) != 6 || &at[0] != &by.hex[0]) {
+			return tool.Result{}, errors.New("dialog, hex and ok are places on the screenshot: [x, y]; hex may also be three, for red, green and blue")
 		}
 	}
 	if len(swatches)%2 != 0 {
@@ -108,7 +121,7 @@ func (d *Draw) paint(ctx context.Context, p *studio.Picture, region []int, by pa
 		if s[0] < 0 || s[1] < 0 || s[0] >= across || s[1] >= down {
 			return tool.Result{}, fmt.Errorf("swatch %v is outside the screenshot", s[:2])
 		}
-		has = append(has, d.colourAt(f, float64(s[0]), float64(s[1])))
+		has = append(has, d.around(f, float64(s[0]), float64(s[1])))
 	}
 	best := func(c color.RGBA) (at int) {
 		for i := range has {
@@ -121,21 +134,25 @@ func (d *Draw) paint(ctx context.Context, p *studio.Picture, region []int, by pa
 	var lack []string
 	for _, k := range coats {
 		if typed {
-			break
+			break // it can have any colour
 		}
 		if b := has[best(shades[k].Colour())]; studio.Unlike(b, shades[k].Colour()) > other {
 			lack = append(lack, fmt.Sprintf("%s (the nearest is %s)", shades[k].Hex, hex(b)))
 		}
 	}
-	if len(lack) > 0 && !d.makesDo {
-		d.makesDo = true
-		return tool.Result{}, fmt.Errorf("nothing was painted: among the swatches there is no colour like %s. If the program has a text box for the code of a colour, also in a dialog, call this with hex instead of swatches. If it has none, call this again as it was, and the nearest ones are used", strings.Join(lack, ", "))
+	made := ""
+	if len(lack) > 0 {
+		made = " Among the swatches there is no colour like " + strings.Join(lack, ", ") + ", so the nearest were used, as one does with few paints. Only if the program also takes codes of colours, and the user wants it closer, paint again with hex."
 	}
 	began, wide := time.Now(), guess
-	from = min(max(from, 1), len(coats))
+	if from > len(coats) {
+		return tool.Result{Text: fmt.Sprintf("It is done already: there are only %d coats.", len(coats))}, nil
+	}
+	from = max(from, 1)
+	measured := false
 	for i := from - 1; i < len(coats); i++ {
 		if time.Since(began) > perCall {
-			return tool.Result{Text: fmt.Sprintf("Not done: %d of %d coats are on. Call this again with from: %d.", i, len(coats), i+1)}, nil
+			return tool.Result{Text: fmt.Sprintf("Not done: %d of %d coats are on. Call this again with from: %d.%s", i, len(coats), i+1, made)}, nil
 		}
 		want := shades[coats[i]].Colour()
 		ls, _ := p.Paint(w, h, colours, coats[i], wide, painting)
@@ -143,8 +160,11 @@ func (d *Draw) paint(ctx context.Context, p *studio.Picture, region []int, by pa
 			continue
 		}
 		var m mark
-		// Some boxes want the code without its #.
-		for _, code := range []string{hex(want), hex(want)[1:]} {
+		codes := []string{hex(want), hex(want)[1:]} // some boxes want it without its #
+		if d.bare {
+			codes = codes[1:]
+		}
+		for n, code := range codes {
 			if typed {
 				if err := d.mix(ctx, by, code); err != nil {
 					return tool.Result{}, err
@@ -157,11 +177,24 @@ func (d *Draw) paint(ctx context.Context, p *studio.Picture, region []int, by pa
 				}
 				d.Rest(ctx, plugin.Soon)
 			}
-			if m, err = d.try(ctx, ls[0][:2], region[0], region[1]); err != nil {
+			if m, err = d.try(ctx, probe(ls, 2*guess), region[0], region[1]); err != nil {
 				return tool.Result{}, err
 			}
+			if !typed && m.ok && tint(m.got, want, m.was) { // its ink is not quite what the button shows
+				want = m.got
+				has[best(shades[coats[i]].Colour())] = m.got
+			}
 			if !typed || m.ok && studio.Unlike(m.got, want) <= other || !m.ok && studio.Unlike(m.was, want) <= other {
+				if typed && m.ok && len(codes) == 2 {
+					d.bare = n == 1
+				}
 				break
+			}
+			if m.ok { // that stroke was only to see
+				if err := d.Press(ctx, "ctrl+z"); err != nil {
+					return tool.Result{}, err
+				}
+				d.Rest(ctx, plugin.Soon)
 			}
 		}
 		switch {
@@ -173,18 +206,18 @@ func (d *Draw) paint(ctx context.Context, p *studio.Picture, region []int, by pa
 				how = "what was typed is"
 			}
 			return tool.Result{}, fmt.Errorf("coat %d was stopped after one stroke: it came out as %s, though %s %s. Look at the screen, choose a plain brush with full opacity, see that the places given are those for the colour of the brush, and call this again with from: %d", i+1, hex(m.got), how, hex(want), i+1)
-		case m.ok && i == from-1 && (m.wide < guess/2.5 || m.wide > 3*guess):
+		case m.ok && !measured && (m.wide < guess/2.5 || m.wide > 3*guess):
 			return tool.Result{}, fmt.Errorf("stopped after one stroke, which may stay as it is: the brush is %.0f pixels wide on the screen, and about %.0f is needed. Set its size, and call this again with from: %d", m.wide, guess, i+1)
 		}
-		if m.ok && i == from-1 {
-			wide = m.wide
+		if m.ok && !measured {
+			wide, measured = m.wide, true
 			ls, _ = p.Paint(w, h, colours, coats[i], wide, painting)
 		}
 		if n, err := d.stroke(ctx, ls, region[0], region[1], studio.Loose(wide)); err != nil {
 			return tool.Result{Text: fmt.Sprintf("Painted %d of %d strokes of coat %d.", n, len(ls), i+1)}, err
 		}
 	}
-	return tool.Result{Text: fmt.Sprintf("All %d coats are on. Now choose a dark colour and the thinnest pen, and draw the lines over it: draw with the same picture, region and crop, without paint, swatches and hex.", len(coats))}, nil
+	return tool.Result{Text: fmt.Sprintf("All %d coats are on. Now choose a dark colour and the thinnest pen, and draw the lines over it: draw with the same picture, region and crop, without paint, swatches and hex.%s", len(coats), made)}, nil
 }
 
 // thinPen draws the first line of a picture, and says so if the pen is too wide for the rest.
@@ -195,6 +228,33 @@ func (d *Draw) thinPen(ctx context.Context, l []studio.Pt, x0, y0 int) error {
 	}
 	d.toldWide = true
 	return fmt.Errorf("stopped after one line: the pen is %.0f pixels wide on the screen, which would make blots of the details. Undo that line, choose the thinnest pen, and draw again. If this is the thinnest, draw again all the same", m.wide)
+}
+
+// tint reports whether got is a lighter or see-through form of ink on the ground that was.
+func tint(got, ink, was color.RGBA) bool {
+	for t := 0.3; t < 1.01; t += 0.1 {
+		at := func(a, b uint8) uint8 { return uint8(float64(a)*(1-t) + float64(b)*t) }
+		if studio.Unlike(got, color.RGBA{at(was.R, ink.R), at(was.G, ink.G), at(was.B, ink.B), 255}) <= other {
+			return true
+		}
+	}
+	return false
+}
+
+// probe is a straight piece out of the middle of what will be drawn anyway, long enough to see
+// how wide the pen is. Without one it is the longest there is.
+func probe(ls [][]studio.Pt, enough float64) (best []studio.Pt) {
+	most := -1.0
+	for _, l := range ls {
+		for i := range l[1:] {
+			if n := math.Hypot(l[i+1].X-l[i].X, l[i+1].Y-l[i].Y); n > most {
+				if best, most = l[i:i+2], n; n >= max(20, enough) {
+					return best
+				}
+			}
+		}
+	}
+	return best
 }
 
 type mark struct {
@@ -238,6 +298,7 @@ func (d *Draw) measure(before, after *screen.Frame, a, b studio.Pt) (m mark) {
 	u, v := (b.X-a.X)/long, (b.Y-a.Y)/long
 	const step = 0.5
 	var wides []float64
+	var got, was []color.RGBA
 	for _, t := range []float64{0.3, 0.4, 0.5, 0.6, 0.7} {
 		x, y := a.X+(b.X-a.X)*t, a.Y+(b.Y-a.Y)*t
 		new := func(o float64) bool {
@@ -253,15 +314,42 @@ func (d *Draw) measure(before, after *screen.Frame, a, b studio.Pt) (m mark) {
 			}
 		}
 		wides = append(wides, wide)
-		m.got, m.was = d.colourAt(after, x, y), d.colourAt(before, x, y)
+		got, was = append(got, d.colourAt(after, x, y)), append(was, d.colourAt(before, x, y))
 	}
 	if len(wides) < 3 {
 		m.was = d.colourAt(before, (a.X+b.X)/2, (a.Y+b.Y)/2)
 		return m
 	}
 	slices.Sort(wides)
-	m.wide, m.ok = wides[len(wides)/2], true
+	m.wide, m.ok, m.got, m.was = wides[len(wides)/2], true, typical(got), typical(was)
 	return m
+}
+
+// typical is the one of some colours that is most like all others, so that a line which was
+// there before, or the edge of a button, does not count.
+func typical(cs []color.RGBA) (best color.RGBA) {
+	least := math.Inf(1)
+	for _, a := range cs {
+		sum := 0.0
+		for _, b := range cs {
+			sum += studio.Unlike(a, b)
+		}
+		if sum < least {
+			best, least = a, sum
+		}
+	}
+	return best
+}
+
+// around is the colour of a button at a place.
+func (d *Draw) around(f *screen.Frame, x, y float64) color.RGBA {
+	var cs []color.RGBA
+	for v := -2.0; v <= 2; v += 2 {
+		for u := -2.0; u <= 2; u += 2 {
+			cs = append(cs, d.colourAt(f, x+u, y+v))
+		}
+	}
+	return typical(cs)
 }
 
 // colourAt is the colour of a place on the screenshot.

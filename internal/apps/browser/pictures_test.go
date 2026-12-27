@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"image"
+	"strings"
 	"testing"
 
 	"swoop/internal/apps"
@@ -28,5 +29,25 @@ func TestPictures(t *testing.T) {
 	b.bare = true
 	if _, err := b.Pictures(ctx); err == nil {
 		t.Error("took pictures of a private page")
+	}
+
+	// Not described yet: the tab is found from the window in front, and never guessed.
+	b.bare, b.tab = false, ""
+	b.front = apps.Window{Class: "brave-browser", Title: "Pictures - Brave"}
+	if ps, err := b.Pictures(ctx); err != nil || len(ps) != 1 {
+		t.Errorf("not described: %d pictures, %v", len(ps), err)
+	}
+	for _, w := range []apps.Window{{Class: "firefox", Title: "Pictures"}, {Class: "brave-browser", Title: "Another - Brave"}} {
+		b.tab, b.front = "", w
+		if _, err := b.Pictures(ctx); err == nil {
+			t.Errorf("took pictures while %q was in front", w.Title)
+		}
+	}
+	if _, err := b.Do(ctx, json.RawMessage(`{"op":"new_tab","url":"`+srv+`/bare"}`)); err != nil {
+		t.Fatal(err)
+	}
+	b.bare, b.tab, b.front = false, "", apps.Window{Class: "brave-browser", Title: "Bare - Brave"}
+	if _, err := b.Pictures(ctx); err == nil || !strings.Contains(err.Error(), "private") {
+		t.Error("a private page that was not described:", err)
 	}
 }

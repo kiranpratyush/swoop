@@ -130,22 +130,29 @@ const (
 	margin                   = 14
 )
 
-func (w *wayland) Panel(monitor string, img *image.RGBA) error {
+func corner(low bool) int {
+	if low {
+		return bottom | right
+	}
+	return top | right
+}
+
+func (w *wayland) Panel(monitor string, img *image.RGBA, low bool) error {
 	if img == nil {
 		w.panel = w.panel.remove()
 		return nil
 	}
 	if w.panel == nil {
-		l, err := w.layer(monitor, top|right, 0)
+		l, err := w.layer(monitor, corner(low), 0)
 		if err != nil {
 			return err
 		}
 		w.panel = l
 	}
-	return w.panel.show(img, margin, margin, 0, 0)
+	return w.panel.show(img, margin, margin, margin, 0)
 }
 
-func (w *wayland) Button(b ui.Button, monitor string, img *image.RGBA, across, down int) error {
+func (w *wayland) Button(b ui.Button, monitor string, img *image.RGBA, across, down int, low bool) error {
 	if img != nil {
 		w.follow()
 	}
@@ -157,7 +164,7 @@ func (w *wayland) Button(b ui.Button, monitor string, img *image.RGBA, across, d
 	}
 	if img != nil && l == nil {
 		var err error
-		if l, err = w.layer(monitor, top|right, 0); err != nil {
+		if l, err = w.layer(monitor, corner(low), 0); err != nil {
 			return err
 		}
 		w.c.Send(l.surface, 5, nil, 0) // no region of its own: all of it takes clicks
@@ -168,7 +175,7 @@ func (w *wayland) Button(b ui.Button, monitor string, img *image.RGBA, across, d
 	if img == nil {
 		return nil
 	}
-	return l.show(img, margin+down, margin+across, 0, 0)
+	return l.show(img, margin+down, margin+across, margin+down, 0)
 }
 
 func (w *wayland) Pointer(monitor string, img *image.RGBA, x, y float64) error {

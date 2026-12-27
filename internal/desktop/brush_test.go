@@ -36,6 +36,8 @@ type easel struct {
 	in, all bool // the cursor is in the box, and what is there is selected
 	ctrl    bool
 	code    string
+	box     int // of red, green and blue, from 1
+	parts   [5]string
 	x, y    float64
 	down    bool
 }
@@ -136,6 +138,9 @@ func (g easelGlass) Button(b uint32, down bool) error {
 	case e.open && row && on(280):
 		e.in, e.all = true, false
 		return nil
+	case e.open && e.y > 200: // three boxes, for red, green and blue
+		e.box, e.in, e.all = 1+int(e.x)/100, true, false
+		return nil
 	case e.open && row && on(300):
 		e.open = false
 		e.show()
@@ -144,6 +149,15 @@ func (g easelGlass) Button(b uint32, down bool) error {
 			code = "#" + code
 		} else if e.bare {
 			code = ""
+		}
+		if e.box > 0 {
+			var c [3]uint8
+			for i := range c {
+				n, _ := strconv.Atoi(e.parts[i+1])
+				c[i] = uint8(n)
+			}
+			e.colour, e.box = color.RGBA{c[0], c[1], c[2], 255}, 0
+			return nil
 		}
 		if v, err := strconv.ParseUint(strings.TrimPrefix(code, "#"), 16, 32); err == nil && len(code) == 7 {
 			e.colour = color.RGBA{uint8(v >> 16), uint8(v >> 8), uint8(v), 255}
@@ -190,7 +204,12 @@ func (g easelGlass) Key(_ uint32, down bool) error {
 
 func (g easelGlass) Type(_ context.Context, s string) error {
 	defer g.e.lock()()
-	if e := g.e; e.open && e.in {
+	if e := g.e; e.open && e.in && e.box > 0 {
+		if e.all {
+			e.parts[e.box], e.all = "", false
+		}
+		e.parts[e.box] += s
+	} else if e.open && e.in {
 		if e.all {
 			e.code, e.all = "", false
 		}
@@ -249,7 +268,7 @@ func TestPaintsWhatIsOnTheScreen(t *testing.T) {
 	}
 	says("#78aae6")
 	in["swatches"] = e.swatches()
-	says("no colour like")
+	says("the brush is 2 pixels wide")
 	e.add(wall, coat, spot)
 	in["swatches"] = e.swatches()
 	says("the brush is 2 pixels wide")
@@ -291,6 +310,19 @@ func TestPaintsWhatIsOnTheScreen(t *testing.T) {
 				t.Errorf("%v is %v, not %v", q, e.at(q[0], q[1]), c)
 			}
 		}
+	}
+
+	// The same by three numbers.
+	for y := 40; y < 280; y++ {
+		for x := 40; x < 280; x++ {
+			e.set(x, y, color.RGBA{255, 255, 255, 255})
+		}
+	}
+	e.parts = [5]string{"", "9", "9", "9"}
+	in["hex"] = []int{50, 250, 150, 250, 250, 250}
+	says("All 3 coats are on")
+	if c := e.at(160, 200); studio.Unlike(c, spot) > other {
+		t.Errorf("three numbers make %v, not %v", c, spot)
 	}
 
 	in = map[string]any{"picture": file, "region": []int{40, 40, 280, 280}}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -28,17 +29,33 @@ func (b *Browser) Pictures(ctx context.Context) ([]Picture, error) {
 	if !b.alive() {
 		return nil, errors.New("not connected to a browser, so its pictures cannot be taken")
 	}
-	if b.tab == "" {
-		return nil, errors.New("no web page is in front")
-	}
 	if b.bare {
 		return nil, errors.New("the page shows something private")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
+	fresh := b.tab == ""
+	if fresh { // not connected when it was described, or the desktop cannot say what has the focus
+		if b.front.Class != "" && !isBrowser.MatchString(b.front.Class) {
+			return nil, errors.New("no web page is in front")
+		}
+		if err := b.find(ctx, b.front.Title); err != nil {
+			return nil, fmt.Errorf("no web page is in front: %w", err)
+		}
+	}
 	s, err := b.session(ctx, b.tab)
 	if err != nil {
 		return nil, err
+	}
+	if fresh { // nobody has looked yet whether it shows something private
+		var o struct{ Bare bool }
+		if err := b.page(ctx, s, "swoop.outline(9000)", &o); err != nil {
+			b.tab = ""
+			return nil, err
+		}
+		if b.bare = o.Bare; b.bare {
+			return nil, errors.New("the page shows something private")
+		}
 	}
 	var on []struct{ U, T string }
 	if err := b.page(ctx, s, onShow, &on); err != nil {

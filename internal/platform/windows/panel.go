@@ -292,18 +292,22 @@ func (o *overlay) put(s **sheet, monitor string, ex uintptr, img *image.RGBA, wh
 	})
 }
 
-func corner(right, top int) func(screenAt, int, int) (int, int) {
-	return func(m screenAt, w, _ int) (int, int) {
-		return m.work.Max.X - w - int(float64(right)*m.scale()), m.work.Min.Y + int(float64(top)*m.scale())
+func corner(right, down int, low bool) func(screenAt, int, int) (int, int) {
+	return func(m screenAt, w, h int) (int, int) {
+		x, d := m.work.Max.X-w-int(float64(right)*m.scale()), int(float64(down)*m.scale())
+		if low {
+			return x, m.work.Max.Y - h - d
+		}
+		return x, m.work.Min.Y + d
 	}
 }
 
-func (o *overlay) Panel(monitor string, img *image.RGBA) error {
-	return o.put(&o.panel, monitor, passThrough, img, corner(margin, margin))
+func (o *overlay) Panel(monitor string, img *image.RGBA, low bool) error {
+	return o.put(&o.panel, monitor, passThrough, img, corner(margin, margin, low))
 }
 
-func (o *overlay) Button(b ui.Button, monitor string, img *image.RGBA, right, top int) error {
-	return o.put(&o.buttons[b], monitor, exNoActivate, img, corner(margin+right, margin+top))
+func (o *overlay) Button(b ui.Button, monitor string, img *image.RGBA, right, down int, low bool) error {
+	return o.put(&o.buttons[b], monitor, exNoActivate, img, corner(margin+right, margin+down, low))
 }
 
 func (o *overlay) Pointer(monitor string, img *image.RGBA, x, y float64) error {

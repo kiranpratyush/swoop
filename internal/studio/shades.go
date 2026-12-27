@@ -120,7 +120,16 @@ func Strays(a, b color.RGBA) float64 {
 	return max(q[0]-p[0], 2*(p[0]-q[0])) + 3*math.Hypot(p[1]-q[1], p[2]-q[2])
 }
 
+// fewTones is worked out once for each size: every coat needs it.
 func (p *Picture) fewTones(w, h float64, n int) *fewTones {
+	if f := p.few; f != nil && p.fewOf == [3]float64{w, h, float64(n)} {
+		return f
+	}
+	p.few, p.fewOf = p.reduce(w, h, n), [3]float64{w, h, float64(n)}
+	return p.few
+}
+
+func (p *Picture) reduce(w, h float64, n int) *fewTones {
 	b := p.img.Bounds()
 	k := min(w/float64(b.Dx()), h/float64(b.Dy()))
 	pw, ph := float64(b.Dx())*k, float64(b.Dy())*k

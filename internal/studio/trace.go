@@ -25,7 +25,7 @@ func (p *Picture) Part(x0, y0, x1, y1 int) (*Picture, error) {
 		return nil, errors.New("this part of the picture is empty or too small: give [left, top, right, bottom] in percent of the picture")
 	}
 	q := *p
-	q.img = clipped(p.img, r)
+	q.img, q.few = clipped(p.img, r), nil
 	return &q, nil
 }
 
@@ -354,8 +354,9 @@ func trace(img image.Image, w, h float64, most time.Duration) [][]Pt {
 	photo := !raw.paper()
 	aside := func(q Pt) float64 { return offCentre(q, gw, gh) }
 	type ranked struct {
-		l []Pt
-		v float64
+		l     []Pt
+		v     float64
+		broad bool
 	}
 	var all []ranked
 	for i, l := range ls {
@@ -385,7 +386,7 @@ func trace(img image.Image, w, h float64, most time.Duration) [][]Pt {
 		if photo {
 			v *= 1.25 - aside(l[len(l)/2])
 		}
-		all = append(all, ranked{l, v})
+		all = append(all, ranked{l, v, i < shapes})
 	}
 	slices.SortStableFunc(all, func(a, b ranked) int {
 		if a.v > b.v {
@@ -401,7 +402,7 @@ func trace(img image.Image, w, h float64, most time.Duration) [][]Pt {
 		}
 		return l
 	}
-	var out [][]Pt
+	var out, fine [][]Pt
 	left := most * 4 / 5
 	for _, r := range all {
 		if r.v < all[0].v/200 {
@@ -415,9 +416,13 @@ func trace(img image.Image, w, h float64, most time.Duration) [][]Pt {
 		if left -= takes(l); left < 0 {
 			break
 		}
-		out = append(out, l)
+		if r.broad {
+			out = append(out, l)
+		} else {
+			fine = append(fine, l)
+		}
 	}
-	out = tidy(out, 0)
+	out = append(tidy(out, 0), tidy(fine, 0)...) // so that it is soon seen what it is
 
 	// What is black, such as a tyre, is hatched. More of it would bury the lines. What
 	// reaches the border without crossing an edge is background and stays paper.
@@ -464,7 +469,11 @@ func offCentre(q Pt, w, h int) float64 {
 func takes(l []Pt) time.Duration { return lasts(l, Near) }
 
 func lasts(l []Pt, near float64) time.Duration {
-	return time.Duration(len(Firm(l, near)))*Pace + 3*Frame/2
+	f, steps := Firm(l, near), 0
+	for i := 1; i < len(f); i++ {
+		steps += int(max(math.Abs(f[i].X-f[i-1].X), math.Abs(f[i].Y-f[i-1].Y)) / Stride)
+	}
+	return time.Duration(len(f))*Pace + time.Duration(steps)*Pace/4 + 3*Frame/2
 }
 
 // even brings out what is there in the dark and in the light parts alike.
@@ -538,7 +547,14 @@ func (t *toneMap) paper() bool {
 			}
 		}
 	}
-	return n >= t.w
+	for y := range t.h { // or it may be a bright sky, or snow
+		for _, x := range []int{0, t.w - 1} {
+			if t.at(x, y) > 0.92 {
+				n++
+			}
+		}
+	}
+	return n >= t.w+t.h
 }
 
 // outside marks what can be reached from the border over cells that let through.

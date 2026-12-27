@@ -381,7 +381,7 @@ swoop sends the names, explanations and inputs of all tools to the model. The mo
 | Looking | `screenshot`, `zoom`, `cursor_position`, `wait` |
 | Windows and programs | `focus_window`, `launch_app`, `open_url`, `window`, `workspace`, `monitor` |
 | System | `media`, `adjust` (volume, brightness), `omarchy` (only on Omarchy Linux) |
-| Making things | `make` (slides, diagrams, charts), `pictures`, `draw` |
+| Making things | `make` (slides, diagrams, charts), `draw` |
 | Apps | `browser`, `code` |
 | Help | `ask_planner`, `finish` |
 

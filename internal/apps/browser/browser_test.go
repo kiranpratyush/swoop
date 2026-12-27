@@ -70,6 +70,8 @@ func open(t *testing.T) (*Browser, string) {
 			m := image.NewRGBA(image.Rect(0, 0, 300, 200))
 			draw.Draw(m, m.Bounds(), image.NewUniform(color.RGBA{200, 0, 0, 255}), image.Point{}, draw.Src)
 			png.Encode(w, m)
+		case "/bare":
+			fmt.Fprint(w, `<title>Bare</title><p>A card in plain sight.</p><img src=/dot.png width=300 height=200><input autocomplete="cc-number" value="4111 1111 1111 1111">`)
 		case "/last":
 			fmt.Fprint(w, "<title>Last</title><p>The last one that was opened.</p>")
 		default:

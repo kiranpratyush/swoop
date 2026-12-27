@@ -72,6 +72,8 @@ type Host interface {
 type Pen interface {
 	To(x, y float64) error
 	Down(bool) error
+	// Taken is an error if the pointer is not where To put it: the user has the mouse.
+	Taken() error
 	// Shown has swoop's own pointer, which the user sees, catch up.
 	Shown()
 	// Sync returns when everything before it has reached the system.

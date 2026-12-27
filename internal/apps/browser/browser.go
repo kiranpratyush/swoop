@@ -29,7 +29,8 @@ type Browser struct {
 	c        *cdp
 	tried    string // address last dialled: a refusal is not asked again
 	sessions map[string]string
-	tab      string // current target
+	tab      string      // current target
+	front    apps.Window // what had the focus when last asked, empty where nothing can say
 	words    []string
 	kept     []entry
 	bare     bool // a private value is readable on screen
@@ -322,11 +323,12 @@ func (b *Browser) page(ctx context.Context, session, js string, out any) error {
 var isBrowser = regexp.MustCompile(`(?i)brave|chrom|edge`)
 
 func (b *Browser) Describe(ctx context.Context, w apps.Window) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.front = w
 	if !isBrowser.MatchString(w.Class) { // also when the compositor cannot say what has focus
 		return ""
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
 	b.bare = false
 	if !b.alive() {
 		go b.connect(context.Background()) // for next time

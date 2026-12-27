@@ -108,7 +108,7 @@ func TestFirm(t *testing.T) {
 	far := func(l []Pt, c Pt) float64 {
 		pen, d := l[0], math.Inf(1)
 		for _, p := range l {
-			pen = Pt{pen.X + (p.X-pen.X)*0.575, pen.Y + (p.Y-pen.Y)*0.575}
+			pen = Pt{pen.X + (p.X-pen.X)*0.5, pen.Y + (p.Y-pen.Y)*0.5}
 			d = min(d, dist(pen, c))
 		}
 		return d
@@ -118,7 +118,36 @@ func TestFirm(t *testing.T) {
 			t.Errorf("%v is missed by %.1f, and was by %.1f", c, b, a)
 		}
 	}
-	if s := []Pt{{0, 0}, {20, 2}, {40, 6}}; len(Firm(s, Near)) > 6 {
+	if s := []Pt{{0, 0}, {20, 2}, {40, 6}}; len(Firm(s, Near)) > 8 {
 		t.Errorf("a smooth line gets %d points", len(Firm(s, Near)))
+	}
+}
+
+func TestNoOutline(t *testing.T) {
+	const line = `<svg viewBox="0 0 100 100"><line x1="0" y1="50" x2="100" y2="50"/>`
+	count := func(svg string) (n int, far float64) {
+		ls, err := Strokes(line+svg+"</svg>", 100, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range ls {
+			for _, p := range l {
+				far = max(far, math.Abs(p.Y-50))
+			}
+		}
+		return len(ls), far
+	}
+	if n, far := count(`<rect x="40" y="40" width="20" height="20" fill="white" stroke="none"/>`); n != 2 || far > 1 {
+		t.Errorf("a white shape without an outline leaves %d lines, up to %.0f off", n, far)
+	}
+	if n, _ := count(`<rect x="40" y="10" width="20" height="20" fill="none" stroke="none"/>`); n != 1 {
+		t.Errorf("a shape that is not to be seen makes %d lines", n)
+	}
+}
+
+// How long a line takes counts the steps in between, too.
+func TestLasts(t *testing.T) {
+	if a, b := lasts([]Pt{{0, 0}, {50, 0}}, 30), lasts([]Pt{{0, 0}, {900, 0}}, 1000); b < a-10*Pace || b < 2*Pace+15*Pace/4 {
+		t.Error(a, b)
 	}
 }

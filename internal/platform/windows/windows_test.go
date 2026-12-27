@@ -235,10 +235,10 @@ func panel(t *testing.T, sys platform.Platform, h *platform.Hands, a *target, pi
 	}
 	green := color.RGBA{10, 200, 30, 255}
 	a.until("green below the panel", func() bool { return pixel(x, y) == green })
-	if err := scr.Panel("", paint(300, 200)); err != nil {
+	if err := scr.Panel("", paint(300, 200), false); err != nil {
 		t.Fatal(err)
 	}
-	if err := scr.Button(ui.Mic, "", paint(36, 36), 9, 9); err != nil {
+	if err := scr.Button(ui.Mic, "", paint(36, 36), 9, 9, false); err != nil {
 		t.Fatal(err)
 	}
 	for s := range ui.Sides {
@@ -303,10 +303,10 @@ func panel(t *testing.T, sys platform.Platform, h *platform.Hands, a *target, pi
 	if err := scr.Keyboard(nil); err != nil || focused() != mine {
 		t.Errorf("the window did not get the keyboard back: %v", err)
 	}
-	if err := scr.Panel("", nil); err != nil {
+	if err := scr.Panel("", nil, false); err != nil {
 		t.Error(err)
 	}
-	scr.Button(ui.Mic, "", nil, 0, 0)
+	scr.Button(ui.Mic, "", nil, 0, 0, false)
 }
 
 func TestApps(t *testing.T) {
