@@ -14,16 +14,25 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"swoop/internal/proc"
 )
 
 // process is a CLI that is kept warm and takes one message after another.
 type process interface {
-	say(jpeg []byte, texts ...string) error
-	interrupt() error // the current message still ends with a result
+	say(jpeg []byte, sounds [][]byte, texts ...string) error // the sound is left out if it cannot listen
+	interrupt() error                                        // the current message still ends with a result
+	show(pics []picture) bool                                // while the tool runs; false if its result can hold them
 	stream() <-chan cliEvent
 	kill()
+	warm() bool // ready to answer at once
+}
+
+// picture is one that the model gets to see after its actions.
+type picture struct {
+	about string
+	jpeg  []byte
 }
 
 // actor is where a CLI finds its one tool; nil for one that only thinks.
@@ -57,6 +66,9 @@ func Program(model string) (command string, only bool) {
 	return p.command, p.command != "claude"
 }
 
+// Listens reports whether a model may take sound. Its CLI has the last word.
+func Listens(model string) bool { return isGemini(model) }
+
 // startCLI starts the CLI that a model needs.
 func startCLI(dir, model, effort, prompt string, act *actor) (process, error) {
 	p := programFor(model)
@@ -73,12 +85,13 @@ type child struct {
 	stdin  io.WriteCloser
 	errs   *tail
 	events chan cliEvent
+	born   time.Time
 }
 
 // launch starts cmd in dir and gives what it writes.
 func launch(cmd *exec.Cmd, dir, model string) (c child, out io.Reader, err error) {
 	cmd.Dir = dir
-	c = child{cmd: cmd, errs: &tail{}, events: make(chan cliEvent, 1024)}
+	c = child{cmd: cmd, errs: &tail{}, events: make(chan cliEvent, 1024), born: time.Now()}
 	cmd.Stderr = c.errs
 	if c.stdin, err = cmd.StdinPipe(); err != nil {
 		return c, nil, err
@@ -98,6 +111,11 @@ func launch(cmd *exec.Cmd, dir, model string) (c child, out io.Reader, err error
 }
 
 func (c *child) stream() <-chan cliEvent { return c.events }
+
+// warm goes by the time: Claude Code does not say when it is ready.
+func (c *child) warm() bool { return time.Since(c.born) > 3*time.Second }
+
+func (c *child) show([]picture) bool { return false }
 
 func (c *child) kill() {
 	proc.Kill(c.cmd)
@@ -154,7 +172,7 @@ func (p *cliProc) send(v any) error {
 	return err
 }
 
-func (p *cliProc) say(jpeg []byte, texts ...string) error {
+func (p *cliProc) say(jpeg []byte, _ [][]byte, texts ...string) error {
 	var content []map[string]any
 	if jpeg != nil {
 		content = append(content, map[string]any{"type": "image", "source": map[string]any{

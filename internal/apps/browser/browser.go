@@ -323,6 +323,21 @@ func (b *Browser) page(ctx context.Context, session, js string, out any) error {
 
 var isBrowser = regexp.MustCompile(`(?i)brave|chrom|edge`)
 
+// Loads reports whether pages come and go in the window. One without a name may be a browser.
+func (b *Browser) Loads(w apps.Window) bool {
+	return w.Class == "" || isBrowser.MatchString(w.Class)
+}
+
+// State spares the model the try.
+func (b *Browser) State() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.alive() || b.front.Class != "" && !isBrowser.MatchString(b.front.Class) {
+		return ""
+	}
+	return "The browser tool is not connected and cannot be used now: work in web pages by the screenshot, with mouse, keys and open_url."
+}
+
 func (b *Browser) Describe(ctx context.Context, w apps.Window) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()

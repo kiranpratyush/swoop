@@ -238,6 +238,7 @@ func TestLiveFreshStart(t *testing.T) {
 	out, in := w.session("-via", "claude", "-voice=false", "-brain", "off", "-context", "1000")
 	io.WriteString(in, "My favourite fruit is the papaya. Just say noted.\n")
 	w.until("first reply", func() bool { return strings.Count(out.String(), "done in") == 1 })
+	time.Sleep(4 * time.Second) // until the fresh conversation is ready
 	io.WriteString(in, "Type my favourite fruit into the text field and click Submit.\n")
 	w.until("submit", func() bool { return len(w.events("submit")) > 0 })
 	if s, _ := w.events("submit")[0]["text"].(string); !strings.EqualFold(s, "papaya") {

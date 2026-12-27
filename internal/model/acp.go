@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 )
 
 // acpProc is one warm CLI that is spoken to in the Agent Client Protocol: JSON-RPC, one
@@ -25,6 +26,10 @@ type acpProc struct {
 	next    int
 	waiting map[int]func(json.RawMessage, error)
 	session string
+	listens bool   // takes sound
+	asked   int    // the message being answered
+	halted  bool   // it was interrupted
+	taken   func() // called once another message has taken its place; may be nil
 	prompt  string // told with the first message: the protocol has no other place for it
 	text    strings.Builder
 }
@@ -32,6 +37,7 @@ type acpProc struct {
 // dialect is where one CLI differs from another. All but the name may be left out.
 type dialect struct {
 	name    string
+	unseen  bool                                // the model gets no pictures from a tool's result
 	notices bool                                // text without a message ID is a notice, not the model's
 	tune    func(acpSession) *acpCall           // a setting to change before the first message
 	allow   func(toolCall json.RawMessage) bool // whether it may use a tool it asks for; by default none
@@ -89,7 +95,14 @@ func startACP(cmd *exec.Cmd, dir, model, prompt string, act *actor, d dialect) (
 		"protocolVersion":    1,
 		"clientInfo":         map[string]any{"name": "swoop", "version": "1"},
 		"clientCapabilities": map[string]any{"fs": map[string]any{"readTextFile": false, "writeTextFile": false}, "terminal": false},
-	}, func(json.RawMessage) {
+	}, func(r json.RawMessage) {
+		var can struct {
+			AgentCapabilities struct{ PromptCapabilities struct{ Audio bool } }
+		}
+		json.Unmarshal(r, &can)
+		p.mu.Lock()
+		p.listens = can.AgentCapabilities.PromptCapabilities.Audio
+		p.mu.Unlock()
 		step("session/new", map[string]any{"cwd": dir, "mcpServers": servers}, func(r json.RawMessage) {
 			var s acpSession
 			if err := json.Unmarshal(r, &s); err != nil {
@@ -145,23 +158,30 @@ func (p *acpProc) write(v map[string]any) error {
 }
 
 func (p *acpProc) call(method string, params any, then func(json.RawMessage, error)) error {
-	p.mu.Lock()
-	p.next++
-	id := p.next
-	p.waiting[id] = then
-	p.mu.Unlock()
-	return p.write(map[string]any{"id": id, "method": method, "params": params})
+	return p.write(p.request(method, params, then))
 }
 
-func (p *acpProc) say(jpeg []byte, texts ...string) error {
+func (p *acpProc) request(method string, params any, then func(json.RawMessage, error)) map[string]any {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.next++
+	p.waiting[p.next] = then
+	return map[string]any{"id": p.next, "method": method, "params": params}
+}
+
+// soundHint goes with a recording. The transcript stays, for what the sound leaves open.
+const soundHint = "(The recording is the user saying this. The transcript above was made by weaker recognisers: where they differ, trust what you hear.)"
+
+func (p *acpProc) say(jpeg []byte, sounds [][]byte, texts ...string) error {
 	<-p.ready
 	p.mu.Lock()
-	session, err := p.session, p.broken
+	session, err, listens := p.session, p.broken, p.listens
 	if p.prompt != "" {
 		texts = append([]string{"<instructions>\n" + p.prompt + "\n</instructions>\n\n"}, texts...)
 		p.prompt = ""
 	}
 	p.text.Reset()
+	p.halted, p.taken = false, nil
 	p.mu.Unlock()
 	if err != nil {
 		return err
@@ -173,7 +193,29 @@ func (p *acpProc) say(jpeg []byte, texts ...string) error {
 	for _, t := range texts {
 		content = append(content, map[string]any{"type": "text", "text": t})
 	}
-	return p.call("session/prompt", map[string]any{"sessionId": session, "prompt": content}, func(r json.RawMessage, err error) {
+	if len(sounds) > 0 && listens {
+		for _, wav := range sounds {
+			content = append(content, map[string]any{"type": "audio", "mimeType": "audio/wav", "data": base64.StdEncoding.EncodeToString(wav)})
+		}
+		content = append(content, map[string]any{"type": "text", "text": soundHint})
+	}
+	return p.write(p.prompting(session, content))
+}
+
+// prompting makes a message for the model. Only the latest one ends with a result: those
+// before it end as soon as it takes their place.
+func (p *acpProc) prompting(session string, content []any) map[string]any {
+	id := 0
+	m := p.request("session/prompt", map[string]any{"sessionId": session, "prompt": content}, func(r json.RawMessage, err error) {
+		p.mu.Lock()
+		old, taken := p.asked != id, p.taken
+		p.mu.Unlock()
+		if old {
+			if taken != nil {
+				taken()
+			}
+			return
+		}
 		var why struct{ StopReason string }
 		json.Unmarshal(r, &why)
 		e := cliEvent{Type: "result"}
@@ -187,11 +229,57 @@ func (p *acpProc) say(jpeg []byte, texts ...string) error {
 		}
 		p.events <- e
 	})
+	id = m["id"].(int)
+	p.mu.Lock()
+	p.asked = id
+	p.mu.Unlock()
+	return m
+}
+
+// show gives the pictures in a message of their own, where a tool's result cannot carry
+// them: agy puts those in a file and shows the model only its name. A message that comes
+// while the tool runs joins the turn, provided that agy has taken it in before the tool
+// returns; otherwise the model would see everything one step late.
+func (p *acpProc) show(pics []picture) bool {
+	if !p.unseen {
+		return false
+	}
+	var content []any
+	for _, x := range pics {
+		content = append(content, map[string]any{"type": "text", "text": x.about},
+			map[string]any{"type": "image", "mimeType": "image/jpeg", "data": base64.StdEncoding.EncodeToString(x.jpeg)})
+	}
+	p.mu.Lock()
+	if p.halted {
+		p.mu.Unlock()
+		return true // it would start the work again
+	}
+	session, in := p.session, make(chan struct{})
+	p.taken = sync.OnceFunc(func() { close(in) })
+	p.mu.Unlock()
+	if p.write(p.prompting(session, content)) != nil {
+		return false
+	}
+	select {
+	case <-in:
+	case <-time.After(2 * time.Second):
+	}
+	return true
+}
+
+func (p *acpProc) warm() bool {
+	select {
+	case <-p.ready:
+		return true
+	default:
+		return false
+	}
 }
 
 func (p *acpProc) interrupt() error {
 	p.mu.Lock()
 	session := p.session
+	p.halted = true
 	p.mu.Unlock()
 	if session == "" {
 		return nil

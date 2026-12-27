@@ -46,8 +46,11 @@ type CLI struct {
 	usage   cliUsage
 	recent  []string // the last requests and replies
 	carry   string   // what a fresh process has to be told of them
+	spare   process  // a fresh one that is to take over; nil if none is needed
+	vain    trouble
 
-	final   chan string   // gets the reply that came with the last actions
+	final   chan string // gets the reply that came with the last actions
+	closed  bool
 	winding chan struct{} // closed once the CLI is through with a run that ended early; nil if none did
 
 	see sync.Mutex // one capture at a time
@@ -82,7 +85,9 @@ type cliEvent struct {
 const toolName = "mcp__swoop__act"
 
 const cliHint = `
-- Your only tool is act. Give it the whole list of actions you can already predict; they run in order, as you write them. An empty list takes a screenshot.
+- Your only tool is act. Give it the whole list of actions you can already predict; they run in order, as you write them. An empty list takes a screenshot.`
+
+const pixelHint = `
 - Coordinates are pixels in the most recent full screenshot, never in a zoomed image.`
 
 func NewCLI(cfg Config, env tool.Env) (*CLI, error) {
@@ -102,6 +107,13 @@ func NewCLI(cfg Config, env tool.Env) (*CLI, error) {
 
 func (c *CLI) Close() {
 	c.kill()
+	c.mu.Lock()
+	spare := c.spare
+	c.spare, c.closed = nil, true
+	c.mu.Unlock()
+	if spare != nil {
+		spare.kill()
+	}
 	c.srv.Close()
 	os.RemoveAll(c.dir)
 }
@@ -123,13 +135,24 @@ func (c *CLI) Warm(context.Context) error {
 	if c.proc != nil {
 		return nil
 	}
-	schema, _ := json.Marshal(actTool(toolsOf(c.env)))
-	p, err := startCLI(c.dir, c.cfg.Model, c.cfg.Effort, c.cfg.prompt(c.env)+cliHint, &actor{c.url, c.token, schema})
+	if c.proc, c.spare = c.spare, nil; c.proc != nil {
+		return nil
+	}
+	p, err := c.start()
 	if err != nil {
 		return err
 	}
 	c.proc = p
 	return nil
+}
+
+func (c *CLI) start() (process, error) {
+	schema, _ := json.Marshal(actTool(toolsOf(c.env)))
+	hint := cliHint + pixelHint
+	if isGemini(c.cfg.Model) {
+		hint = cliHint + gridHint
+	}
+	return startCLI(c.dir, c.cfg.Model, c.cfg.Effort, c.cfg.prompt(c.env)+hint, &actor{c.url, c.token, schema})
 }
 
 func (c *CLI) Run(ctx context.Context, task string, steer <-chan string) (string, error) {
@@ -151,6 +174,7 @@ func (c *CLI) once(parent context.Context, task string, steer <-chan string) (re
 	if err := c.unwind(parent); err != nil {
 		return "", "", err
 	}
+	c.renew()
 	defer c.env.Leave()
 	c.env.Enter()
 	obs, err := c.observe(parent, false, false)
@@ -170,11 +194,11 @@ func (c *CLI) once(parent context.Context, task string, steer <-chan string) (re
 		return "", "", errors.New("the model's CLI is not running")
 	}
 	c.ctx, c.stop, c.batches, c.last = ctx, stop, map[string]*batch{}, nil
-	c.asked, c.turn, c.ttft = time.Now(), 0, 0
+	c.asked, c.turn, c.ttft, c.vain = time.Now(), 0, 0, trouble{}
 	final := make(chan string, 1)
 	c.final = final
 	c.mu.Unlock()
-	if err := proc.say(jpeg, texts...); err != nil {
+	if err := proc.say(jpeg, loop.Sound(parent, c), texts...); err != nil {
 		c.kill()
 		return "", "", fmt.Errorf("the model's CLI stopped listening: %w", err)
 	}
@@ -223,7 +247,7 @@ func (c *CLI) once(parent context.Context, task string, steer <-chan string) (re
 			if e.Type == "result" {
 				c.finishAll()
 				c.mu.Lock()
-				waitedFor(time.Since(c.asked), 0)
+				note(Step{Model: time.Since(c.asked).Seconds(), Cut: interrupted, In: c.usage.In + c.usage.Create + c.usage.Read})
 				c.mu.Unlock()
 				switch {
 				case redirect != "":
@@ -287,6 +311,9 @@ func (c *CLI) once(parent context.Context, task string, steer <-chan string) (re
 			proc.interrupt()
 			giveUp = time.After(3 * time.Second)
 		case <-giveUp:
+			c.mu.Lock()
+			note(Step{Model: time.Since(c.asked).Seconds(), Cut: true})
+			c.mu.Unlock()
 			c.kill()
 			if redirect != "" {
 				return "", redirect, nil
@@ -373,8 +400,12 @@ func (c *CLI) earlier() string {
 // old screenshots included, which costs time and money and ends in a slow compaction.
 const tooLong = 60_000
 
-// remember notes how a request went and, between requests, replaces an overlong
-// conversation by a fresh one that is told only what was asked and answered.
+// tooSeen is the same for Gemini. Old pictures slow it down far more: 30 of them take it
+// from 3 seconds a turn to 5.
+const tooSeen = 25_000
+
+// remember notes how a request went. If the conversation has become overlong, a fresh one
+// gets ready beside it, and takes over with the next request that finds it ready.
 func (c *CLI) remember(task, reply string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -383,16 +414,32 @@ func (c *CLI) remember(task, reply string) {
 	if c.usage.In+c.usage.Create+c.usage.Read < c.limit() || c.proc == nil {
 		return
 	}
-	old := c.proc
-	c.proc, c.usage = nil, cliUsage{}
+	if c.spare != nil || c.closed {
+		return
+	}
+	if p, err := c.start(); err == nil {
+		c.spare = p
+	}
+}
+
+// renew lets the fresh conversation take over. It is told only what was asked and answered.
+func (c *CLI) renew() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.spare == nil || !c.spare.warm() {
+		return
+	}
+	go c.proc.kill()
+	c.proc, c.spare, c.usage = c.spare, nil, cliUsage{}
 	c.carry = c.earlier()
-	go old.kill()
-	go c.Warm(context.Background())
 }
 
 func (c *CLI) limit() int64 {
 	if c.cfg.Context > 0 {
 		return c.cfg.Context
+	}
+	if isGemini(c.cfg.Model) {
+		return tooSeen
 	}
 	return tooLong
 }
@@ -412,7 +459,7 @@ func (c *CLI) batch(id string) *batch {
 	defer c.mu.Unlock()
 	b := c.batches[id]
 	if b == nil {
-		b = newBatch(c.ctx, &runner{env: c.env, log: c.cfg.Log, start: c.asked}, c.last)
+		b = newBatch(c.ctx, &runner{env: c.env, log: c.cfg.Log, start: c.asked, grid: isGemini(c.cfg.Model)}, c.last)
 		c.batches[id], c.last = b, b
 	}
 	return b
@@ -478,12 +525,21 @@ func (c *CLI) serve(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(reply)
 }
 
+// sameBreath is less than any model needs to answer: a call that comes so soon was written
+// together with the one before it. A look asked for in that way would show the same again.
+const sameBreath = 150 * time.Millisecond
+
 func (c *CLI) act(req context.Context, id string, actions []json.RawMessage) ([]any, error) {
 	c.mu.Lock()
 	ctx, stop, final := c.ctx, c.stop, c.final
 	if ctx == nil || ctx.Err() != nil {
 		c.mu.Unlock()
 		return nil, errors.New("no task is running")
+	}
+	if len(actions) == 0 && c.turn > 0 && time.Since(c.asked) < sameBreath {
+		c.mu.Unlock()
+		c.batch(id).finish() // the next one waits for it
+		return []any{map[string]any{"type": "text", "text": "The result of the actions before this shows it already."}}, nil
 	}
 	c.turn++
 	t := Turn{N: c.turn, TTFT: c.ttft, Model: ms(time.Since(c.asked)), Actions: len(actions)}
@@ -519,9 +575,7 @@ func (c *CLI) act(req context.Context, id string, actions []json.RawMessage) ([]
 	}
 	var content []any
 	say := func(s string) { content = append(content, map[string]any{"type": "text", "text": s}) }
-	show := func(jpeg []byte) {
-		content = append(content, map[string]any{"type": "image", "mimeType": "image/jpeg", "data": base64.StdEncoding.EncodeToString(jpeg)})
-	}
+	var pics []picture
 	var reports []string
 	done := 0
 	for i, r := range b.results {
@@ -534,8 +588,7 @@ func (c *CLI) act(req context.Context, id string, actions []json.RawMessage) ([]
 			reports = append(reports, fmt.Sprintf("Action %d: %s", i+1, r.Text))
 		}
 		if r.Image != nil {
-			say(fmt.Sprintf("Action %d, zoomed image:", i+1))
-			show(r.Image)
+			pics = append(pics, picture{fmt.Sprintf("Action %d, zoomed image:", i+1), r.Image})
 		}
 	}
 	obs, err := c.observe(ctx, len(actions) > 0, len(actions) == 0)
@@ -543,14 +596,12 @@ func (c *CLI) act(req context.Context, id string, actions []json.RawMessage) ([]
 		return nil, err
 	}
 	c.mu.Lock()
-	again := reminder(t.N, c.task)
+	again := c.vain.word(b.r, obs.Changed) + reminder(t.N, c.task)
 	c.mu.Unlock()
-	say(result(done, len(actions), obs, reports) + again)
 	if obs.JPEG != nil {
-		say("\nCurrent screen:")
-		show(obs.JPEG)
+		pics = append(pics, picture{"\nCurrent screen:", obs.JPEG})
 	}
-	t.Settle, t.Encode = ms(obs.Settle), ms(obs.Encode)
+	t.Settle, t.Encode, t.same, t.run = ms(obs.Settle), ms(obs.Encode), !obs.Changed, b.r
 	c.mu.Lock()
 	u := c.usage
 	c.asked, c.ttft = time.Now(), 0
@@ -563,6 +614,19 @@ func (c *CLI) act(req context.Context, id string, actions []json.RawMessage) ([]
 			return []any{map[string]any{"type": "text", "text": "All carried out, and the user has your reply. Nothing is left to do: say only OK."}}, nil
 		default:
 		}
+	}
+	told := result(done, len(actions), obs, reports) + again
+	c.mu.Lock()
+	proc := c.proc
+	c.mu.Unlock()
+	if len(pics) > 0 && proc != nil && proc.show(pics) {
+		say(told + "\n\nWhat there is to see comes in the next message.")
+		return content, nil
+	}
+	say(told)
+	for _, x := range pics {
+		say(x.about)
+		content = append(content, map[string]any{"type": "image", "mimeType": "image/jpeg", "data": base64.StdEncoding.EncodeToString(x.jpeg)})
 	}
 	return content, nil
 }

@@ -366,3 +366,21 @@ func TestOnlySecondHears(t *testing.T) {
 		t.Errorf("want what both hear: %+v", f)
 	}
 }
+
+func TestChoose(t *testing.T) {
+	for _, x := range []struct {
+		text, better string
+		command      bool
+		best, alt    string
+	}{
+		{"Which Avengers movie", "Which Windows movie?", false, "Which Avengers movie", "Which Windows movie?"},
+		{"Okay, scroll", "Okay, scroll up.", false, "Okay, scroll up.", "Okay, scroll"},
+		{"close it", "Close it.", false, "Close it.", ""},
+		{"if air is not nil", "If err is not nil.", true, "If err is not nil.", "if air is not nil"},
+		{"", "Undo.", true, "Undo.", ""},
+	} {
+		if best, alt := choose(x.text, x.better, x.command); best != x.best || alt != x.alt {
+			t.Errorf("choose(%q, %q, %v) = %q, %q", x.text, x.better, x.command, best, alt)
+		}
+	}
+}

@@ -162,7 +162,7 @@ For example, Haiku acting on your Claude plan with Gemini planning on your Googl
 
 What is on your screen goes to the providers you choose. Every other flag works in the settings file too, and flags on the command line win.
 
-`swoop usage` shows what your requests cost at list prices and how much of your Claude plan is used, and of `agy`'s if you use it.
+`swoop usage` shows what your requests cost at list prices and how much of your Claude plan is used, and of `agy`'s if you use it. It also says where the time of the last week's requests went, for every model.
 
 To compare models: `SWOOP_LIVE=1 SWOOP_MINDS="claude-haiku-5-5 claude-sonnet-5-6" go test ./internal/model -run 'LiveMinds|LiveAim|LiveChoose' -v`. `opencode/MODEL` goes through the OpenCode CLI, `gemini…` through agy, and `jev` (LiveChoose only) needs `TYPESAFE_API_KEY`.
 
@@ -201,7 +201,7 @@ Not covered: on Wayland desktops other than Hyprland, swoop cannot tell which wi
 
 Asked of the model, but not enforced: asking before sending, buying or deleting. Actions run before a reply is complete, so one that is cut off may already have acted.
 
-What leaves the machine: your words as text, and what is on show, to Claude, and to any other provider you choose above. Pictures for slides are looked for at Wikimedia and Openverse, and photos to draw from in your browser, which send the search words there. What stays: audio, which is not kept unless you set `record = true` (then the last 500 recordings are in `~/.local/state/swoop/voice`, and `swoop voice` lists them), and a list of your requests and replies in `~/.local/state/swoop/history.jsonl`, of which the planner is shown the last 30 (`-history=false` turns this off). If a tool of swoop fails by a fault of its own, swoop goes on, and `crash.txt` in the same folder says where it happened, for a bug report.
+What leaves the machine: your words as text, and what is on show, to Claude, and to any other provider you choose above. Pictures for slides are looked for at Wikimedia and Openverse, and photos to draw from in your browser, which send the search words there. With `hear = true` and a Gemini model, recordings of what you say go to Google too. What stays otherwise: audio, which is not kept unless you set `record = true` (then the last 500 recordings are in `~/.local/state/swoop/voice`, and `swoop voice` lists them), and a list of your requests and replies in `~/.local/state/swoop/history.jsonl`, of which the planner is shown the last 30 (`-history=false` turns this off). If a tool of swoop fails by a fault of its own, swoop goes on, and `crash.txt` in the same folder says where it happened, for a bug report.
 
 ## Build it yourself
 

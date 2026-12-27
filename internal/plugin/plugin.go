@@ -39,6 +39,12 @@ type Reader interface {
 // page with a large visible canvas.
 type Visual interface{ Visual() bool }
 
+// Loader is a Reader that knows in which windows a click or a key can bring another page.
+type Loader interface{ Loads(apps.Window) bool }
+
+// Stater is a plugin that has something to say about itself, such as that it cannot work now.
+type Stater interface{ State() string }
+
 // Keeper is a plugin that remembers something long, which a model can then write as
 // {{kept}} in the input of any tool.
 type Keeper interface{ Kept() string }
@@ -137,4 +143,16 @@ func (p program) Visual() bool {
 		return v.Visual()
 	}
 	return false
+}
+
+func (p program) Loads(w apps.Window) bool {
+	l, ok := p.App.(Loader)
+	return ok && l.Loads(w)
+}
+
+func (p program) State() string {
+	if s, ok := p.App.(Stater); ok {
+		return s.State()
+	}
+	return ""
 }

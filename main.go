@@ -90,6 +90,7 @@ func run() error {
 	panel := flag.Bool("panel", true, "show a panel at the side of the screen, and a pointer of its own")
 	source := flag.String("mic", "", "microphone to use: any part of its name, see swoop mics")
 	record := flag.Bool("record", false, "keep recordings of what you say on this machine, to improve recognition; see swoop voice")
+	hear := flag.Bool("hear", false, "let the model listen to what you say, not only read it: sends the recordings to it; only Gemini, through agy, can listen")
 	mute := flag.Bool("mute", false, "start with the microphone muted; toggle with swoop mute")
 	trust := flag.Bool("trust", false, "never ask before running commands or typing into terminals; toggle with swoop trust")
 	room := flag.Int64("context", 0, "tokens after which the conversation starts afresh with a summary (0: the default)")
@@ -270,7 +271,10 @@ func run() error {
 			fmt.Fprintf(os.Stderr, "\r\033[KWeb pages go by sight, which is slow. To let swoop read them, open %s in your browser and switch it on.\n", browser.Switch)
 		}
 	}()
-	s.dry = *dry
+	s.dry, s.hear, s.model = *dry, *hear, *executor
+	if *hear && !model.Listens(*executor) {
+		fmt.Fprintf(os.Stderr, "%s cannot listen, so it gets your words as text only. For hear = true, use a Gemini model.\n", *executor)
+	}
 	w, h := desk.Size()
 	who := *executor
 	if *brain != "off" && *brain != "" {
@@ -374,12 +378,16 @@ func open(via string, cfg model.Config, desk *desktop.Desktop, brain, triage, ex
 	return p, name, nil
 }
 
+// hearPatience is the longest silence to wait for if the model hears the sound itself.
+const hearPatience = 500 * time.Millisecond
+
 type event struct {
 	text string
 	alt  string // what the other recogniser heard
 	stop bool
 	eof  bool
-	hand bool // typed
+	hand bool   // typed
+	wav  []byte // the sound of it, if the model is to listen
 }
 
 // session joins everything the user can say or type into one stream of instructions.
@@ -391,6 +399,8 @@ type session struct {
 	habits  *habits  // likewise
 	in      chan event
 	dry     bool
+	hear    bool   // the model gets the sound too
+	model   string // that acts
 	stop    chan struct{}
 	mute    chan struct{}
 	spk     *voice.Speaker // nil unless -speak
@@ -428,7 +438,11 @@ func (s *session) listen(source string, pause, patience time.Duration, muted, sp
 		fmt.Fprintln(os.Stderr, "Run swoop setup voice to add the second speech model: much better at code.")
 	}
 	s.lis = &voice.Listener{Rec: rec, EndSilence: pause, Patience: patience, Second: s.second}
-	s.lis.Keep = s.clips != nil
+	s.lis.Keep = s.clips != nil || s.hear
+	if s.hear && model.Listens(s.model) {
+		// Whoever goes on after a short pause interrupts a model that has not acted yet.
+		s.lis.Hurry, s.lis.Patience = true, min(patience, hearPatience)
+	}
 	s.lis.Whole = func(said string) bool { return grammar.Whole(said, s.inEditor(s.desk.Focused())) }
 	s.lis.Ready = func(said string) bool {
 		editor := s.inEditor(s.desk.Focused()) // code comes in short pieces, and joins up by itself
@@ -490,7 +504,11 @@ func (s *session) listen(source string, pause, patience time.Duration, muted, sp
 				fmt.Fprintf(os.Stderr, "\r\033[K> %s  (heard %dms after you stopped)\n", e.Text, e.Lag.Milliseconds())
 				fresh = true
 				s.clips.add(e.Audio, e.Text, e.Alt)
-				s.in <- event{text: e.Text, alt: e.Alt}
+				said := event{text: e.Text, alt: e.Alt}
+				if s.hear {
+					said.wav = voice.WAV(e.Audio)
+				}
+				s.in <- said
 			}
 		})
 		fmt.Fprintln(os.Stderr, "\r\033[Kmicrophone closed", errText(err))
@@ -939,9 +957,13 @@ func (s *session) work(first event) error {
 			said, full = append(said, e.text), append(full, e.full())
 		}
 		task := strings.Join(full, " ")
+		var wav []byte
+		if len(next) == 1 { // else one recording would stand for all of it
+			wav = next[0].wav
+		}
 		next = nil
 		s.ui.Working(strings.Join(said, " "))
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(loop.WithSound(context.Background(), wav))
 		steer := make(chan string, 16)
 		done := make(chan outcome, 1)
 		t0 := time.Now()
@@ -975,6 +997,7 @@ func (s *session) work(first event) error {
 					said = append(said, e.text)
 					s.desk.Heard(e.text)
 					s.ui.Working(e.text)
+					loop.AddSound(ctx, e.wav)
 					select {
 					case steer <- e.full():
 					default:
@@ -989,8 +1012,11 @@ func (s *session) work(first event) error {
 		note := entry{At: t0, Alt: first.alt, Said: strings.Join(said, " / "), Reply: strings.TrimSpace(out.reply), Outcome: "done",
 			Seconds: math.Round(time.Since(t0).Seconds()*10) / 10, Actions: s.desk.Deeds()}
 		if cost, l := model.Spent(); len(cost) > 0 {
-			w := model.Waited()
-			note.Cost, note.Limits, note.Waits = cost, &l, &w
+			note.Cost, note.Limits = cost, &l
+		}
+		if w, steps := model.Waited(); w.Turns > 0 { // Gemini's have no price, but take time all the same
+			w.Paused = math.Round(s.backend.Paused().Seconds()*10) / 10
+			note.Waits, note.Steps = &w, steps
 		}
 		switch {
 		case stopped:

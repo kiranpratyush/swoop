@@ -236,3 +236,76 @@ func (s *Eye) WaitSettled(ctx context.Context, p Settle, base *Frame) (*Frame, b
 		}
 	}
 }
+
+// differ compares a part of two frames exactly: what moves there may be as small as 8 pixels.
+func differ(a, b *Frame, r image.Rectangle) bool {
+	if r = r.Intersect(image.Rect(0, 0, a.W, a.H)); r.Empty() || a.Stride != b.Stride {
+		return false
+	}
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		i, j := y*a.Stride+r.Min.X*4, y*a.Stride+r.Max.X*4
+		if !bytes.Equal(a.Pix[i:j], b.Pix[i:j]) {
+			return true
+		}
+	}
+	return false
+}
+
+// Arrival says how long to wait for a page that a click or a key may have asked for.
+type Arrival struct {
+	Bar   image.Rectangle // the tabs and buttons of the browser, which move while a page loads; nothing of swoop's own
+	Start time.Duration   // by now they move, or nothing was asked for
+	Quiet time.Duration   // unchanged for this long: the page is there
+	Late  time.Duration   // the same while the bar still moves: usable, though something is loading
+	Max   time.Duration
+}
+
+// spins is longer than the sign that a page is loading ever stands still.
+const spins = 250 * time.Millisecond
+
+// WaitArrived waits for a page to take the place of another. The old one stays on show,
+// quite still, until the new one has come from afar, so looking for a calm screen would end
+// too soon. What gives it away is the browser itself, which shows that it is loading.
+// before is the screen from before the click.
+func (s *Eye) WaitArrived(ctx context.Context, a Arrival, before *Frame) error {
+	start := time.Now()
+	prev := before
+	much := before.W*before.H/(tile*tile)/70 + Noise
+	last, moved := start, time.Time{} // when the page changed, and the bar
+	tiles := ((before.W + tile - 1) / tile) * ((before.H + tile - 1) / tile)
+	streak, skip := make([]uint8, tiles), make([]bool, tiles) // a video never rests
+	there := false
+	for {
+		cur, err := s.Grab(ctx)
+		if err != nil {
+			return err
+		}
+		if cur.W != before.W || cur.H != before.H {
+			return nil
+		}
+		now := time.Now()
+		if prev != before && differ(prev, cur, a.Bar) { // the click itself may show there too
+			moved = now
+		}
+		if now.Sub(start) > 300*time.Millisecond {
+			TrackAnimated(prev, cur, streak, skip, 6)
+		}
+		if DiffIn(prev, cur, image.Rectangle{}, skip, s.Ignore...) > Noise {
+			last = now
+		}
+		there = there || Diff(before, cur, s.Ignore...) > much
+		prev = cur
+		loading := !moved.IsZero() && now.Sub(moved) < spins
+		switch {
+		case now.Sub(start) >= a.Max,
+			there && now.Sub(last) >= a.Quiet && (!loading || now.Sub(last) >= a.Late),
+			!there && !loading && now.Sub(start) >= a.Start:
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(15 * time.Millisecond):
+		}
+	}
+}

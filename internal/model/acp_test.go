@@ -1,7 +1,10 @@
 package model
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -84,5 +87,51 @@ func TestNoSession(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A picture that a tool's result cannot carry goes in a message of its own. The one it
+// takes the place of ends without a result, and until then the tool must not return.
+func TestShow(t *testing.T) {
+	said, stdin := io.Pipe()
+	stdout, answers := io.Pipe()
+	p := &acpProc{child: child{stdin: stdin, errs: &tail{}, events: make(chan cliEvent, 8)}, dialect: dialect{name: "agy", unseen: true},
+		ready: make(chan struct{}), waiting: map[int]func(json.RawMessage, error){}, session: "s"}
+	p.opened(nil)
+	go p.read(stdout)
+	defer answers.Close()
+	lines := make(chan string, 8)
+	go func() {
+		for in := bufio.NewScanner(said); in.Scan(); {
+			lines <- in.Text()
+		}
+	}()
+	if err := p.say(nil, nil, "go"); err != nil {
+		t.Fatal(err)
+	}
+	<-lines
+	shown := make(chan bool, 1)
+	go func() { shown <- p.show([]picture{{"Current screen:", []byte("jpeg")}}) }()
+	if l := <-lines; !strings.Contains(l, `"session/prompt"`) || !strings.Contains(l, "anBlZw==") {
+		t.Errorf("sent %s", l)
+	}
+	select {
+	case <-shown:
+		t.Error("did not wait until it was taken in")
+	case <-time.After(50 * time.Millisecond):
+	}
+	fmt.Fprintln(answers, `{"id":1,"result":{"stopReason":"end_turn"}}`)
+	if !<-shown {
+		t.Error("not shown")
+	}
+	fmt.Fprintln(answers, `{"id":2,"result":{"stopReason":"end_turn"}}`)
+	if e := <-p.events; e.Type != "result" || e.IsError || len(p.events) != 0 {
+		t.Errorf("%+v, and %d more", e, len(p.events))
+	}
+	// After an interruption it would start the work again.
+	p.interrupt()
+	<-lines
+	if !p.show([]picture{{"", nil}}) || len(lines) != 0 {
+		t.Error("spoke after it was interrupted")
 	}
 }

@@ -44,6 +44,11 @@ patience = 800ms
 # only: the last 500. They show which words are misheard. "swoop voice" lists them.
 record = false
 
+# true lets the model hear what you say instead of only reading it, which gets more of it
+# right. It sends recordings of your voice to the provider, and only works if a Gemini model
+# is the executor. One of them does it all, and fastest: planner, triage and advisor off.
+# hear = true
+
 # Leaves out tools you do not want: any of studio, draw, code and browser.
 # without = draw, studio
 

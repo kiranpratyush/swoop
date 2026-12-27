@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"swoop/internal/loop"
 	"swoop/internal/sim"
 )
 
@@ -47,6 +48,9 @@ func fakeAgy() {
 		return a.Result.Outcome.OptionID
 	}
 	var url, auth, model string
+	// What it is told comes as an agent of swoop's own, in place of agy's.
+	agent, _ := os.ReadFile(".agents/agents/swoop.md")
+	told := strings.HasSuffix(strings.Join(os.Args, " "), "--agent swoop") && bytes.Contains(agent, []byte("excludeDefaultComponents: true")) && len(agent) > 200
 	n := 0
 	for in.Scan() {
 		var q struct {
@@ -64,6 +68,8 @@ func fakeAgy() {
 		json.Unmarshal(in.Bytes(), &q)
 		var result any = map[string]any{}
 		switch q.Method {
+		case "initialize":
+			result = json.RawMessage(`{"agentCapabilities":{"promptCapabilities":{"audio":true}}}`)
 		case "session/new":
 			if s := q.Params.McpServers; len(s) > 0 {
 				url, auth = s[0].URL, s[0].Headers[0].Value
@@ -73,10 +79,13 @@ func fakeAgy() {
 			model = q.Params.ModelID
 		case "session/prompt":
 			n++
-			all, picture := "", false
+			all, picture, sound := "", false, ""
 			for _, p := range q.Params.Prompt {
 				all += p.Text
 				picture = picture || p.Type == "image" && p.MimeType == "image/jpeg" && p.Data != ""
+				if p.Type == "audio" && p.MimeType == "audio/wav" {
+					sound = " heard=" + p.Data
+				}
 			}
 			if strings.Contains(all, "take your time") {
 				text("Half a")
@@ -104,8 +113,8 @@ func fakeAgy() {
 			}
 			update(map[string]any{"sessionUpdate": "usage_update", "used": 2000, "_meta": map[string]any{"antigravity": map[string]any{
 				"turnUsage": map[string]any{"inputTokens": 9000, "cachedReadTokens": 1500, "outputTokens": 50}}}})
-			text(fmt.Sprintf("%d %s told=%t picture=%t ", n, model, strings.Contains(all, "<instructions>"), picture))
-			text(fmt.Sprintf("shell=%s other=%s act=%s acted=%t", shell, other, act, acted))
+			text(fmt.Sprintf("%d %s told=%t picture=%t ", n, model, told, picture))
+			text(fmt.Sprintf("shell=%s other=%s act=%s acted=%t%s", shell, other, act, acted, sound))
 			result = map[string]any{"stopReason": "end_turn"}
 		}
 		say(map[string]any{"id": q.ID, "result": result})
@@ -120,15 +129,35 @@ func TestAgyActs(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	for i, told := range []bool{true, false} {
+	for i := range 2 {
 		got, err := c.Run(context.Background(), "set the alarm", nil)
-		want := fmt.Sprintf("%d gemini-4-neon-low told=%t picture=false shell=no other=no act=yes acted=true", i+1, told)
+		want := fmt.Sprintf("%d gemini-4-neon-low told=true picture=false shell=no other=no act=yes acted=true", i+1)
 		if err != nil || got != want || o.Settings["alarm"] != fmt.Sprint(i+1) {
 			t.Errorf("%q %v, alarm %q, want %q", got, err, o.Settings["alarm"], want)
 		}
 	}
 	if want := (cliUsage{In: 500, Read: 1500, Out: 50}); c.usage != want {
 		t.Errorf("usage %+v", c.usage)
+	}
+}
+
+// The recording goes to a model that can listen, once for each request.
+func TestAgyListens(t *testing.T) {
+	fake(t, "agy")
+	c, err := NewCLI(Config{Model: "gemini-4-neon-low", MaxTurns: 5, Log: io.Discard}, sim.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ctx := loop.WithSound(context.Background(), []byte("hello"))
+	for i, want := range []bool{true, false, true} {
+		if i == 2 { // the user has gone on
+			loop.AddSound(ctx, []byte("hello"))
+		}
+		got, err := c.Run(ctx, "set the alarm", nil)
+		if err != nil || strings.Contains(got, "heard=aGVsbG8=") != want {
+			t.Errorf("message %d: %q %v, want sound: %t", i+1, got, err, want)
+		}
 	}
 }
 
@@ -153,7 +182,7 @@ func TestAgyPlans(t *testing.T) {
 		t.Errorf("answered %q though nobody waited", got)
 	}
 	// It is still the same process, and the half answer is not taken for the next one.
-	ask("NEW: and a cow", "3 gemini-helium-low told=false picture=true shell=no other=no act=no acted=false")
+	ask("NEW: and a cow", "3 gemini-helium-low told=true picture=true shell=no other=no act=no acted=false")
 }
 
 func TestAgyLive(t *testing.T) {

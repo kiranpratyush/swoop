@@ -95,7 +95,7 @@ func (m *cliMind) Ask(ctx context.Context, question string, jpeg []byte) (string
 	m.carry = false
 	m.mu.Unlock()
 	if err == nil {
-		err = p.say(jpeg, question)
+		err = p.say(jpeg, loop.Sound(ctx, m), question)
 	}
 	if err != nil {
 		if p != nil {

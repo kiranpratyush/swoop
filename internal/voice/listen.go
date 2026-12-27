@@ -144,6 +144,8 @@ type Listener struct {
 	Whole func(string) bool
 	Muted atomic.Bool
 	Keep  bool // add the sound to final events
+	// Hurry is for when a model hears the sound itself: the transcript need not be the best.
+	Hurry bool
 }
 
 // Listen reads 16 kHz mono s16le audio until EOF.
@@ -168,7 +170,8 @@ func (l *Listener) Listen(audio io.Reader, out func(Event)) error {
 		better   string
 		whole    bool      // better is a whole command
 		ready    bool      // better is a command, though it might go on
-		flushed  bool      // the streaming models have already been given this pause
+		flushed  bool      // the stop-word spotter has already been given this pause
+		pushed   bool      // and so has the streaming model
 		preroll  []float32 // the moment before speech, so its first sound is not cut off
 	)
 	const step = 20 * time.Millisecond
@@ -196,7 +199,7 @@ func (l *Listener) Listen(audio io.Reader, out func(Event)) error {
 		sherpa.DeleteOnlineStream(ks)
 		s, ks = sherpa.NewOnlineStream(l.Rec.r), sherpa.NewKeywordStream(l.Rec.stop)
 		text, speaking, echo, stopped, quiet, length, newest = "", false, false, false, 0, 0, 0
-		all, second, better, whole, ready, flushed = nil, nil, "", false, false, false
+		all, second, better, whole, ready, flushed, pushed = nil, nil, "", false, false, false, false
 	}
 	for {
 		if _, err := io.ReadFull(audio, raw); err != nil {
@@ -224,7 +227,7 @@ func (l *Listener) Listen(audio io.Reader, out func(Event)) error {
 				newest = length // they went on after a pause, and the words for it take a moment
 			}
 			quiet, speaking = 0, true
-			second, better, whole, ready, flushed = nil, "", false, false, false // there is more to hear
+			second, better, whole, ready, flushed, pushed = nil, "", false, false, false, false // there is more to hear
 		} else {
 			quiet += step
 		}
@@ -275,13 +278,20 @@ func (l *Listener) Listen(audio io.Reader, out func(Event)) error {
 			default:
 			}
 		}
-		// The streaming models lag by their lookahead. Silence pushes the last words out,
-		// and an early dose of it does no harm if the sentence goes on after all.
+		// The streaming models lag by their lookahead. Silence pushes the last words out.
+		// The spotter gets it early. The recogniser mishears the rest of a sentence that goes
+		// on after it, so it waits until that is unlikely, yet not so long that it adds a wait.
 		if !flushed && quiet >= 200*time.Millisecond {
 			flushed = true
-			pad := make([]float32, rate*6/10)
-			spot(pad)
-			s.AcceptWaveform(rate, pad)
+			spot(make([]float32, rate*6/10))
+		}
+		push := 500 * time.Millisecond
+		if l.Second == nil || ready || l.Hurry {
+			push = 200 * time.Millisecond
+		}
+		if !pushed && quiet >= push && !(whole && meaningful(text)) {
+			pushed = true
+			s.AcceptWaveform(rate, make([]float32, rate*6/10))
 			decode()
 		}
 		enough := l.EndSilence
@@ -290,9 +300,13 @@ func (l *Listener) Listen(audio io.Reader, out func(Event)) error {
 		}
 		ended := quiet >= enough || whole && quiet >= 240*time.Millisecond
 		if ended && second != nil {
+			wait := 600 * time.Millisecond
+			if l.Hurry {
+				wait = 50 * time.Millisecond
+			}
 			select {
 			case better = <-second:
-			case <-time.After(600 * time.Millisecond): // a busy machine: go with what there is
+			case <-time.After(wait): // a busy machine: go with what there is
 			}
 			second = nil
 		}
@@ -306,13 +320,13 @@ func (l *Listener) Listen(audio io.Reader, out func(Event)) error {
 		}
 		t0 := time.Now()
 		if ended {
-			if !flushed {
-				pad := make([]float32, rate*6/10)
-				spot(pad)
-				s.AcceptWaveform(rate, pad)
+			if !whole || !meaningful(text) { // else the command is known, and this only costs time
+				if !pushed {
+					s.AcceptWaveform(rate, make([]float32, rate*6/10))
+				}
+				s.InputFinished()
+				decode()
 			}
-			s.InputFinished()
-			decode()
 		}
 		if stalled && !ended && l.Second != nil && !echo {
 			better = l.Second.Hear(all, func() bool { return false })
@@ -323,10 +337,7 @@ func (l *Listener) Listen(audio io.Reader, out func(Event)) error {
 		}
 		best, alt := text, ""
 		if meaningful(better) {
-			best = better
-			if !slices.Equal(words(best), words(text)) {
-				alt = text
-			}
+			best, alt = choose(text, better, whole || ready)
 		}
 		if !meaningful(text) {
 			best = "" // the second model makes words of anything: noise, and songs above all
@@ -362,6 +373,20 @@ func (f *noiseFloor) update(level float64) float64 {
 		return level
 	}
 	return slices.Min(f.recent)
+}
+
+// choose picks which of the two versions of a sentence leads. On real recordings the
+// streaming model makes fewer mistakes, but it can lose the last word. Commands and code are
+// for the second model, which knows the names on show.
+func choose(text, better string, command bool) (best, alt string) {
+	a, b := words(text), words(better)
+	switch {
+	case slices.Equal(a, b):
+		return better, "" // it has the punctuation
+	case command || len(b) > len(a) && slices.Equal(a, b[:len(a)]):
+		return better, text
+	}
+	return text, better
 }
 
 func words(s string) []string {

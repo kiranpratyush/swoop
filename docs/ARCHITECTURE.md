@@ -336,6 +336,8 @@ After a click, the screen needs a moment. If you take the picture too early, it 
 
 So swoop watches. It takes pictures quickly one after the other and compares them. Once something has changed and then stayed the same for 60 milliseconds, it goes on. If nothing changes at all within 200 milliseconds, it goes on too. This is `WaitSettled` in [`screen/frame.go`](../internal/screen/frame.go).
 
+A web page is a special case. After a click on a link the old page stays on show, perfectly still, until the new one has come from afar, so a calm screen means nothing. `WaitArrived` watches the browser's own bar: the tabs and buttons there start to move as soon as a page is loading. So after a click or Return swoop waits up to 3 seconds if the bar moves, and only a quarter of a second if it does not. Before this, models got a picture of the old page and spent a whole turn on looking again.
+
 ### Step 6: look again, and repeat
 
 The model gets a new picture and the note "Carried out: 2 of 2 actions". It now sees the settings window, finds *Appearance*, and clicks it. This is turn 2. After three turns, say, dark mode is on.
@@ -494,7 +496,10 @@ What a model is told at the very beginning is the **system prompt**. swoop's is 
 The conversation grows with every turn, and all of it is sent again each time. Two things help:
 
 - **Caching.** The provider remembers the part that has not changed, and charges much less for it. In the log you see it as `cached`. It only works if the beginning stays exactly the same, which is why swoop only ever adds at the end.
-- **Starting afresh.** Once a conversation is longer than 60,000 tokens, swoop begins a new one between two requests. The new one is told, in a few lines, what was asked and answered before.
+- **Starting afresh.** Once a conversation is longer than 60,000 tokens, or 25,000 for Gemini, which old pictures slow down more, swoop gets a new one ready beside it. The new one takes over with the next request that finds it ready, so nobody waits for it. It is told, in a few lines, what was asked and answered before.
+- **Dropping old pictures.** Over the API swoop holds the conversation itself. When there are more than 16 pictures of the screen in it, all but the last 4 are taken out.
+
+One more thing can be repeated for ever: a mistake. `trouble` in [`prompt.go`](../internal/model/prompt.go) counts which kinds of action failed or changed nothing. From the second time on, the model is told so, and to go another way.
 
 ## 10. The loop: who works when
 
@@ -582,7 +587,13 @@ A microphone measures air pressure, here 16,000 times per second. So one second 
 
 The second one can also be told which words to expect. swoop gives it the names on show: names in the open file, in the open page, and of your apps. Unusual names are then heard correctly far more often.
 
-If the two disagree, the AI model gets **both** versions and works out from the screen which one makes sense.
+If the two disagree, the second one leads for commands and code, and the streaming one for everything else, unless it lost the last words. The AI model gets **both** versions and works out from the screen which one makes sense.
+
+With `hear = true`, a model that can listen gets the recording as well, and is told to trust it over both transcripts. Of the models swoop can use, only Gemini can, through `agy`. The local recognisers still do the rest: "stop", known commands, and noticing that you have finished. It then waits for only 500 ms of silence, since going on after a pause interrupts the model before it has done anything.
+
+`agy` has a trap: it does not show the model any picture that a tool returns. It puts the picture in a file and gives the model the file's name. So `show` in [`acp.go`](../internal/model/acp.go) sends each picture as a message of its own while the tool is still running, waits until `agy` has taken it in, about 30 ms, and only then lets the tool return.
+
+Two things make Gemini quicker. `agy` runs with an agent of swoop's own, without the 14,000 tokens of instructions and tools that it brings along. And Gemini gives places on its own grid of 0 to 1000, which [`grid.go`](../internal/model/grid.go) turns into pixels: made to give pixels itself, it either thinks for seconds or misses.
 
 ### When have you finished speaking?
 
@@ -751,6 +762,8 @@ w.swoop("fill the form")
     go test ./...                                           # everything; takes a few minutes
 
 Tests whose tools are not installed are skipped. `SWOOP_LIVE=1` adds tests with real models, which use a little of your plan.
+
+One of these is for comparing: `TestLiveBench` has 15 tasks like those people ask for all day, such as searching and reading, filling in a form, closing tabs, or a button that does not work. They run in small programs and on a little web site inside the test. `SWOOP_LIVE=3 SWOOP_MODEL=claude-haiku-5-5 SWOOP_BENCH=before.jsonl go test ./internal/e2e -run LiveBench -v` runs each three times and writes down whether it was right, how long it took and what was done. Do that before and after a change that is meant to make swoop faster or better.
 
 On GitHub, each change must pass on Linux and on Windows before it can become part of `main`. This is called **continuous integration**, or CI.
 

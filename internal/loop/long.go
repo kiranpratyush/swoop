@@ -115,6 +115,7 @@ type Long struct {
 	Spent func() error      // says when to stop for the sake of the user's budget; may be nil
 
 	stretches int
+	paused    time.Duration
 	last      *job // the one before, if it went on
 	asking    atomic.Bool
 
@@ -124,6 +125,9 @@ type Long struct {
 
 // Stretches is how many the last job took.
 func (l *Long) Stretches() int { return l.stretches }
+
+// Paused is how long the last job spent between stretches, waiting for something to do.
+func (l *Long) Paused() time.Duration { return l.paused }
 
 // Asking reports that the hands have put a question to the user in the middle of a job.
 func (l *Long) Asking() bool { return l.asking.Load() }
@@ -183,7 +187,7 @@ func (l *Long) Run(ctx context.Context, task string, steer <-chan string) (reply
 		task += "\n" + j.prior
 	}
 	task += l.takeAsides()
-	l.last, l.stretches = nil, 0
+	l.last, l.stretches, l.paused = nil, 0, 0
 	defer func() {
 		if err != nil || j.unfinished {
 			j.ended = time.Now()
@@ -278,6 +282,7 @@ func (l *Long) Run(ctx context.Context, task string, steer <-chan string) (reply
 			fmt.Fprintf(l.Log, "  ongoing (%s): %s; looking again within %s\n", ago(time.Since(j.began)), note, latest)
 			t0 := time.Now()
 			changed, said, err := l.pause(ctx, earliest, latest, steer)
+			l.paused += time.Since(t0)
 			if err != nil {
 				return "", err
 			}

@@ -28,7 +28,7 @@ What to do:
 - Do not ask what you can settle yourself: take the most likely meaning, act, and say what you assumed. Matters of taste are yours to settle too, and "say which you prefer" is a question like any other. If something is in the way, take the way on which nothing is lost, such as saving an unsaved document under a new name before closing it. Ask only when a wrong guess would be hard to undo. A remark that fits neither the goal nor the screen was probably misheard or meant for someone else: go on with what you were doing.
 
 How to do it:
-- After every group of actions you automatically see the result, once things have settled. Do not call screenshot to check a result, and never end a turn with wait: it only makes the user wait. Use wait only for something that is still loading.
+- After every group of actions you automatically see the result, once things have settled. Do not call act with an empty list or screenshot to check a result, and never end a turn with wait: after a click or Return swoop itself waits until a page has loaded. Use wait only if what you see is still loading.
 - Put every action you can already predict into one turn: click a field, type, press Return. End the turn where you need to see the result.
 - Typing adds to what is already in a field or document. To replace that, select it first (ctrl+a).
 - An action that is reported as carried out has happened: do not repeat it to make sure. If it did not have the effect you expected, try a different way.
@@ -78,6 +78,28 @@ func result(done, asked int, seen *tool.Seen, reports []string) string {
 		s = append(s, "", seen.Note)
 	}
 	return strings.TrimSpace(strings.Join(s, "\n"))
+}
+
+// trouble counts what came to nothing during a request, by the kind of action.
+type trouble map[string]int
+
+// word tells a model that it is repeating itself. Left alone, a quick one clicks or waits
+// the same way five times and more before it thinks of another.
+func (t trouble) word(r *runner, changed bool) string {
+	kind := r.broke
+	if kind == "" && !changed && len(r.did) > 0 {
+		kind = r.did[len(r.did)-1]
+	}
+	if kind == "" {
+		return ""
+	}
+	if t[kind]++; t[kind] < 2 {
+		return ""
+	}
+	if kind == "wait" {
+		return "\n\n(Waiting has changed nothing for the second time or more, so nothing is on its way. Do not wait again: act, another way than before.)"
+	}
+	return fmt.Sprintf("\n\n(%s has come to nothing %d times in this request. Do not repeat it. Go another way: the keyboard instead of the mouse, an address or a menu instead of a button, zoom to see where things really are, or another route to the same end. If there is none, say so.)", kind, t[kind])
 }
 
 // remindEvery is after how many turns a model is told again what it is doing: by then

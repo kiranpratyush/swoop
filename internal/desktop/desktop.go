@@ -4,6 +4,7 @@
 package desktop
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -70,6 +71,7 @@ type Desktop struct {
 	opening string            // windows as they were before something was launched, until it appears
 	seen    *screen.Frame     // the screen as last looked at
 	since   int               // actions since then
+	before  *screen.Frame     // the screen from before a click or key that may have asked for a page
 	touched time.Time         // when something was last clicked or pressed before another action
 	sight   bool              // something was done since then that only the screen shows
 	note    string            // how the focused app last described itself
@@ -249,6 +251,10 @@ func (d *Desktop) Observe(ctx context.Context, acted, look bool) (*tool.Seen, er
 	if acted && d.sight && !opened { // the app has not heard of a click or a key press yet
 		d.eye.WaitSettled(ctx, betweenActions, nil)
 	}
+	before := d.before
+	if d.before = nil; acted && before != nil {
+		d.arrive(ctx, before)
+	}
 	app, words := d.describe(ctx, d.at())
 	if app != nil && app.Private() {
 		private = "\n(No screenshot: a password or similar is readable on screen.)"
@@ -265,7 +271,11 @@ func (d *Desktop) Observe(ctx context.Context, acted, look bool) (*tool.Seen, er
 	}
 	var f *screen.Frame
 	var err error
-	if acted {
+	if acted && before != nil { // it has come to rest already
+		if f, err = d.eye.Grab(ctx); err == nil {
+			o.Changed = screen.Diff(cmp.Or(d.seen, before), f, d.eye.Ignore...) > 0 || words != "" && words != d.note
+		}
+	} else if acted {
 		// With one action since the last look, a difference from then is its effect. After
 		// several, it may be an earlier one's, so the last is given its full time to react.
 		base := d.seen
@@ -384,7 +394,68 @@ func (d *Desktop) Settle(ctx context.Context, after string) {
 	if t := tool.Find(d.tools, after); t != nil && tool.TraitsOf(t).Changes {
 		defer func() { d.touched = time.Now() }()
 		d.awaitOpened(ctx)
-		d.eye.WaitSettled(ctx, betweenActions, nil)
+		if after == "left_click" || d.before == nil {
+			d.eye.WaitSettled(ctx, betweenActions, nil)
+		} else {
+			d.arrive(ctx, d.before) // what comes next is meant for the new page
+		}
+	}
+}
+
+// arrive waits for the page that the last action may have asked for.
+func (d *Desktop) arrive(ctx context.Context, before *screen.Frame) {
+	w, h := d.in.Size()
+	bar := image.Rect(0, 0, w, h)
+	ws, _ := d.wins()
+	for _, m := range d.sys.Monitors() {
+		if len(ws) > 0 && ws[0].Focused && m.Name == d.in.Name() && ws[0].Monitor == m.Name && m.At.Dx() > 0 {
+			k := float64(w) / float64(m.At.Dx())
+			at := ws[0].At.Sub(m.At.Min)
+			bar = image.Rect(int(float64(at.Min.X)*k), int(float64(at.Min.Y)*k), int(float64(at.Max.X)*k), int(float64(at.Max.Y)*k)).Intersect(bar)
+		}
+	}
+	lw, _ := d.in.Units()
+	s := float64(w) / float64(max(lw, 1))
+	bar.Max.Y = min(bar.Max.Y, bar.Min.Y+int(browserBar*s))
+	bar = bar.Intersect(image.Rect(0, 0, w, h).Inset(int(glow * s)))
+	if panel := d.panel(); panel.Overlaps(bar) {
+		bar.Max.X = max(bar.Min.X, panel.Min.X)
+	}
+	d.eye.WaitArrived(ctx, screen.Arrival{Bar: bar, Start: 250 * time.Millisecond, Quiet: 120 * time.Millisecond, Late: 600 * time.Millisecond, Max: 3 * time.Second}, before)
+}
+
+// browserBar is how high the tabs and the address bar are together.
+const browserBar = 90
+
+// glow is how far the light around the screen reaches in.
+const glow = 20
+
+// asks reports whether an action can make a browser load another page.
+func asks(name string, raw json.RawMessage) bool {
+	if name == "left_click" {
+		return true
+	}
+	var a struct{ Text, Key string }
+	json.Unmarshal(raw, &a)
+	switch strings.ToLower(cmp.Or(a.Text, a.Key)) {
+	case "return", "enter", "kp_enter", "alt+left", "alt+right", "f5", "ctrl+r":
+		return name == "key"
+	}
+	return name == "type" && strings.HasSuffix(a.Text, "\n")
+}
+
+// mayLoad notes what the screen shows, if the action can bring a new page from afar.
+func (d *Desktop) mayLoad(ctx context.Context, name string, raw json.RawMessage) {
+	if d.before = nil; !asks(name, raw) {
+		return
+	}
+	for _, r := range d.readers {
+		if l, ok := r.(plugin.Loader); ok && l.Loads(d.at()) {
+			if f, err := d.eye.Grab(ctx); err == nil {
+				d.before = f.Clone()
+			}
+			return
+		}
 	}
 }
 
@@ -445,6 +516,9 @@ func (d *Desktop) Do(ctx context.Context, name string, raw json.RawMessage) (too
 			return tool.Result{}, err
 		}
 	}
+	if name != "wait" { // which is for what came before it
+		d.mayLoad(ctx, name, raw)
+	}
 	var res tool.Result
 	var err error
 	if is.Exact {
@@ -494,6 +568,18 @@ func (d *Desktop) asked(words ...string) bool {
 // ownCorners is how many of the areas that ignore marks are fixed: the panel and the edges.
 const ownCorners = 5
 
+// panel is where swoop's own is drawn, in the pixels of the screen.
+func (d *Desktop) panel() image.Rectangle {
+	w, h := d.in.Size()
+	lw, _ := d.in.Units()
+	s := float64(w) / float64(max(lw, 1))
+	r := image.Rect(w-int(ui.Width*s), 0, w, int(ui.Height*s))
+	if d.Low != nil && d.Low() {
+		r = r.Add(image.Pt(0, h-r.Dy()))
+	}
+	return r
+}
+
 // ignore marks where swoop's own panel and pointer are drawn, so that they do not pass
 // for the screen reacting: the corner of the panel, the glow at the edges, and the way
 // the pointer glides.
@@ -502,12 +588,8 @@ func (d *Desktop) ignore(x0, y0 int) {
 	k := float64(w) / float64(d.w)
 	lw, _ := d.in.Units()
 	s := float64(w) / float64(max(lw, 1))
-	g := int(20 * s)
-	panel := image.Rect(w-int(ui.Width*s), 0, w, int(ui.Height*s))
-	if d.Low != nil && d.Low() {
-		panel = panel.Add(image.Pt(0, h-panel.Dy()))
-	}
-	d.eye.Ignore = append(d.eye.Ignore[:0], panel,
+	g := int(glow * s)
+	d.eye.Ignore = append(d.eye.Ignore[:0], d.panel(),
 		image.Rect(0, 0, w, g), image.Rect(0, h-g, w, h), image.Rect(0, 0, g, h), image.Rect(w-g, 0, w, h))
 	if x0 == d.cx && y0 == d.cy {
 		return

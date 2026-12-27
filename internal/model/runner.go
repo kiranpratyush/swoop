@@ -26,15 +26,19 @@ var errHalted = errors.New(haltText)
 // runner executes one batch of actions in order, stopping at the first failure.
 type runner struct {
 	env    tool.Env
+	grid   bool // places come on Gemini's grid
 	log    io.Writer
 	start  time.Time // when the model was asked
 	n      int
 	first  float64 // ms from start to the first finished action
 	failed bool
-	last   string // the action before
-	acts   int    // how many were carried out
-	final  string // the reply that came along with the actions
-	halt   error  // set when the whole run must stop, not just this batch
+	last   string        // the action before
+	acts   int           // how many were carried out
+	did    []string      // their names, and that of one that failed
+	broke  string        // the one that failed
+	waited time.Duration // how long the wait action took
+	final  string        // the reply that came along with the actions
+	halt   error         // set when the whole run must stop, not just this batch
 }
 
 func (r *runner) run(ctx context.Context, name string, input json.RawMessage) (tool.Result, error) {
@@ -57,18 +61,25 @@ func (r *runner) run(ctx context.Context, name string, input json.RawMessage) (t
 		r.final = strings.TrimSpace(a.Text)
 		return tool.OK, nil
 	}
+	if r.grid {
+		input = offGrid(r.env, input)
+	}
 	if r.last != "" {
 		r.env.Settle(ctx, r.last)
 	}
 	began := time.Now()
 	res, err := attempt(ctx, r.env, name, input)
 	r.env.Did(name, input, err)
+	r.did = append(r.did, name)
+	if name == "wait" {
+		r.waited += time.Since(began)
+	}
 	if r.first == 0 {
 		r.first = ms(time.Since(r.start))
 	}
 	fmt.Fprintf(r.log, "  %6.0fms  %s %s (%.0fms)\n", ms(began.Sub(r.start)), name, clip(string(input), 90), ms(time.Since(began)))
 	if err != nil {
-		r.failed = true
+		r.failed, r.broke = true, name
 		return tool.Result{}, err
 	}
 	r.last = name
