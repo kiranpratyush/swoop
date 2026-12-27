@@ -31,6 +31,10 @@ type Platform interface {
 	// not ok where a system does not tell.
 	Idle() (ago time.Duration, ok bool)
 
+	// Shell reports whether a command line runs inside a window, so that what is typed there
+	// could be carried out. It is false where a system does not tell.
+	Shell(w Window) bool
+
 	// Display opens a monitor by name; an empty name is any.
 	Display(monitor string) (Display, error)
 
@@ -107,6 +111,7 @@ type Monitor struct {
 type Window struct {
 	ID        string
 	Class     string // the program behind it
+	PID       int    // its process; 0 if that is not known
 	Title     string
 	Monitor   string
 	Workspace string

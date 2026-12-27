@@ -44,6 +44,8 @@ const (
 	Mic Button = iota
 	Keys
 	Halt
+	Deny // this and Allow answer a question
+	Allow
 	Buttons
 )
 
@@ -80,6 +82,7 @@ type UI struct {
 	strokes chan Stroke
 	toggle  func() // the microphone
 	halt    func()
+	answer  func(yes bool)
 	send    func(string)  // what was typed
 	free    chan struct{} // closed while nobody is typing
 }
@@ -96,6 +99,7 @@ type state struct {
 	heard   string // the user's words
 	doing   string // the latest action or thought
 	reply   string
+	ask     Question // for the user to decide; zero if there is none
 	failed  bool
 	until   time.Time // when the reply goes away
 
@@ -170,12 +174,53 @@ func (u *UI) Deaf(why string) {
 	u.Idle(why, true)
 }
 
+// Question is something the user has to allow. Text is shown whole and as it is.
+type Question struct {
+	Title, Text, Place string
+
+	note string // instead of the hint
+}
+
+// Answered is told which button the user clicks to answer a question.
+func (u *UI) Answered(f func(yes bool)) {
+	if u != nil {
+		u.change(func(*state) { u.answer = f })
+	}
+}
+
+// Ask puts a question, with buttons to answer it, in place of everything else. The zero
+// Question takes it away.
+func (u *UI) Ask(q Question) {
+	u.change(func(s *state) {
+		if s.ask = q; q != (Question{}) {
+			u.typing(s, false)
+		}
+	})
+}
+
+// Insist adds to an open question why it is still open.
+func (u *UI) Insist(why string) {
+	u.change(func(s *state) {
+		if s.ask != (Question{}) {
+			s.ask.note = why
+		}
+	})
+}
+
 func (u *UI) clicked(b Button) {
 	if b == Keys {
 		u.Type()
 		return
 	}
 	u.mu.Lock()
+	if b == Deny || b == Allow {
+		f := u.answer
+		u.mu.Unlock()
+		if f != nil {
+			f(b == Allow)
+		}
+		return
+	}
 	f := u.toggle
 	if b == Halt {
 		f = u.halt
@@ -197,7 +242,7 @@ func (u *UI) Typable(send func(string)) {
 // Type opens the line to type in, or closes it. What was typed so far stays.
 func (u *UI) Type() {
 	u.change(func(s *state) {
-		if s.keys && s.sent == "" {
+		if s.keys && s.sent == "" && s.ask == (Question{}) {
 			u.typing(s, !s.typing)
 		}
 	})

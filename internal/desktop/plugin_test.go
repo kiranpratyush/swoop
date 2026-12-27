@@ -43,11 +43,12 @@ func TestTraits(t *testing.T) {
 	}
 	clicks := "double_click draw focus_window hold_key key launch_app left_click left_click_drag"
 	for what, x := range map[string]struct{ got, want string }{
-		"changes":  {having(func(t tool.Traits) bool { return t.Changes }), "adjust " + clicks + " left_mouse_up make media middle_click monitor open_url right_click triple_click window workspace"},
+		"changes":  {having(func(t tool.Traits) bool { return t.Changes }), "adjust " + clicks + " left_mouse_up make media middle_click monitor open_url right_click run triple_click window workspace"},
 		"hands":    {having(func(t tool.Traits) bool { return t.Hands }), clicks + " left_mouse_down left_mouse_up middle_click mouse_move open_url right_click scroll triple_click type window workspace"},
 		"writes":   {having(func(t tool.Traits) bool { return t.Writes }), "hold_key key type"},
-		"quiet":    {having(func(t tool.Traits) bool { return t.Quiet }), "ask_planner browser code"},
+		"quiet":    {having(func(t tool.Traits) bool { return t.Quiet }), "ask_planner browser code run"},
 		"harmless": {having(func(t tool.Traits) bool { return t.Harmless }), "cursor_position zoom"},
+		"asks":     {having(func(t tool.Traits) bool { return t.Ask != nil }), "code hold_key key left_click_drag left_mouse_up middle_click right_click run type"},
 		"page":     {having(func(t tool.Traits) bool { return t.Page != nil }), "browser"},
 	} {
 		if x.got != x.want {

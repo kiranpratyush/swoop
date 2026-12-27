@@ -203,7 +203,9 @@ func (c *CLI) once(parent context.Context, task string, steer <-chan string) (re
 			c.mu.Lock()
 			waited, acting := time.Since(c.asked), c.acting
 			c.mu.Unlock()
-			if acting != "" {
+			if c.cfg.Asking != nil && c.cfg.Asking() {
+				// the user knows what it waits for
+			} else if acting != "" {
 				fmt.Fprintf(c.cfg.Log, "  still waiting for %s to finish (%.0fs); say or type something to interrupt\n", acting, waited.Seconds())
 			} else if waited >= patience {
 				fmt.Fprintf(c.cfg.Log, "  still waiting for the model (%.0fs); say or type something to interrupt\n", waited.Seconds())

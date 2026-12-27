@@ -442,7 +442,7 @@ func (d *Desktop) typeOut(ctx context.Context, text string) (seen bool, err erro
 func (d *Desktop) Here(ctx context.Context, name string, raw []byte) error {
 	d.co.here = true
 	defer func() { d.co.here = false }()
-	_, err := d.Do(ctx, name, raw)
+	_, err := d.Do(ByUser(ctx), name, raw)
 	return err
 }
 

@@ -43,6 +43,7 @@ func (c *Client) call(cmd string) ([]byte, error) {
 type Window struct {
 	Address string `json:"address"`
 	Class   string `json:"class"`
+	PID     int    `json:"pid"`
 	Title   string `json:"title"`
 	Mapped  bool   `json:"mapped"`
 	Monitor int    `json:"monitor"`

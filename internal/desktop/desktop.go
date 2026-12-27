@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"swoop/internal/apps"
+	"swoop/internal/gate"
 	"swoop/internal/loop"
 	"swoop/internal/platform"
 	"swoop/internal/plugin"
@@ -42,6 +43,9 @@ type Desktop struct {
 	tools []tool.Tool
 	*view
 	co sharing
+
+	// Gate is where the user approves what a tool asks for.
+	Gate *gate.Gate
 
 	plugins []plugin.Plugin
 	readers []plugin.Reader // those of them that can describe a program
@@ -89,7 +93,7 @@ type view struct {
 }
 
 func Open(cfg Config, sys platform.Platform, with ...plugin.Plugin) (*Desktop, error) {
-	d := &Desktop{Diary: tool.NewDiary(), cfg: cfg, sys: sys, views: map[string]*view{}, came: map[string]string{}}
+	d := &Desktop{Diary: tool.NewDiary(), cfg: cfg, sys: sys, Gate: &gate.Gate{}, views: map[string]*view{}, came: map[string]string{}}
 	name := cfg.Output
 	if name == "" {
 		name = d.focusedMonitor()
@@ -138,6 +142,7 @@ func (d *Desktop) About() string {
 
 - Prefer the fastest route: focus_window for an open window, launch_app for an installed application, open_url for a website or a web search (put the query in the address), keyboard shortcuts over menus.
 - The window list says which windows are visible and which has focus. If what the user asked for is already so, say so and stop.
+- Never run commands by typing them into a terminal. Typing or pressing keys in one needs the user's approval every time; swoop asks for that by itself.
 - Use zoom only when text you need is too small to read.
 - Do not type into the terminal running this assistant ("swoop"). Its panel at the top right of the screen, its coloured pointer and the glow around the screen are only for the user: ignore them, and never click there.` + d.programs()
 }
@@ -162,7 +167,9 @@ func (d *Desktop) open(name string) (*view, error) {
 	if err != nil {
 		return nil, err
 	}
-	v = &view{in: platform.NewHands(on), eye: &screen.Eye{Source: on}}
+	hands := platform.NewHands(on)
+	hands.Frozen = d.Gate.Frozen
+	v = &view{in: hands, eye: &screen.Eye{Source: on}}
 	w, h := on.Size()
 	v.w, v.h = screen.FitSize(w, h, d.cfg.MaxLong)
 	d.mu.Lock()
@@ -366,7 +373,7 @@ func (d *Desktop) Settle(ctx context.Context, after string) {
 
 // Interrupted reports whether the pointer moved since the last observation.
 func (d *Desktop) Interrupted() error {
-	if !d.cfg.Takeover || !d.resting || d.co.on != "" { // on a screen of its own it waits instead
+	if !d.cfg.Takeover || !d.resting || d.co.on != "" || d.Gate.Open() { // on a screen of its own it waits instead
 		return nil
 	}
 	x, y, ok := d.sys.Cursor()
@@ -398,6 +405,11 @@ func (d *Desktop) Do(ctx context.Context, name string, raw json.RawMessage) (too
 			return tool.Result{}, err
 		}
 	}
+	if is.Ask != nil && !own(ctx) {
+		if err := d.approve(ctx, is, raw); err != nil {
+			return tool.Result{}, err
+		}
+	}
 	tab := d.apart() && is.Page != nil && is.Page(raw)
 	if d.apart() && (is.Hands || tab) {
 		if d.in.Name() != d.co.on {
@@ -415,6 +427,9 @@ func (d *Desktop) Do(ctx context.Context, name string, raw json.RawMessage) (too
 		if err := d.browse(ctx); err != nil {
 			return tool.Result{}, err
 		}
+	}
+	if is.Exact {
+		return t.Do(ctx, raw)
 	}
 	return t.Do(ctx, d.expand(raw))
 }

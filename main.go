@@ -93,7 +93,7 @@ func run() error {
 	room := flag.Int64("context", 0, "tokens after which the conversation starts afresh with a summary (0: the default)")
 	pause := flag.Duration("pause", 400*time.Millisecond, "silence that ends a command")
 	patience := flag.Duration("patience", 800*time.Millisecond, "silence that ends any other sentence; more if you are cut off while thinking, less for quicker answers")
-	without := flag.String("without", "", "plugins to leave out, such as draw,studio; have studio, draw, code and browser")
+	without := flag.String("without", "", "plugins to leave out, such as draw,studio; have studio, draw, code, browser and commands")
 	shortcuts := map[string]*string{
 		proc.Type: flag.String("key-type", "ctrl+alt+enter", "shortcut that opens the line to type in, from anywhere; off for none"),
 		proc.Mute: flag.String("key-mute", "ctrl+alt+m", "shortcut that turns the microphone off and on; off for none"),
@@ -192,6 +192,7 @@ func run() error {
 		defer f.Close()
 		acfg.Trace = f
 	}
+	acfg.Asking = desk.Gate.Open
 	useVoice := *speech && task == ""
 	if useVoice {
 		acfg.Extra += voiceHint
@@ -223,6 +224,10 @@ func run() error {
 		return err
 	}
 	defer hush()
+	desk.Gate.Show = s.ask
+	if *keep && !*dry {
+		desk.Gate.Note = keepDecision
+	}
 	if *panel {
 		if scr, err := sys.Panel(); err == nil { // elsewhere the terminal has to do
 			s.ui = ui.New(scr, desk.OutputName())
@@ -239,6 +244,7 @@ func run() error {
 			})
 			desk.Wait = s.ui.Typed
 			s.ui.Stoppable(func() { s.told(proc.Halt) })
+			s.ui.Answered(func(yes bool) { desk.Gate.Answer(yes) })
 		}
 	}
 	if task == "" {
@@ -375,6 +381,7 @@ type event struct {
 	alt  string // what the other recogniser heard
 	stop bool
 	eof  bool
+	hand bool // typed
 }
 
 // session joins everything the user can say or type into one stream of instructions.
@@ -397,6 +404,7 @@ type session struct {
 	clips     *clips      // nil unless -record
 	last      *repeatable // may be nil
 	asked     time.Time   // when swoop last asked the user something
+	alone     atomic.Bool // nobody types in the terminal any more
 	dictating atomic.Bool // everything that is not a command is code
 	partial   chan string // the latest unfinished words, for the preview
 }
@@ -727,15 +735,6 @@ func (s *session) quick(e event) bool {
 	inEditor := s.inEditor(w)
 	last := s.last
 	s.last = nil
-	if c, ok := grammar.Match(e.text, true); ok && c.Code["op"] == "confirm" && !s.dry && s.editor != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		if s.editor.Confirm(ctx) != nil {
-			return false // nothing is held back, so they mean something else
-		}
-		s.ui.Idle("✓ "+c.Say, false)
-		return true
-	}
 	for _, said := range []string{e.text, e.alt} {
 		c, ok := grammar.Match(said, inEditor)
 		if !ok && last != nil && grammar.More(said) && last.window == w {
@@ -787,7 +786,7 @@ func (s *session) habit(e event) bool {
 		if !ok {
 			return false
 		}
-		if _, err := s.desk.Do(ctx, st.Name, st.Input); err != nil {
+		if _, err := s.desk.Do(desktop.Replay(ctx), st.Name, st.Input); err != nil {
 			return false // the model takes over from here
 		}
 	}
@@ -805,7 +804,7 @@ func (s *session) instant(say, action string, raw json.RawMessage) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	defer s.desk.Yield(ctx)
-	if _, err := s.desk.Do(ctx, action, raw); err != nil {
+	if _, err := s.desk.Do(desktop.ByUser(ctx), action, raw); err != nil {
 		return false
 	}
 	fmt.Fprintf(os.Stderr, "  %s: done in %dms\n", say, time.Since(t0).Milliseconds())
@@ -960,6 +959,8 @@ func (s *session) work(first event) error {
 					cancel()
 				case e.eof:
 					eof = true
+					s.alone.Store(true)
+				case s.answers(e):
 				case speech.Filler(e.text, s.backend.Asking()): // "okay", "wow": not worth interrupting work for
 				case e.text != "":
 					said = append(said, e.text)
@@ -1027,7 +1028,7 @@ func typed(line string) event {
 	if voice.OnlyStop(line) {
 		return event{stop: true}
 	}
-	return event{text: line}
+	return event{text: line, hand: true}
 }
 
 func readLines(r io.Reader, out chan<- event) {

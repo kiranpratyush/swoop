@@ -82,7 +82,7 @@ func normal(s string) string {
 	s = strings.Join(strings.Fields(split.ReplaceAllString(speech.Clean(s), " ")), " ")
 	for {
 		t := lead.ReplaceAllString(s, "")
-		if t == s || t == "run it" {
+		if t == s {
 			break
 		}
 		s = t
@@ -211,9 +211,6 @@ func Match(said string, editor bool) (Command, bool) {
 		}
 		if name := loose[tight(s)]; name != "" {
 			return ed(s, map[string]any{"op": "command", "name": name})
-		}
-		if s == "run it" || s == "yes run it" {
-			return ed(s, map[string]any{"op": "confirm"})
 		}
 		if hide.MatchString(s) {
 			return ed(s, map[string]any{"op": "command", "name": "hide_sidebar"})

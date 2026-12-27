@@ -16,7 +16,6 @@ import (
 
 	"swoop/internal/apps"
 	"swoop/internal/dirs"
-	"swoop/internal/proc"
 )
 
 type Code struct {
@@ -42,8 +41,8 @@ func (*Code) Name() string { return "code" }
 func (*Code) Hint() string {
 	return `
 - code works in VS Code directly, whichever window has focus. Prefer it over mouse and keys for anything in the editor. When VS Code has focus you get the open file as numbered lines instead of a screenshot; call for a screenshot only if you need to see something else.
-  op is one of: open (path: a path, or a spoken name such as "user service"; line), goto (line, or query: a function, class or text in this file), create (path relative to the folder, text), edit (from_line, to_line, text: replaces those lines; without to_line it inserts before from_line; empty text deletes), insert (text: at the cursor, over any selection), select (from_line, to_line), rename (query: current name, text: new name, everywhere), find (query: files by name), search (query: text in all files), command (name: save, save_all, undo, redo, format, comment, close_tab, next_tab, previous_tab, back, forward, definition, references, quick_fix, organize_imports, next_problem, problems, explorer, sidebar, hide_sidebar, source_control, split, run, debug, stop, step_over, step_into, step_out, continue, breakpoint, run_tests, run_test_here, copy, cut, paste, select_all, select_more, suggest, accept, delete_line, duplicate_line, move_line_up, move_line_down, indent, outdent, hover, implementation, new_file, reopen_tab), terminal (text: one shell command, run in VS Code's terminal; you get its output).
-  The user may have no keyboard, so everything has to work by voice. Run shell commands only when they ask for that. If a command is typed but held back, tell them; "run it" runs it.
+  op is one of: open (path: a path, or a spoken name such as "user service"; line), goto (line, or query: a function, class or text in this file), create (path relative to the folder, text), edit (from_line, to_line, text: replaces those lines; without to_line it inserts before from_line; empty text deletes), insert (text: at the cursor, over any selection), select (from_line, to_line), rename (query: current name, text: new name, everywhere), find (query: files by name), search (query: text in all files), command (name: save, save_all, undo, redo, format, comment, close_tab, next_tab, previous_tab, back, forward, definition, references, quick_fix, organize_imports, next_problem, problems, explorer, sidebar, hide_sidebar, source_control, split, run, debug, stop, step_over, step_into, step_out, continue, breakpoint, run_tests, run_test_here, copy, cut, paste, select_all, select_more, suggest, accept, delete_line, duplicate_line, move_line_up, move_line_down, indent, outdent, hover, implementation, new_file, reopen_tab). To run a command use the tool run, with the folder that is open here.
+  The user may have no keyboard, so everything has to work by voice. Run commands only when they ask for that.
   When the user dictates code ("public static void main", "for i from zero to n"), write what they mean as correct code in the file's language and style, with the right symbols, case and indentation, where the cursor is or where it belongs. Write what they dictated and no more. Line numbers shift after an edit, so make several edits from the bottom up. Files are saved only when asked or before running.`
 }
 
@@ -103,9 +102,6 @@ func (c *Code) call(ctx context.Context, sock string, req map[string]any) (*resp
 		deadline = time.Now().Add(8 * time.Second)
 	}
 	x.c.SetDeadline(deadline)
-	if req["op"] == "terminal" {
-		req["own"] = proc.Ancestry() // so that it does not type into the one we run in
-	}
 	b, _ := json.Marshal(req)
 	_, err := x.c.Write(append(b, '\n'))
 	var line []byte
@@ -229,21 +225,6 @@ func (c *Code) Words() []string {
 	return c.words
 }
 
-// Confirm runs the command that was held back, wherever the focus is. It is for the user's
-// own word only: Do refuses it, so that no model can give itself leave.
-func (c *Code) Confirm(ctx context.Context) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.last == "" {
-		return errors.New("nothing is waiting to be run")
-	}
-	r, err := c.call(ctx, c.last, map[string]any{"op": "confirm"})
-	if err == nil && r.Error != "" {
-		err = errors.New(r.Error)
-	}
-	return err
-}
-
 func (c *Code) Do(ctx context.Context, input json.RawMessage) (string, error) {
 	var a struct {
 		Op, Path, Query, Name string
@@ -255,8 +236,8 @@ func (c *Code) Do(ctx context.Context, input json.RawMessage) (string, error) {
 	if err := json.Unmarshal(input, &a); err != nil {
 		return "", err
 	}
-	if a.Op == "confirm" {
-		return "", errors.New(`only the user can release a command that was held back, by saying "run it"`)
+	if a.Op == "terminal" || a.Op == "confirm" { // an extension from before may still have them
+		return "", errors.New("commands go through the tool run, not through VS Code's terminal")
 	}
 	req := map[string]any{"op": a.Op, "path": a.Path, "query": a.Query, "name": a.Name}
 	if a.Text != nil {

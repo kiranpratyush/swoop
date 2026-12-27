@@ -27,7 +27,7 @@ jobs:
           SWOOP_LOOK="$(cygpath -w "$PWD/out/paint.jpg")" go test ./internal/desktop -run 'TestDrawOnWindows|TestDrawInPaint' -count=1 -v
       - name: The rest
         if: always()
-        run: go test ./internal/loop ./internal/studio ./internal/sim ./internal/tool ./internal/model ./internal/desktop ./internal/screen ./internal/keys ./internal/ui ./internal/grammar ./internal/speech ./internal/setup
+        run: go test ./internal/loop ./internal/studio ./internal/sim ./internal/tool ./internal/gate ./internal/command ./internal/model ./internal/desktop ./internal/screen ./internal/keys ./internal/ui ./internal/grammar ./internal/speech ./internal/setup
       - name: Build
         if: always()
         shell: bash

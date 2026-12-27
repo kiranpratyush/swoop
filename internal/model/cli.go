@@ -62,7 +62,8 @@ func startClaude(dir, model, effort, prompt string, act *actor) (process, error)
 	}
 	args := append([]string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--verbose",
 		"--model", model, "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence", "--system-prompt", prompt}, extra...)
-	env := append(os.Environ(), "CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING=1", "ENABLE_TOOL_SEARCH=false")
+	env := append(os.Environ(), "CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING=1", "ENABLE_TOOL_SEARCH=false",
+		"MCP_TOOL_TIMEOUT=1200000") // it gives up on a tool after a minute, but the user may be asked, and commands take time
 	if effort != "" {
 		args = append(args, "--effort", effort)
 	} else if strings.Contains(model, "haiku") {
