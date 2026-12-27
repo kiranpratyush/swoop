@@ -131,7 +131,7 @@ Spoken code is turned into text inside VS Code, with names from the open file an
 
 A grey preview shows the code while you speak, and one "undo" takes a phrase back. If a member does not exist ("fmt dot format"), the list of those that do opens. Go, Python, Java, JavaScript and TypeScript are supported. What does not clearly read as code goes to Claude. "Start dictation" treats everything as code, new names included; begin with "Claude" for anything else, and end with "stop dictation". The parser is `vscode/dictate.js`.
 
-With VS Code focused you can dictate code ("public static void main"), navigate ("go to the greet method"), edit ("make max retries five"), create, find, search and rename, use the clipboard and suggestions, and debug. For anything on the command line, swoop runs the command itself and asks you first.
+With VS Code focused you can dictate code ("public static void main"), navigate ("go to the greet method"), edit ("make max retries five"), create, find, search and rename, use the clipboard and suggestions, and debug. For anything on the command line, swoop runs the command itself and asks you first. In a folder you have not told VS Code to trust, swoop can write files but not run, debug or test anything.
 
 ## Models and cost
 

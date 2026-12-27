@@ -328,8 +328,8 @@ func (l *Listener) Listen(audio io.Reader, out func(Event)) error {
 				alt = text
 			}
 		}
-		if !meaningful(text) && ghost(better) {
-			best = "" // only one model heard anything, and it is what they make of noise
+		if !meaningful(text) {
+			best = "" // the second model makes words of anything: noise, and songs above all
 		}
 		if !echo && meaningful(best) && !(stopped && (isOnlyStop(text) || isOnlyStop(best))) {
 			e := Event{Kind: Final, Text: best, Alt: alt, Lag: quiet + time.Since(t0)}
@@ -341,10 +341,6 @@ func (l *Listener) Listen(audio io.Reader, out func(Event)) error {
 		reset()
 	}
 }
-
-var ghosts = map[string]bool{"i m sorry": true, "sorry": true, "yeah": true, "yes": true, "okay": true, "ok": true, "thank you": true, "bye": true, "oh": true, "hmm": true, "spotify": true, "you": true}
-
-func ghost(s string) bool { return ghosts[strings.ReplaceAll(strings.Join(words(s), " "), "'", " ")] }
 
 // noiseFloor tracks the room's background level as the quietest 100ms of the last two
 // seconds. Speech always has gaps, so this follows a hissy microphone or a fan within

@@ -329,3 +329,40 @@ func TestHesitation(t *testing.T) {
 		t.Errorf("%d sentences without patience: this test shows nothing", n)
 	}
 }
+
+// sure hears the same in everything, as the second model hears words in songs.
+type sure string
+
+func (s sure) Hear([]float32, func() bool) string { return string(s) }
+func (sure) Expect([]string)                      {}
+
+// What only the second model hears was not said to swoop.
+func TestOnlySecondHears(t *testing.T) {
+	rec, err := recogniser()
+	if err != nil {
+		t.Skip(err)
+	}
+	hear := func(audio []float32, second string) (finals []Event) {
+		l := &Listener{Rec: rec, EndSilence: 400 * time.Millisecond, Second: sure(second)}
+		l.Listen(bytes.NewReader(PCM(audio)), func(e Event) {
+			if e.Kind == Final {
+				finals = append(finals, e)
+			}
+		})
+		return finals
+	}
+	audio := make([]float32, 3*rate)
+	for i := rate; i < 2*rate; i++ {
+		audio[i] = float32(rand.NormFloat64() * 0.05)
+	}
+	if f := hear(audio, "Death of me."); len(f) != 0 {
+		t.Errorf("took a song for a request: %+v", f)
+	}
+	spk, err := speaker()
+	if err != nil {
+		t.Skip(err)
+	}
+	if f := hear(say(spk, "Scroll down a little."), "Scroll down a little."); len(f) != 1 {
+		t.Errorf("want what both hear: %+v", f)
+	}
+}

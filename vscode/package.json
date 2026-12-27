@@ -2,7 +2,7 @@
   "name": "swoop-bridge",
   "displayName": "swoop bridge",
   "description": "Lets swoop read and edit the open project directly instead of through the screen.",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "publisher": "local",
   "license": "MIT",
   "engines": { "vscode": "^1.90.0" },
@@ -10,5 +10,5 @@
   "activationEvents": ["onStartupFinished"],
   "extensionKind": ["workspace"],
   "contributes": {},
-  "capabilities": { "untrustedWorkspaces": { "supported": false } }
+  "capabilities": { "untrustedWorkspaces": { "supported": "limited", "description": "In a folder you do not trust, swoop can read and edit files, but not run, debug or test anything." } }
 }

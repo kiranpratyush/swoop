@@ -23,7 +23,8 @@ type Code struct {
 
 	mu    sync.Mutex
 	conns map[string]*conn // by socket: one per VS Code window
-	last  string           // the window worked in most recently
+	last  string           // the window worked in most recently; empty if none could be reached
+	front apps.Window      // the VS Code window in front when last looked, if it was one
 	words []string
 }
 
@@ -126,22 +127,50 @@ func (c *Code) sockets() []string {
 }
 
 // pick finds the window to work in: the focused one, else the last that was.
-func (c *Code) pick(ctx context.Context) (string, *state, error) {
+// pick finds the window that w is, or without a title the one used last. A window may have
+// no bridge, as while it starts, and another must not be taken for it.
+func (c *Code) pick(ctx context.Context, w apps.Window) (string, *state, error) {
 	var best *state
-	where := ""
+	where, others := "", false
 	for _, s := range c.sockets() {
 		r, err := c.call(ctx, s, map[string]any{"op": "context"})
 		if err != nil {
+			continue
+		}
+		if w.Title != "" && !r.Context.Focused && !r.Context.titled(w.Title) { // it hears of a focus change late
+			others = true
 			continue
 		}
 		if best == nil || r.Context.Focused && !best.Focused || r.Context.Focused == best.Focused && r.Context.At > best.At {
 			best, where = &r.Context, s
 		}
 	}
+	if best == nil && others {
+		return "", nil, errors.New("the VS Code window in front cannot be reached through code. It may still be starting: try once more, and then use mouse and keys")
+	}
 	if best == nil {
 		return "", nil, errors.New("VS Code is not running with the swoop extension (swoop setup vscode)")
 	}
 	return where, best, nil
+}
+
+// titled reports whether a window's title is that of this one: it names the folder, or
+// without one the file.
+func (s *state) titled(title string) bool {
+	parts := strings.Split(title, " - ")
+	name := filepath.Base(s.File)
+	if len(s.Folders) > 0 {
+		name = filepath.Base(s.Folders[0])
+		parts = parts[min(1, len(parts)-1):] // a file may be called like another folder
+	} else if s.File == "" {
+		return len(parts) == 1
+	}
+	for _, p := range parts {
+		if strings.TrimSpace(strings.TrimLeft(p, "● ")) == name {
+			return true
+		}
+	}
+	return false
 }
 
 func isCode(w apps.Window) bool {
@@ -150,14 +179,22 @@ func isCode(w apps.Window) bool {
 
 func (c *Code) Describe(ctx context.Context, w apps.Window) string {
 	if !isCode(w) {
+		c.mu.Lock()
+		c.front = apps.Window{}
+		c.mu.Unlock()
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
 	defer cancel()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	where, s, err := c.pick(ctx)
-	if err != nil || (w == apps.Window{} && !s.Focused) { // VS Code hears of a focus change late
+	c.front = w
+	where, s, err := c.pick(ctx, w)
+	if err != nil {
+		c.last = "" // what is done next is not meant for the window before
+		return ""
+	}
+	if (w == apps.Window{} && !s.Focused) { // VS Code hears of a focus change late
 		return ""
 	}
 	c.last, c.words = where, s.Names
@@ -204,7 +241,7 @@ func (c *Code) Quick(ctx context.Context, w apps.Window, req map[string]any) (ok
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	where, _, err := c.pick(ctx)
+	where, _, err := c.pick(ctx, w)
 	if err != nil {
 		return false, "", nil
 	}
@@ -258,7 +295,7 @@ func (c *Code) Do(ctx context.Context, input json.RawMessage) (string, error) {
 	where := c.last
 	if where == "" || c.conns[where] == nil {
 		var err error
-		if where, _, err = c.pick(ctx); err != nil {
+		if where, _, err = c.pick(ctx, c.front); err != nil {
 			return "", err
 		}
 	}

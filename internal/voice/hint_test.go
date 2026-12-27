@@ -8,6 +8,11 @@ import (
 	sherpa "github.com/k2-fsa/sherpa-onnx-go/sherpa_onnx"
 )
 
+// ghosts are what the second model makes of noise at any time.
+var ghosts = map[string]bool{"i m sorry": true, "sorry": true, "yeah": true, "yes": true, "okay": true, "ok": true, "thank you": true, "bye": true, "oh": true, "hmm": true, "spotify": true, "you": true}
+
+func ghost(s string) bool { return ghosts[strings.ReplaceAll(strings.Join(words(s), " "), "'", " ")] }
+
 // Names on show help recognition, but favoured too strongly they are heard in noise and
 // in place of what was said.
 func TestHints(t *testing.T) {

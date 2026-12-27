@@ -143,6 +143,10 @@ const commands = {
   stop: "workbench.action.debug.stop", breakpoint: "editor.debug.action.toggleBreakpoint", zen: "workbench.action.toggleZenMode",
 };
 
+// What carries out code of the project. In a folder that the user has not said they trust,
+// that is not done, and VS Code is not made to ask them about it either.
+const executes = new Set(["terminal", "run", "debug", "continue", "step_over", "step_into", "step_out", "run_tests", "run_test_here"]);
+
 // Where dictation goes on. The cursor alone does not say: in Vim's normal mode it is pushed
 // back onto the last character, which after "fmt." would be in front of the dot.
 let caret = null;
@@ -425,6 +429,7 @@ const ops = {
 
   async command({ name, count }) {
     const id = commands[name];
+    if (executes.has(name) && !vscode.workspace.isTrusted) throw new Error("the user has not said that they trust this folder, so nothing in it is run. Files can be edited. Only they can change that, in VS Code");
     const doc = vscode.window.activeTextEditor?.document;
     if (name === "save" && doc && !doc.isUntitled) { // unlike the command, this waits for the disk
       if (!(await doc.save())) throw new Error("the file could not be saved");
