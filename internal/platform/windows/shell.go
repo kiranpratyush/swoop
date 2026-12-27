@@ -17,12 +17,16 @@ var (
 	consoles = map[string]bool{"windowsterminal": true, "conhost": true, "openconsole": true, "mintty": true, "alacritty": true, "wezterm-gui": true}
 )
 
+// starters have shells below them that are not in their windows: whatever is opened from the
+// Start menu or the taskbar is below Explorer, and a browser starts helpers through cmd.
+var starters = map[string]bool{"explorer": true, "chrome": true, "msedge": true, "brave": true, "firefox": true, "opera": true, "vivaldi": true}
+
 // Shell looks for a shell among the window's process and those below it.
 func (*Windows) Shell(w platform.Window) bool {
 	if shells[w.Class] || consoles[w.Class] {
 		return true
 	}
-	if w.PID == 0 {
+	if w.PID == 0 || starters[w.Class] {
 		return false
 	}
 	snap, err := win.CreateToolhelp32Snapshot(win.TH32CS_SNAPPROCESS, 0)

@@ -72,6 +72,7 @@ type Desktop struct {
 	seen    *screen.Frame     // the screen as last looked at
 	since   int               // actions since then
 	before  *screen.Frame     // the screen from before a click or key that may have asked for a page
+	noPaste map[string]bool   // programs in which pasting showed nothing
 	touched time.Time         // when something was last clicked or pressed before another action
 	sight   bool              // something was done since then that only the screen shows
 	note    string            // how the focused app last described itself
@@ -233,6 +234,7 @@ var (
 	betweenActions = plugin.Soon
 	fieldOpens     = plugin.Opening
 	catchUp        = screen.Settle{Quiet: 50 * time.Millisecond, NoReact: 200 * time.Millisecond, Max: 600 * time.Millisecond}
+	pasted         = screen.Settle{Quiet: 150 * time.Millisecond, NoReact: 1500 * time.Millisecond, Max: 2 * time.Second}
 	afterBatch     = screen.Settle{Quiet: 60 * time.Millisecond, NoReact: 200 * time.Millisecond, Max: 900 * time.Millisecond}
 )
 

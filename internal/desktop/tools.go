@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"math"
 	"strings"
 	"time"
 
@@ -78,12 +79,22 @@ func (d *Desktop) makeTools() []tool.Tool {
 	click("double_click", keys.Left, 2, hands)
 	click("triple_click", keys.Left, 3, hands)
 	add(tool.New("left_click_drag", "Drag with the left button.", `
-- If something dragged lands a little beside where you dropped it, or does not move by a small distance, the program snaps it to a grid. Drag again with text "alt", which turns that off in office programs.`, func(_ context.Context, a drag) (tool.Result, error) {
+- If something dragged lands a little beside where you dropped it, or does not move by a small distance, the program snaps it to a grid. Drag again with text "alt", which turns that off in office programs.`, func(ctx context.Context, a drag) (tool.Result, error) {
 		mods, err := keys.ParseMods(a.Text)
 		if err != nil {
 			return tool.Result{}, err
 		}
-		return tool.OK, d.drag(a.Start, a.To, mods)
+		before, blind := d.eye.Grab(ctx)
+		if blind == nil {
+			before = before.Clone()
+		}
+		if err := d.drag(a.Start, a.To, mods); err != nil || blind != nil {
+			return tool.OK, err
+		}
+		if _, did, err := d.eye.WaitSettled(ctx, catchUp, before); err == nil && !did {
+			return tool.Result{Text: "Dragged, but nothing on the screen changed, so it may not have been grabbed. Look before you go on."}, nil
+		}
+		return tool.OK, ctx.Err()
 	}, tool.Ints("start_coordinate", "[x, y] where a drag starts"), at, tool.Str("text?", "modifiers held during the drag, such as alt")), paste("Drag and drop"))
 	add(tool.New("mouse_move", "Move the pointer.", "", func(_ context.Context, a point) (tool.Result, error) {
 		return tool.OK, d.point(a.Coordinate)
@@ -275,6 +286,9 @@ func (d *Desktop) point(p []int) error {
 // what is under it as it moves, and LibreOffice misses half of the grabs that come at once.
 const grip = 80 * time.Millisecond
 
+// stride is about how far a drag moves at a time, in the pixels of the screenshot.
+const stride = 20
+
 func (d *Desktop) drag(from, to []int, mods uint32) error {
 	if len(from) != 2 || len(to) != 2 {
 		return errors.New("left_click_drag needs start_coordinate and coordinate")
@@ -295,15 +309,16 @@ func (d *Desktop) drag(from, to []int, mods uint32) error {
 			return err
 		}
 	}
-	// Toolkits only start a drag after seeing motion, so move in steps.
-	const steps = 12
+	// Toolkits only start a drag after seeing motion, so move in steps, and short ones: what
+	// is passed in a leap does not notice.
+	steps := min(max(12, int(math.Hypot(float64(to[0]-x0), float64(to[1]-y0)))/stride), 60)
 	for i := 1; i <= steps; i++ {
 		time.Sleep(8 * time.Millisecond)
 		if err := d.point([]int{x0 + (to[0]-x0)*i/steps, y0 + (to[1]-y0)*i/steps}); err != nil {
 			return err
 		}
 	}
-	time.Sleep(16 * time.Millisecond)
+	time.Sleep(grip) // the target, too, has to notice before it is dropped
 	return nil
 }
 

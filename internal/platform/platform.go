@@ -145,3 +145,9 @@ type Display interface {
 	// Sync returns when everything before it has reached the system.
 	Sync()
 }
+
+// Lender is a Display that can put text on the clipboard for pasting, where typing is slow.
+type Lender interface {
+	// Lend returns what gives the user's clipboard back. If it is not ok, nothing was changed.
+	Lend(text string) (giveBack func(), ok bool)
+}
