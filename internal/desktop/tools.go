@@ -249,7 +249,12 @@ func (d *Desktop) point(p []int) error {
 	d.cx, d.cy = p[0], p[1]
 	if d.OnPoint != nil {
 		d.ignore(x0, y0)
+		low := d.Low != nil && d.Low()
 		d.OnPoint(d.in.Name(), float64(d.cx)/float64(d.w), float64(d.cy)/float64(d.h), false)
+		if d.Low != nil && d.Low() != low { // the panel steps aside, and its buttons must not get the click
+			d.ignore(x0, y0)
+			time.Sleep(120 * time.Millisecond)
+		}
 	}
 	return d.in.Move(d.cx, d.cy, d.w, d.h)
 }

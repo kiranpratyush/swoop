@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -28,8 +27,6 @@ type Studio struct {
 	Later bool
 	// Show opens a file in the user's program for it.
 	Show func(ctx context.Context, file string) error
-	// OnPage gives the pictures of the web page in front, if there is one.
-	OnPage func(ctx context.Context) ([]Shot, error)
 
 	made []string // what is still to be shown
 }
@@ -87,7 +84,7 @@ const makeHint = `
   text is Markdown, with --- between slides. The first slide is "# Title" and one line; others have a "## Title" and one idea each, and what you write decides the layout: points as "- **Term**: a short sentence" (2 to 6), steps as "1. **Step**: ...", figures as "- **85%** what it is" (a single one becomes huge), dates as "- **2019**: ..." (a timeline), two or three "### Heading" with a few points under each (side by side, for comparing), a table, a true quotation as "> words" with "> — who", a diagram as ` + "```mermaid" + `, or numbers as ` + "```chart" + ` with column, bar, line, area or donut behind it and lines of "name, number" (several series: first a line of names). Use a different one on every slide.
   Diagrams: flowchart, sequenceDiagram, stateDiagram, mindmap, quadrantChart, or cycle, funnel, pyramid, layers or venn followed by lines of "Name: a few words" (venn also "A & B: what they share").
   :name: before a point, step, heading, table cell or in a node, as in "- :shield: **Safety**: ..." or A[:database: Orders], sets an icon; the names are those of Lucide, or a plain English word. Give all points of a list one, or none. "! " before a point, heading, row or node, as in "- ! **Safety**: ...", makes that one stand out: at most one a slide, where one matters most.
-  ![what it shows] alone finds and places a picture; give 2 to 4 concrete English words, and use them on many slides. ![](id) takes one from pictures, ![](path) a file. "Notes:" begins what the speaker says.
+  ![what it shows] alone finds and places a picture; give 2 to 4 concrete English words, and use them on many slides. For a certain person, product or place, find it with an image search in the browser, save it, and name the file: ![](path). "Notes:" begins what the speaker says.
   look sets the style in a few words; always name a design that suits the subject (clean, editorial, bold, technical, playful, minimal, or glow, which is dark and vivid), a colour (name or #hex), dark or light, serif, still, calm or lively (things appear one by one), and a size such as 1080x1350 for a picture.
   template: a .pptx or .potx whose design it is to have, such as a company's: its layouts are filled, and what you make follows its colours and letters; look then hardly matters. It is found by its name alone in the user's folders for documents and downloads, so try that first, before looking for it on the screen or online. A deck that exists, whoever made it, is put into a template in one call with file and template and no text, never by hand: clicking through slides or changing the theme of a finished deck does not get there.
   To change what you made, give its file and page with the new text of that slide only (one past the last adds a slide, an empty text removes it), or a new look, or a whole new text. file alone, by path or name, gives you its text, also of a .pptx that somebody else made, and says how far it follows its template.`
@@ -95,18 +92,11 @@ const makeHint = `
 // Hint tells any model or program how to write for make.
 const Hint = makeHint
 
-const picturesHint = `
-- pictures finds free pictures (query: concrete English words) and shows them to you numbered, with ids for make and draw. save: a folder, to keep them there as files; count: how many. For well-known people, products or anything it lacks, open an image search or any page in the browser, and then use from: "page", which takes the pictures on that page.`
-
 func (s *Studio) Tools() []tool.Tool {
 	type what struct {
 		File, Text, Look, Template string
 		Page                       int
 		Open                       bool
-	}
-	type which struct {
-		Query, From, Save string
-		Count             int
 	}
 	hint := makeHint
 	if s.Later {
@@ -116,9 +106,6 @@ func (s *Studio) Tools() []tool.Tool {
 		tool.New("make", "Make a presentation, diagram, chart or poster from text.", hint, func(ctx context.Context, a what) (tool.Result, error) {
 			return s.make(ctx, a.File, a.Text, a.Look, a.Template, a.Page, a.Open)
 		}, tool.Str("file", "name or full path, ending in .pptx, .png or .svg"), tool.Str("text?", "what it says, as Markdown"), tool.Str("look?", "such as: editorial dark #c0392b lively"), tool.Str("template?", "name or path of the .pptx or .potx to take the design from"), tool.Int("page?", "change only this slide"), tool.Bool("open?", "open it now, to go on in it yourself")),
-		tool.New("pictures", "Find pictures.", picturesHint, func(ctx context.Context, a which) (tool.Result, error) {
-			return s.pictures(ctx, a.Query, a.From, a.Save, a.Count)
-		}, tool.Str("query?", "what they show"), tool.OneOf("from?", "", "web", "page"), tool.Str("save?", "folder"), tool.Int("count?", "how many, 6 if not said")),
 	}
 }
 
@@ -376,80 +363,4 @@ func replace(file string, b []byte) error {
 		return err
 	}
 	return nil
-}
-
-var unsafeName = regexp.MustCompile(`[^\p{L}\p{N} ._()-]+`)
-
-func (s *Studio) pictures(ctx context.Context, query, from, save string, n int) (tool.Result, error) {
-	if n <= 0 {
-		n = 6
-	}
-	n = min(n, 16)
-	var ps []*Picture
-	if from == "page" {
-		if s.OnPage == nil {
-			return tool.Result{}, errors.New("there is no browser to take pictures from")
-		}
-		shots, err := s.OnPage(ctx)
-		if err != nil {
-			return tool.Result{}, err
-		}
-		for _, x := range shots {
-			if p, err := s.Finder.Take(x.Data, x.Title, x.From); err == nil && len(ps) < n {
-				ps = append(ps, p)
-			}
-		}
-		if len(ps) == 0 {
-			return tool.Result{}, errors.New("this page shows no pictures that could be taken")
-		}
-	} else {
-		var err error
-		if ps, err = s.Finder.Search(ctx, query, n, save != ""); err != nil {
-			return tool.Result{}, err
-		}
-	}
-	say := ""
-	for i, p := range ps {
-		b := p.img.Bounds()
-		say += fmt.Sprintf("%d. %s  %s, %dx%d", i+1, p.ID, clip(p.Title, 70), max(p.W, b.Dx()), max(p.H, b.Dy()))
-		if p.By != "" {
-			say += ", " + clip(p.By, 60)
-		}
-		say += "\n"
-	}
-	if save != "" {
-		dir := expand(save)
-		if !filepath.IsAbs(dir) {
-			dir = filepath.Join(s.Folder, dir)
-		}
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return tool.Result{}, err
-		}
-		for i, p := range ps {
-			b, err := os.ReadFile(p.path)
-			if err != nil {
-				return tool.Result{}, err
-			}
-			e := map[byte]string{0x89: ".png", 'G': ".gif", 'R': ".webp"}[b[0]]
-			if e == "" {
-				e = ".jpg"
-			}
-			name := strings.TrimSpace(clip(strings.TrimSpace(unsafeName.ReplaceAllString(p.Title, " ")), 50))
-			if name == "" || name[0] == '.' {
-				name = "picture"
-			}
-			for k := i + 1; ; k++ {
-				f := filepath.Join(dir, fmt.Sprintf("%s %d%s", strings.TrimSuffix(name, "…"), k, e))
-				if _, err := os.Stat(f); err == nil {
-					continue
-				}
-				if err := os.WriteFile(f, b, 0o644); err != nil {
-					return tool.Result{}, err
-				}
-				break
-			}
-		}
-		say += fmt.Sprintf("Saved %d in %s.", len(ps), dir)
-	}
-	return tool.Result{Text: say, Image: sheet(ps)}, nil
 }

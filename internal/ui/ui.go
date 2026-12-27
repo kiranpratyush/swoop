@@ -15,11 +15,12 @@ import (
 // Screen places small images above all windows. Clicks pass through them.
 type Screen interface {
 	// Panel shows img at the right-hand side of a monitor; nil removes it.
-	Panel(monitor string, img *image.RGBA) error
+	// low is for the bottom of the monitor.
+	Panel(monitor string, img *image.RGBA, low bool) error
 	// Button shows img on top of the panel, inset from its top right corner; nil removes
 	// it. Buttons alone take clicks. They are apart from the panel because that changes
 	// size, which would pull them from under the mouse.
-	Button(which Button, monitor string, img *image.RGBA, right, top int) error
+	Button(which Button, monitor string, img *image.RGBA, right, top int, low bool) error
 	// Clicked sets who is told of those clicks. It must not block.
 	Clicked(func(Button))
 	// Keyboard gives the panel, which must be on show, all that the user types; nil hands
@@ -111,6 +112,7 @@ type state struct {
 	x, y    float64 // pointer
 	pointer bool
 	clicks  int
+	low     bool // the panel is at the bottom, out of the way
 }
 
 // labels are the shortcuts of the buttons; empty where there is none.
@@ -346,14 +348,46 @@ func (u *UI) Doing(text string) { u.change(func(s *state) { s.doing = text }) }
 // Idle ends a request, leaving its reply up long enough to read.
 func (u *UI) Idle(reply string, failed bool) {
 	u.change(func(s *state) {
-		s.mode, s.doing, s.reply, s.failed, s.pointer = Listening, "", strings.TrimSpace(reply), failed, false
+		s.mode, s.doing, s.reply, s.failed, s.pointer, s.low = Listening, "", strings.TrimSpace(reply), failed, false, false
 		s.until = time.Now().Add(8*time.Second + time.Duration(len(strings.Fields(reply)))*300*time.Millisecond)
 	})
 }
 
+// over reports whether a place is where the panel may be, at the top or at the bottom.
+func over(w, h int, x, y float64, low bool) bool {
+	if low {
+		y = 1 - y
+	}
+	return float64(w)*(1-x) < Width && float64(h)*y < Height
+}
+
+// The panel keeps to so much of its corner while swoop works.
+const (
+	Width  = panelWidth + 20
+	Height = 210
+)
+
+// Low reports whether the panel is at the bottom of the monitor. It goes there, and back,
+// when swoop's pointer comes to where it is: what it covers may be needed.
+func (u *UI) Low() bool {
+	if u == nil {
+		return false
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.next.low
+}
+
 // Point moves swoop's pointer; x and y are fractions of the monitor.
 func (u *UI) Point(monitor string, x, y float64, click bool) {
+	if u == nil {
+		return
+	}
+	w, h := u.scr.Size(monitor)
 	u.change(func(s *state) {
+		if h > 3*Height && !s.typing && over(w, h, x, y, s.low) {
+			s.low = !s.low
+		}
 		s.monitor, s.x, s.y, s.pointer = monitor, x, y, true
 		if click {
 			s.clicks++
@@ -376,7 +410,7 @@ func (u *UI) loop() {
 	var shown state
 	first, lit := true, false
 	var on [Buttons]placed
-	x, y := 0.5, 0.5
+	x, y, high := 0.5, 0.5, 0
 	expire := time.NewTimer(time.Hour)
 	for {
 		select {
@@ -393,13 +427,13 @@ func (u *UI) loop() {
 		u.mu.Lock()
 		s := u.next
 		u.mu.Unlock()
-		moved := s.monitor != shown.monitor
+		moved := s.monitor != shown.monitor || s.low != shown.low
 		if moved && !first {
 			for b := range Buttons {
-				u.scr.Button(b, shown.monitor, nil, 0, 0)
+				u.scr.Button(b, shown.monitor, nil, 0, 0, false)
 				on[b] = placed{}
 			}
-			u.scr.Panel(shown.monitor, nil)
+			u.scr.Panel(shown.monitor, nil, false)
 			u.scr.Pointer(shown.monitor, nil, 0, 0)
 			if lit {
 				u.dark(shown.monitor)
@@ -408,15 +442,22 @@ func (u *UI) loop() {
 		}
 		p, q := s, shown
 		p.x, p.y, p.pointer, p.clicks, q.x, q.y, q.pointer, q.clicks = 0, 0, false, 0, 0, 0, false, 0
+		was := high
 		if p != q || first {
-			u.scr.Panel(s.monitor, u.paint.panel(s))
+			img := u.paint.panel(s)
+			high = img.Rect.Dy()
+			u.scr.Panel(s.monitor, img, s.low)
 		}
 		for b, want := range u.paint.buttons(s) {
-			if want == on[b] {
+			if want == on[b] && !(s.low && high != was && want.img != nil) { // at the bottom they move with its height
 				continue
 			}
 			on[b] = want
-			u.scr.Button(Button(b), s.monitor, want.img, want.right, micInset)
+			down := micInset
+			if s.low && want.img != nil {
+				down = high - micInset - want.img.Rect.Dy()
+			}
+			u.scr.Button(Button(b), s.monitor, want.img, want.right, down, s.low)
 		}
 		if s.typing && (!shown.typing || moved) {
 			if err := u.scr.Keyboard(u.stroke); err != nil {

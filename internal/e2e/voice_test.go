@@ -246,29 +246,42 @@ func TestLiveFreshStart(t *testing.T) {
 	w.until("reply", func() bool { return strings.Count(out.String(), "done in") == 2 })
 }
 
+// press clicks as the user does, with a mouse that swoop knows nothing of.
+func (w *world) press(x, y int) {
+	w.t.Helper()
+	sock, _ := filepath.Glob(filepath.Join(filepath.Dir(w.log), "sway-ipc.*.sock"))
+	if len(sock) == 0 {
+		w.t.Fatal("no way to reach sway")
+	}
+	b, err := exec.Command("swaymsg", "-s", sock[0], fmt.Sprintf("seat - cursor set %d %d; seat - cursor press button1; seat - cursor release button1", x, y)).CombinedOutput()
+	if err != nil {
+		w.t.Fatalf("swaymsg: %v %s", err, b)
+	}
+}
+
 // The microphone on the panel takes clicks; the rest of the panel lets them through.
 func TestMuteButton(t *testing.T) {
 	click := func(x, y int) reply {
 		return reply{calls: []call{{name: "left_click", input: fmt.Sprintf(`{"coordinate":[%d,%d]}`, x, y)}}}
 	}
 	// The panel is 14 in from the top right corner; the model works at two thirds scale.
-	button := click((1920-14-9-18)*2/3, (14+9+18)*2/3)
-	w := setup(t, button, reply{text: "one"}, button, reply{text: "two"}, click((1920-14-200)*2/3, (14+28)*2/3), reply{text: "three"})
+	const x, y = 1920 - 14 - 9 - 18, 14 + 9 + 18
+	w := setup(t, click(x*2/3, y*2/3), reply{text: "done"})
 	w.realHome()
 	wav := filepath.Join(filepath.Dir(w.log), "say.wav")
 	recording(t, wav, 25*time.Second)
 	out, in := w.session("-via", "api", "-brain=off", "-mic", wav)
 	w.until("listening", func() bool { return strings.Contains(out.String(), "Listening.") })
-	for i, want := range []string{"microphone muted", "microphone on"} {
-		io.WriteString(in, "press that little thing\n")
+	time.Sleep(time.Second) // the button comes up
+	for _, want := range []string{"microphone muted", "microphone on"} {
+		w.press(x, y)
 		w.until(want, func() bool { return strings.Contains(out.String(), want) })
-		w.until("the reply", func() bool { return strings.Count(out.String(), "done in") > i })
 	}
 	if n := len(w.events("press")); n != 0 {
 		t.Errorf("the app got %d clicks meant for the button", n)
 	}
 	io.WriteString(in, "press that little thing\n")
-	w.until("a click through the panel", func() bool { return len(w.events("press")) == 1 })
+	w.until("swoop's own click, which the panel makes way for", func() bool { return len(w.events("press")) == 1 })
 	if n := strings.Count(out.String(), "microphone "); n != 2 {
 		t.Errorf("toggled %d times", n)
 	}
@@ -277,13 +290,12 @@ func TestMuteButton(t *testing.T) {
 // The panel can be typed into: it takes the keyboard, swoop's own typing waits meanwhile,
 // and what was typed is a request like any other.
 func TestTypeInPanel(t *testing.T) {
-	keyboard := reply{calls: []call{{name: "left_click", input: fmt.Sprintf(`{"coordinate":[%d,%d]}`, (1920-14-9-18)*2/3, (14+9+18)*2/3)}}}
-	w := setup(t, keyboard, reply{text: "opened"},
+	w := setup(t,
 		reply{calls: []call{{name: "left_click", input: entry}, {name: "type", input: `{"text":"from swoop"}`}, {name: "left_click", input: submit}}}, reply{text: "written"}, reply{text: "all right"})
 	out, in := w.session("-via", "api", "-brain=off", "-voice=false")
 	w.until("the start", func() bool { return strings.Contains(out.String(), "swoop: ") })
-	io.WriteString(in, "press that little thing\n")
-	w.until("the reply", func() bool { return strings.Contains(out.String(), "done in") })
+	time.Sleep(time.Second) // the panel comes up
+	w.press(1920-14-9-18, 14+9+18)
 	time.Sleep(300 * time.Millisecond)
 	press := func(args ...string) {
 		c := exec.Command("wtype", args...)
@@ -294,7 +306,7 @@ func TestTypeInPanel(t *testing.T) {
 	}
 	press("fill it én")
 	io.WriteString(in, "put your name into the field over there\n") // while the line is still being typed
-	w.until("the model's turn", func() bool { return len(w.requests()) == 3 })
+	w.until("the model's turn", func() bool { return len(w.requests()) == 1 })
 	time.Sleep(700 * time.Millisecond)
 	if s := out.String(); strings.Contains(s, "written") {
 		t.Errorf("swoop typed while the user did:\n%s", s)

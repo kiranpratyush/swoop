@@ -22,6 +22,7 @@ import (
 	"swoop/internal/plugin"
 	"swoop/internal/screen"
 	"swoop/internal/tool"
+	"swoop/internal/ui"
 )
 
 // ErrTakeover means the person moved the mouse while the agent was thinking.
@@ -54,6 +55,8 @@ type Desktop struct {
 	// the pointer goes, as fractions of the monitor. Neither may block.
 	OnAction func(what string)
 	OnPoint  func(monitor string, x, y float64, click bool)
+	// Low, if set, reports whether the panel is at the bottom right rather than at the top.
+	Low func() bool
 	// Wait, if set, returns when the user does not have the keyboard for themselves.
 	Wait func(ctx context.Context) error
 
@@ -144,7 +147,7 @@ func (d *Desktop) About() string {
 - The window list says which windows are visible and which has focus. If what the user asked for is already so, say so and stop.
 - Never run commands by typing them into a terminal. Typing or pressing keys in one needs the user's approval every time; swoop asks for that by itself.
 - Use zoom only when text you need is too small to read.
-- Do not type into the terminal running this assistant ("swoop"). Its panel at the top right of the screen, its coloured pointer and the glow around the screen are only for the user: ignore them, and never click there.` + d.programs()
+- Do not type into the terminal running this assistant ("swoop"). Its panel at the right edge of the screen, its coloured pointer and the glow around the screen are only for the user: ignore them, and never click its buttons. If the panel covers something you need, such as a palette of colours, use mouse_move to go there: it steps aside to the other end of the screen, and the next screenshot shows what was under it.` + d.programs()
 }
 
 func (d *Desktop) focusedMonitor() string {
@@ -479,7 +482,11 @@ func (d *Desktop) ignore(x0, y0 int) {
 	lw, _ := d.in.Units()
 	s := float64(w) / float64(max(lw, 1))
 	g := int(20 * s)
-	d.eye.Ignore = append(d.eye.Ignore[:0], image.Rect(w-int(440*s), 0, w, int(210*s)),
+	panel := image.Rect(w-int(ui.Width*s), 0, w, int(ui.Height*s))
+	if d.Low != nil && d.Low() {
+		panel = panel.Add(image.Pt(0, h-panel.Dy()))
+	}
+	d.eye.Ignore = append(d.eye.Ignore[:0], panel,
 		image.Rect(0, 0, w, g), image.Rect(0, h-g, w, h), image.Rect(0, 0, g, h), image.Rect(w-g, 0, w, h))
 	if x0 == d.cx && y0 == d.cy {
 		return

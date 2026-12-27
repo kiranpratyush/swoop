@@ -24,6 +24,7 @@ func Strokes(svg string, w, h float64) ([][]Pt, error) {
 	type state struct {
 		m    [6]float64
 		fill string
+		none bool // the outline is not to be seen
 	}
 	at := []state{{m: [6]float64{1, 0, 0, 1, 0, 0}}}
 	var out [][]Pt
@@ -31,6 +32,7 @@ func Strokes(svg string, w, h float64) ([][]Pt, error) {
 	type area struct {
 		from, to int
 		white    bool
+		none     bool
 	}
 	var filled []area
 	hidden := 0
@@ -66,6 +68,9 @@ func Strokes(svg string, w, h float64) ([][]Pt, error) {
 			s.m = times(s.m, transform(a["transform"]))
 			if a["fill"] != "" {
 				s.fill = a["fill"]
+			}
+			if v := a["stroke"]; v != "" {
+				s.none = v == "none" || v == "transparent"
 			}
 			at = append(at, s)
 			n := func(k string) float64 { v := numbers(a[k]); return append(v, 0)[0] }
@@ -123,7 +128,9 @@ func Strokes(svg string, w, h float64) ([][]Pt, error) {
 			out = append(out, flat(segs, max(0.05, max(b.W, b.H)/300))...)
 			if s.fill != "" && s.fill != "none" && s.fill != "transparent" && e.Name.Local != "line" {
 				c, ok := colour(strings.ToLower(s.fill))
-				filled = append(filled, area{from, len(out), ok && c.R > 250 && c.G > 250 && c.B > 250})
+				filled = append(filled, area{from, len(out), ok && c.R > 250 && c.G > 250 && c.B > 250, s.none})
+			} else if s.none {
+				out = out[:from]
 			}
 		}
 	}
@@ -163,7 +170,9 @@ func Strokes(svg string, w, h float64) ([][]Pt, error) {
 		seen = append(seen, uncovered(out[at0:end], later)...)
 		if i < len(filled) {
 			a := filled[i]
-			seen = append(seen, uncovered(out[a.from:a.to], later[1:])...)
+			if !a.white || !a.none { // a white shape without an outline only hides
+				seen = append(seen, uncovered(out[a.from:a.to], later[1:])...)
+			}
 			if !a.white {
 				hatch = append(hatch, uncovered(hatched(out[a.from:a.to], 5), later[1:])...)
 			}
@@ -536,32 +545,51 @@ const Frame = 17 * time.Millisecond
 // long enough for each to be seen.
 const Pace = Frame
 
-// Near is a distance that is not seen.
-const Near = 2.5
+// Stride is the longest way in one step, so that it stays a movement.
+const Stride = 60.0
 
-// Firm adds points shortly before sharp corners and the end of a line. Many programs, above
-// all whiteboards, smooth what is drawn by hand: their pen trails behind the pointer, and
-// with few points it never gets to a corner, so that hatching turns into loose zigzags.
-// near is how much the pen may lack: for thin lines Near, and more with a broad brush.
+// Near is a distance that is not seen.
+const Near = 1.5
+
+// trail is how much of the way to the pointer the pen of a program makes for each point that
+// it gets. Many programs, above all whiteboards, smooth what is drawn by hand like that:
+// Excalidraw makes about half of the way. A little less is reckoned with, to be safe.
+const trail = 0.45
+
+// Firm has the pointer wait where such a pen would miss the line: before corners, in tight
+// curves and at the end. In between it may trail behind, as long as it keeps to the line.
+// near is how far off it may be: for thin lines Near, and more with a broad brush.
 func Firm(l []Pt, near float64) []Pt {
 	out := make([]Pt, 0, len(l)+len(l)/2)
+	if len(l) == 0 {
+		return out
+	}
+	pen := l[0]
 	for i, p := range l {
-		if i > 0 && (i == len(l)-1 || bends(l[i-1], p, l[i+1])) {
-			a := l[i-1]
-			for d, all := dist(a, p), dist(a, p); d > near; {
-				d *= 0.4
-				out = append(out, Pt{p.X + (a.X-p.X)*d/all, p.Y + (a.Y-p.Y)*d/all})
+		pen.X, pen.Y = pen.X+(p.X-pen.X)*trail, pen.Y+(p.Y-pen.Y)*trail
+		for k := 0; k < 14; k++ {
+			dx, dy := pen.X-p.X, pen.Y-p.Y
+			off := math.Hypot(dx, dy) // so much of the end would be missing
+			if i+1 < len(l) {
+				if n := dist(p, l[i+1]); n > 0 {
+					x, y := (l[i+1].X-p.X)/n, (l[i+1].Y-p.Y)/n
+					if dx*x+dy*y <= 0 { // it is still behind, so only what is beside the line counts
+						off = math.Abs(dx*y - dy*x)
+					}
+				}
 			}
+			if off <= near {
+				break
+			}
+			// A point just like the last one is none for most programs.
+			q := p
+			q.X += 0.4 - 0.8*float64(k%2)
+			out = append(out, q)
+			pen.X, pen.Y = pen.X+(p.X-pen.X)*trail, pen.Y+(p.Y-pen.Y)*trail
 		}
 		out = append(out, p)
 	}
 	return out
-}
-
-// bends says whether a line turns by more than 45 degrees at b.
-func bends(a, b, c Pt) bool {
-	x, y, u, v := b.X-a.X, b.Y-a.Y, c.X-b.X, c.Y-b.Y
-	return x*u+y*v < 0.7*math.Hypot(x, y)*math.Hypot(u, v)
 }
 
 // tone is how light each spot is, from 0 to 1.

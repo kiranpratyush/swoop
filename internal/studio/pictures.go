@@ -43,6 +43,8 @@ type Picture struct {
 	drawn  bool // a drawing on white, of which nothing may be cut off
 	bright float64
 	hue    Ink
+	few    *fewTones // its colours, as last worked out, and for what size and number
+	fewOf  [3]float64
 }
 
 // found is a picture that a source knows of, not yet fetched.
@@ -551,47 +553,6 @@ func (f *Finder) load(ctx context.Context, name string) (*Picture, error) {
 // Get gives a picture by its id, file or address.
 func (f *Finder) Get(ctx context.Context, name string) (*Picture, error) { return f.load(ctx, name) }
 
-// Search finds up to n pictures and fetches small versions to choose from.
-func (f *Finder) Search(ctx context.Context, query string, n int, large bool) ([]*Picture, error) {
-	hits, err := f.find(ctx, query, n)
-	if err != nil {
-		return nil, err
-	}
-	hits = hits[:min(len(hits), n+3)] // a few more, as some may not arrive
-	ctx, cancel := context.WithTimeout(ctx, 9*time.Second)
-	defer cancel()
-	type one struct {
-		i int
-		p *Picture
-	}
-	ch := make(chan one, len(hits))
-	for i, h := range hits {
-		go func() { p, _ := f.fetch(ctx, h, large); ch <- one{i, p} }()
-	}
-	got := make([]*Picture, len(hits))
-	soft := time.NewTimer(2500 * time.Millisecond)
-	defer soft.Stop()
-	late, ok := false, 0
-	for k := 0; k < len(hits) && !(late && ok >= n) && !(ok >= n && full(got, n)); k++ {
-		select {
-		case o := <-ch:
-			if got[o.i] = o.p; o.p != nil {
-				ok++
-			}
-		case <-soft.C:
-			late = true
-			k--
-		}
-	}
-	out := slices.DeleteFunc(got, func(p *Picture) bool { return p == nil })
-	if len(out) == 0 {
-		return nil, errors.New("the pictures found could not be fetched")
-	}
-	return out[:min(n, len(out))], nil
-}
-
-func full(got []*Picture, n int) bool { return !slices.Contains(got[:min(n, len(got))], nil) }
-
 // Take keeps a picture that came from elsewhere, such as an open web page.
 func (f *Finder) Take(b []byte, title, from string) (*Picture, error) {
 	p := &Picture{Title: clip(title, 90), By: from, Page: from}
@@ -600,28 +561,6 @@ func (f *Finder) Take(b []byte, title, from string) (*Picture, error) {
 	}
 	p.W, p.H = p.img.Bounds().Dx(), p.img.Bounds().Dy()
 	return p, f.keep(p, b)
-}
-
-// sheet shows pictures side by side with their numbers.
-func sheet(ps []*Picture) []byte {
-	const cw, ch, gap = 300, 220, 10
-	cols := min(4, max(1, len(ps)))
-	if len(ps) == 5 || len(ps) == 6 {
-		cols = 3
-	}
-	rows := (len(ps) + cols - 1) / cols
-	c := newCanvas(cols*(cw+gap)+gap, rows*(ch+gap)+gap, 1, Ink{236, 236, 238, 1})
-	f := theFonts(&styles[0], false)
-	for i, p := range ps {
-		x, y := gap+(i%cols)*(cw+gap), gap+(i/cols)*(ch+gap)
-		s := shrink(p.img, cw, ch)
-		r := s.Bounds().Add(image.Pt(x+(cw-s.Rect.Dx())/2, y+(ch-s.Rect.Dy())/2))
-		xdraw.Draw(c.img, r, s, image.Point{}, xdraw.Src)
-		b := Box{float64(x), float64(y), 34, 30}
-		c.shape(f, &shape{kind: rect, Box: b, round: 6, fill: Ink{20, 22, 28, 0.85}, middle: true,
-			text: []para{{size: 18, ink: white, align: center, runs: []run{{text: strconv.Itoa(i + 1), bold: true}}}}})
-	}
-	return jpg(c.img, 80)
 }
 
 // Small is an image to compare something with.

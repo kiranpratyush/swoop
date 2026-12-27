@@ -59,7 +59,7 @@ const usage = `swoop: a low-latency computer-use agent
   swoop config             show the settings file, creating it if needed
   swoop make FILE          turn Markdown on standard input into slides, a diagram, a
                            chart or a poster; without FILE, how to write it
-  swoop mcp                offer make and pictures to any other agent, over MCP
+  swoop mcp                offer make to any other agent, over MCP
   swoop bench              measure capture, encode and input on this machine
   swoop shot FILE.jpg      save exactly what the model would see
 
@@ -232,7 +232,7 @@ func run() error {
 		if scr, err := sys.Panel(); err == nil { // elsewhere the terminal has to do
 			s.ui = ui.New(scr, desk.OutputName())
 			defer s.ui.Close()
-			desk.OnAction, desk.OnPoint = s.ui.Doing, s.ui.Point
+			desk.OnAction, desk.OnPoint, desk.Low = s.ui.Doing, s.ui.Point, s.ui.Low
 			backend.Tell, busy = s.ui.Doing, s.ui.Doing
 			if p, ok := hands.(*loop.Pair); ok {
 				p.Draft = s.ui.Doing

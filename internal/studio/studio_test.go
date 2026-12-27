@@ -541,7 +541,7 @@ func TestFind(t *testing.T) {
 		t.Skip("SWOOP_WEB not set")
 	}
 	for _, q := range []string{"sunflower field", "human heart anatomy", "Eiffel Tower at night"} {
-		ps, err := NewFinder(t.TempDir()).Search(context.Background(), q, 6, false)
+		ps, err := NewFinder(t.TempDir()).find(context.Background(), q, 6)
 		if err != nil || len(ps) < 4 {
 			t.Error(q, len(ps), err)
 		}

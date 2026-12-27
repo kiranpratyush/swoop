@@ -45,15 +45,15 @@ type fakeScreen struct {
 	log   []string
 }
 
-func (*fakeScreen) Panel(string, *image.RGBA) error                     { return nil }
-func (*fakeScreen) Button(Button, string, *image.RGBA, int, int) error  { return nil }
-func (*fakeScreen) Clicked(func(Button))                                {}
-func (*fakeScreen) Look() Look                                          { return Look{} }
-func (*fakeScreen) Clipboard() string                                   { return "" }
-func (*fakeScreen) Pointer(string, *image.RGBA, float64, float64) error { return nil }
-func (*fakeScreen) Edge(string, Side, *image.RGBA) error                { return nil }
-func (*fakeScreen) Size(string) (int, int)                              { return 0, 0 }
-func (*fakeScreen) Close()                                              {}
+func (*fakeScreen) Panel(string, *image.RGBA, bool) error                    { return nil }
+func (*fakeScreen) Button(Button, string, *image.RGBA, int, int, bool) error { return nil }
+func (*fakeScreen) Clicked(func(Button))                                     {}
+func (*fakeScreen) Look() Look                                               { return Look{} }
+func (*fakeScreen) Clipboard() string                                        { return "" }
+func (*fakeScreen) Pointer(string, *image.RGBA, float64, float64) error      { return nil }
+func (*fakeScreen) Edge(string, Side, *image.RGBA) error                     { return nil }
+func (*fakeScreen) Size(string) (int, int)                                   { return 0, 0 }
+func (*fakeScreen) Close()                                                   {}
 func (f *fakeScreen) Keyboard(typed func(Stroke)) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -141,5 +141,18 @@ func TestDrawable(t *testing.T) {
 	p := newPainter(Look{})
 	if s := p.drawable("✓ Größe 5 €, 日本 ❤️"); s != " Größe 5 €, 日本 " {
 		t.Errorf("%q", s)
+	}
+}
+
+// The panel makes way for swoop's own pointer, wherever it is, and comes back afterwards.
+func TestStepsAside(t *testing.T) {
+	const w, h = 1920, 1080
+	for _, c := range []struct {
+		x, y      float64
+		low, over bool
+	}{{0.95, 0.1, false, true}, {0.95, 0.9, false, false}, {0.95, 0.9, true, true}, {0.95, 0.1, true, false}, {0.5, 0.1, false, false}} {
+		if over(w, h, c.x, c.y, c.low) != c.over {
+			t.Errorf("%+v", c)
+		}
 	}
 }

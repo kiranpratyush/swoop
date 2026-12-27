@@ -22,16 +22,17 @@ import (
 func Builtin(editor *code.Code, web *browser.Browser, off string) ([]plugin.Plugin, error) {
 	state := filepath.Join(dirs.State(), "swoop")
 	s := &studio.Studio{Finder: studio.NewFinder(filepath.Join(state, "pictures")), State: filepath.Join(state, "made"), Folder: dirs.Documents(), Around: dirs.Around(), Later: true}
-	s.OnPage = func(ctx context.Context) (out []studio.Shot, _ error) {
+	drawing := draw.New(s.Finder)
+	drawing.OnPage = func(ctx context.Context) (out []studio.Shot, _ error) {
 		ps, err := web.Pictures(ctx)
 		for _, p := range ps {
 			out = append(out, studio.Shot(p))
 		}
 		return out, err
 	}
-	on, err := plugin.Without([]plugin.Plugin{making{s}, draw.New(s.Finder), plugin.OfApp(editor), plugin.OfApp(web), command.New()}, off)
+	on, err := plugin.Without([]plugin.Plugin{making{s}, drawing, plugin.OfApp(editor), plugin.OfApp(web), command.New()}, off)
 	if !slices.ContainsFunc(on, func(p plugin.Plugin) bool { return p.Name() == web.Name() }) {
-		s.OnPage = nil
+		drawing.OnPage = nil
 	}
 	return on, err
 }

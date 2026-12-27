@@ -147,7 +147,7 @@ func TestFilmCode(t *testing.T) {
 func (w *world) browse(url, zoom string) {
 	dir := filepath.Dir(w.log)
 	os.WriteFile(dir+"/Local State", []byte(`{"brave":{"p3a":{"enabled":false,"notice_acknowledged":true}}}`), 0o600)
-	args := []string{"--user-data-dir=" + dir, "--remote-debugging-port=0", "--no-first-run", "--ozone-platform=wayland", "--disable-gpu", "--password-store=basic",
+	args := []string{"--user-data-dir=" + dir, "--remote-debugging-port=0", "--no-first-run", "--ozone-platform=wayland", "--disable-gpu", "--enable-unsafe-swiftshader", "--password-store=basic",
 		"--disable-extensions", "--test-type", "--lang=en", "--force-device-scale-factor=" + zoom,
 		"--host-resolver-rules=MAP *.googlesyndication.com 0.0.0.0, MAP *.doubleclick.net 0.0.0.0, MAP *.adtrafficquality.google 0.0.0.0, MAP *.googletagservices.com 0.0.0.0"}
 	// Links open in this browser too, as they do on a desktop.

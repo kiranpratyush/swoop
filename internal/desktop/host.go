@@ -67,6 +67,23 @@ func (h host) To(x, y float64) error {
 	return d.in.Move(int(x*fine), int(y*fine), d.w*fine, d.h*fine)
 }
 
+func (h host) Taken() error {
+	d := h.d
+	x, y, ok := d.sys.Cursor()
+	if !d.cfg.Takeover || !ok {
+		return nil
+	}
+	for _, m := range d.sys.Monitors() {
+		if m.Name == d.in.Name() {
+			tx, ty := m.At.Min.X+d.cx*m.At.Dx()/d.w, m.At.Min.Y+d.cy*m.At.Dy()/d.h
+			if max(x-tx, tx-x) > 40 || max(y-ty, ty-y) > 40 {
+				return ErrTakeover
+			}
+		}
+	}
+	return nil
+}
+
 func (h host) Down(down bool) error { return h.d.in.Button(keys.Left, down) }
 func (h host) Sync()                { h.d.in.Sync() }
 

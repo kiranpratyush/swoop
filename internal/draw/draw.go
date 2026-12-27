@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"slices"
 	"strconv"
 	"time"
 
@@ -18,18 +20,20 @@ import (
 type Draw struct {
 	plugin.Host
 	pictures *studio.Finder
+	// OnPage gives the pictures of the web page in front, the largest first. It may be nil.
+	OnPage func(ctx context.Context) ([]studio.Shot, error)
 
-	makesDo  bool // was told once that the program lacks colours
+	bare     bool // boxes for colours take the code without its #
 	toldWide bool // and that the pen is too wide for lines
 }
 
-// New draws from the pictures that f has found.
+// New draws from pictures that f keeps.
 func New(f *studio.Finder) *Draw { return &Draw{pictures: f} }
 
 func (*Draw) Name() string { return "draw" }
 
 // Start forgets what the model was told: it may be another program now.
-func (d *Draw) Start() { d.makesDo, d.toldWide = false, false }
+func (d *Draw) Start() { d.toldWide, d.bare = false, false }
 
 func (d *Draw) Tools(h plugin.Host) []tool.Tool {
 	d.Host = h
@@ -44,11 +48,14 @@ func (d *Draw) Tools(h plugin.Host) []tool.Tool {
 	small := map[string]bool{} // pictures that were said to be too small
 	return []tool.Tool{tool.With(tool.New("draw", "Draw by hand with the mouse in the program that is open.", `
 - draw moves the mouse along lines, with the button held, in any program one can draw in: Paint, a whiteboard, a drawing game. If something with an empty canvas is open, draw there and start nothing else. region is where, inside the canvas on the latest screenshot; use most of the canvas, as more detail fits. There are two ways:
-  picture: an id from pictures; it is drawn as an artist would who looks at it, contours first, then details. For anything that exists, such as a person, an animal, a building or a product, this comes out far better than your own svg, so begin with pictures, unless a simple or cartoon drawing is wanted. Ask for the thing itself ("horse"), not for an outline of it, and take the photo that shows all of it, large and sharp, before a calm background. What is small on the canvas can have no detail, so fill it with what matters: crop is the part of the picture to draw, in percent, with a little space around the subject. For a portrait take head and shoulders. Leave crop out if the whole scene is wanted. Afterwards part, with the same picture, region and crop, looks closer at the places that make it what it is, and puts in fine lines and shades. Name up to six in one call, each tightly but with a little space around it: first the main one, such as the face, then the small ones in it, each eye by itself, the mouth; or the dial of a watch and its hands, or the middle of a flower. This makes the likeness, so do it once for every picture that has such places.
-  In colour: 1. Call draw with paint, picture, region and crop. It draws nothing and lists the few colours the picture needs. 2. Choose a round brush in the program, about a fortieth of region wide, full opacity, no fill. 3. Find where the program takes the code of a colour: often a text box marked hex or #, in a dialog behind a button such as edit colours, or beside the colours. Open it once to see where things are, and close it again. 4. Call draw again with the same and hex: the place of that text box. If a button has to be clicked first to open it, give it as dialog, and if one has to be clicked to confirm, as ok. It then sets each colour and paints all coats by itself, looks whether the colour and the width are right, and says what is wrong if something is. Never type the codes yourself. Only if there is no such box, give swatches instead: the places of all the colour buttons, [x, y, x, y, ...]. If it says that it is not done, call it again with from. 5. Only then the lines: a dark colour and the thinnest pen, and draw with picture, and then with part, as above. Paint covers lines, so to colour what has only lines, paint over it and draw the lines again. This is far better than your own coloured shapes, or a fill tool, which runs out through gaps in the lines. background: paint that too, which takes longer.
+  picture: a photo to draw from, as the path of a file or an id; it is drawn as an artist would who looks at it, contours first, then details. For anything that exists, such as a person, an animal, a building or a product, this comes out far better than your own svg, so begin with a photo, unless a simple or cartoon drawing is wanted. Find it with an image search in the browser, such as https://www.google.com/search?udm=2&q=... with tbs=isz:l for large ones, for the thing itself ("horse"), not for an outline of it. Click the one that shows all of it, large and sharp, before a calm background, wait until it stands large beside the others, and call draw with picture: "page" alone: that draws nothing, but takes the largest picture on the page, shows it to you and gives you its id. Then go to the canvas and draw with this id. If it cannot be taken, save it with the right mouse button and give the path of the file. What is small on the canvas can have no detail, so fill it with what matters: crop is the part of the picture to draw, in percent, with a little space around the subject. For a portrait take head and shoulders. Leave crop out if the whole scene is wanted. Afterwards part, with the same picture, region and crop, looks closer at the places that make it what it is, and puts in fine lines and shades. Name up to six in one call, each tightly but with a little space around it: first the main one, such as the face, then the small ones in it, each eye by itself, the mouth; or the dial of a watch and its hands, or the middle of a flower. This makes the likeness, so do it once for every picture that has such places.
+  In colour: 1. Call draw with paint, picture, region and crop. It draws nothing and lists the few colours the picture needs. 2. Choose a round brush in the program, about a fortieth of region wide, full opacity, no fill. 3. Find where the program takes the code of a colour: often a text box marked hex or #, in a dialog behind a button such as edit colours, or beside the colours; or else three boxes for red, green and blue. Open it once to see where things are, and close it again. 4. Call draw again with the same and hex: the place of that text box, or the three places of red, green and blue in one list, [x, y, x, y, x, y]. If a button has to be clicked first to open it, give it as dialog, and if one has to be clicked to confirm, as ok. It then sets each colour and paints all coats by itself, looks whether the colour and the width are right, and says what is wrong if something is. Never type the codes yourself. Only if there is no such box, give swatches instead: the places of all the colour buttons, [x, y, x, y, ...]. If it says that it is not done, call it again with from. 5. Only then the lines: a dark colour and the thinnest pen, and draw with picture, and then with part, as above. Paint covers lines, so to colour what has only lines, paint over it and draw the lines again. This is far better than your own coloured shapes, or a fill tool, which runs out through gaps in the lines. background: paint that too, which takes longer.
   svg: from memory, for what is simple, imagined or no picture was found of: path, line, polyline, polygon, rect, circle and ellipse, with a viewBox, fitted into region. Think of what makes the thing recognisable and of its true proportions, draw contours as few long smooth paths with curves rather than out of circles and boxes, then many small details. Shapes go from back to front, and one with a fill hides what is behind it. So put the far parts first, such as body, then head, then face, and give each closed shape fill="white"; any other fill is also hatched, which is for small dark parts. To correct it, add lines with the same region and viewBox, or choose the program's eraser and draw a filled shape over what is wrong.
   Choose the pen or brush first, thin for a picture, and a colour in the program before each draw: one call for each colour, with the same region and viewBox. Texts are typed, not drawn. If a drawing has to be done again, undo or clear it in the same window; the program need not be started again for that.`,
 		func(ctx context.Context, a sketch) (tool.Result, error) {
+			if a.Picture == "page" {
+				return d.take(ctx)
+			}
 			if len(a.Region) != 4 || a.Region[2]-a.Region[0] < 8 || a.Region[3]-a.Region[1] < 8 {
 				return tool.Result{}, errors.New("draw needs region [x0, y0, x1, y1]")
 			}
@@ -77,7 +84,7 @@ func (d *Draw) Tools(h plugin.Host) []tool.Tool {
 				}
 				if b := p.All().Bounds(); min(b.Dx(), b.Dy()) < least && !small[a.Picture] {
 					small[a.Picture] = true
-					return tool.Result{}, fmt.Errorf("nothing was drawn: what is to be drawn is only %dx%d pixels in this picture, too few for details such as eyes. Look for a larger picture with pictures, or open a large one in the browser and take it with from: \"page\". If there is none, draw this one again, and it will be drawn", b.Dx(), b.Dy())
+					return tool.Result{}, fmt.Errorf("nothing was drawn: what is to be drawn is only %dx%d pixels in this picture, too few for details such as eyes. Look for a larger one with an image search in the browser. If there is none, draw this one again, and it will be drawn", b.Dx(), b.Dy())
 				}
 				if a.Paint || len(a.Swatches)+len(a.Hex) > 0 {
 					if len(a.Part) > 0 {
@@ -113,41 +120,74 @@ func (d *Draw) Tools(h plugin.Host) []tool.Tool {
 				}
 			}
 			if a.Picture != "" && len(lines) > 0 {
-				if err := d.thinPen(ctx, lines[0], a.Region[0], a.Region[1]); err != nil {
+				first := 0 // a long one, to see how wide the pen is
+				for i, l := range lines[:min(len(lines), 12)] {
+					if length(l) > length(lines[first]) {
+						first = i
+					}
+				}
+				if err := d.thinPen(ctx, lines[first], a.Region[0], a.Region[1]); err != nil {
 					return tool.Result{}, err
 				}
-				lines = lines[1:]
+				lines = slices.Delete(lines, first, first+1)
 				n, err := d.stroke(ctx, lines, a.Region[0], a.Region[1], studio.Near)
 				return tool.Result{Text: fmt.Sprintf("Drew %d of %d lines.", n+1, len(lines)+1) + from, Image: like}, err
 			}
 			n, err := d.stroke(ctx, lines, a.Region[0], a.Region[1], studio.Near)
 			return tool.Result{Text: fmt.Sprintf("Drew %d of %d lines.", n, len(lines)) + from, Image: like}, err
-		}, tool.Ints("region", "[x0, y0, x1, y1] in the latest full screenshot"), tool.Str("svg?", "what to draw"), tool.Str("picture?", "id from pictures, instead of svg"), tool.Ints("crop?", "[left, top, right, bottom] in percent of the picture: draw only this part of it"), tool.Bool("paint?", "in colour: list the colours that are needed, or paint with swatches"), tool.Ints("swatches?", "[x, y, x, y, ...] the colour buttons of the program on the screenshot"), tool.Ints("hex?", "[x, y] the text box that takes the code of a colour"), tool.Ints("dialog?", "[x, y] what opens the dialog with that box, if it is not always there"), tool.Ints("ok?", "[x, y] what confirms that dialog, if Return does not"), tool.Int("from?", "the coat to go on with"), tool.Bool("background?", "paint the background too"), tool.Ints("part?", "[x0, y0, x1, y1] on the screenshot, or several of these in one list: add detail only there")), tool.Traits{Changes: true, Hands: true})}
+		}, tool.Ints("region?", "[x0, y0, x1, y1] in the latest full screenshot"), tool.Str("svg?", "what to draw"), tool.Str("picture?", "file or id of a photo, or page to take the one on the web page in front; instead of svg"), tool.Ints("crop?", "[left, top, right, bottom] in percent of the picture: draw only this part of it"), tool.Bool("paint?", "in colour: list the colours that are needed, or paint with swatches"), tool.Ints("swatches?", "[x, y, x, y, ...] the colour buttons of the program on the screenshot"), tool.Ints("hex?", "[x, y] the text box that takes the code of a colour, or [x, y, x, y, x, y] those for red, green and blue"), tool.Ints("dialog?", "[x, y] what opens the dialog with that box, if it is not always there"), tool.Ints("ok?", "[x, y] what confirms that dialog, if Return does not"), tool.Int("from?", "the coat to go on with"), tool.Bool("background?", "paint the background too"), tool.Ints("part?", "[x0, y0, x1, y1] on the screenshot, or several of these in one list: add detail only there")), tool.Traits{Changes: true, Hands: true})}
+}
+
+// take keeps the largest picture on the web page in front, to be drawn once the canvas is.
+func (d *Draw) take(ctx context.Context) (tool.Result, error) {
+	const how = ". Save the picture as a file instead, with the right mouse button, and give its path"
+	if d.OnPage == nil {
+		return tool.Result{}, errors.New("there is no browser to take a picture from" + how)
+	}
+	shots, err := d.OnPage(ctx)
+	if err != nil {
+		return tool.Result{}, fmt.Errorf("%w%s", err, how)
+	}
+	for _, s := range shots {
+		p, err := d.pictures.Take(s.Data, s.Title, s.From)
+		if err != nil {
+			continue
+		}
+		say := fmt.Sprintf("Took the picture shown here: id %s, %q, %dx%d pixels. Nothing is drawn yet.", p.ID, p.Title, p.W, p.H)
+		if min(p.W, p.H) < least {
+			say += " It is too small for details: click a picture on the page so that it is shown large, wait for it, and take that one."
+		}
+		return tool.Result{Text: say, Image: studio.Small(p.All())}, nil
+	}
+	return tool.Result{}, errors.New("this page shows no picture that could be taken" + how)
 }
 
 const (
-	tracing  = 22 * time.Second // at most, for the outlines of a picture
+	tracing  = 36 * time.Second // at most, for the outlines of a picture
 	closer   = 16 * time.Second // at most, for all the parts that it looks closer at in one call
 	painting = 30 * time.Second // at most, for one colour
 	colours  = 8                // of what is in front
 	least    = 400              // pixels that a picture, or the crop of it, needs for fine details
-	stride   = 60.0             // the longest way in one step, so that it stays a movement
 )
 
 // Pause is a variable for tests, whose programs are never slow.
 var Pause = time.Sleep
 
+func length(l []studio.Pt) (n float64) {
+	for i := range l[1:] {
+		n += math.Hypot(l[i+1].X-l[i].X, l[i+1].Y-l[i].Y)
+	}
+	return n
+}
+
 // stroke draws lines and says how many were finished. It stops when the user takes the mouse.
 func (d *Draw) stroke(ctx context.Context, lines [][]studio.Pt, x0, y0 int, near float64) (int, error) {
 	pen := d.Pen()
 	to := func(p studio.Pt) error { return pen.To(float64(x0)+p.X, float64(y0)+p.Y) }
-	taken := func() error { return nil }
 	defer pen.Down(false)
+	looked := time.Now()
 	for i, l := range lines {
 		if err := ctx.Err(); err != nil {
-			return i, err
-		}
-		if err := taken(); err != nil {
 			return i, err
 		}
 		if err := to(l[0]); err != nil {
@@ -166,7 +206,7 @@ func (d *Draw) stroke(ctx context.Context, lines [][]studio.Pt, x0, y0 int, near
 			l = append(l, studio.Pt{X: at.X + 1, Y: at.Y})
 		}
 		for _, p := range studio.Firm(l, near)[1:] {
-			n := 1 + int(max(p.X-at.X, at.X-p.X, p.Y-at.Y, at.Y-p.Y)/stride)
+			n := 1 + int(max(p.X-at.X, at.X-p.X, p.Y-at.Y, at.Y-p.Y)/studio.Stride)
 			for k := 1; k <= n; k++ {
 				t := float64(k) / float64(n)
 				if err := to(studio.Pt{X: at.X + (p.X-at.X)*t, Y: at.Y + (p.Y-at.Y)*t}); err != nil {
@@ -182,12 +222,21 @@ func (d *Draw) stroke(ctx context.Context, lines [][]studio.Pt, x0, y0 int, near
 			if ctx.Err() != nil {
 				return i, ctx.Err()
 			}
+			if time.Since(looked) > 100*time.Millisecond { // a long line keeps the mouse for seconds
+				looked = time.Now()
+				pen.Sync()
+				if err := pen.Taken(); err != nil {
+					return i, err
+				}
+			}
 		}
 		if err := pen.Down(false); err != nil {
 			return i, err
 		}
 		pen.Sync()
-		taken = d.Watch()
+		if err := pen.Taken(); err != nil {
+			return i, err
+		}
 	}
 	return len(lines), nil
 }
