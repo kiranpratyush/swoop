@@ -315,6 +315,48 @@ func TestApps(t *testing.T) {
 	}
 }
 
+// TestShortcuts presses one as a user would.
+func TestShortcuts(t *testing.T) {
+	sys, err := Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := sys.Display("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, _ := keys.ParseCombo("ctrl+alt+f8")
+	got := make(chan string, 1)
+	ss := []platform.Shortcut{{Word: "mute", Keys: k}}
+	failed, release := sys.Shortcuts(ss, func(w string) { got <- w })
+	if len(failed) > 0 {
+		t.Fatal(failed)
+	}
+	if again, stop := sys.Shortcuts(ss, func(string) {}); again["mute"] == nil {
+		t.Error("the same shortcut twice")
+	} else {
+		stop()
+	}
+	d.Hold(k.Mods)
+	d.Key(k.Code, true)
+	d.Key(k.Code, false)
+	d.Hold(0)
+	select {
+	case w := <-got:
+		if w != "mute" {
+			t.Error(w)
+		}
+	case <-time.After(3 * time.Second):
+		t.Error("nobody noticed")
+	}
+	release()
+	if failed, release := sys.Shortcuts(ss, func(string) {}); len(failed) > 0 {
+		t.Error("not given back:", failed)
+	} else {
+		release()
+	}
+}
+
 // TestIdle: working beside the user depends on knowing when they last did something.
 func TestIdle(t *testing.T) {
 	sys, err := Open()

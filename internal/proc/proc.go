@@ -29,6 +29,7 @@ const (
 	Stop = "stop"
 	Mute = "mute"
 	Type = "type"
+	Halt = "halt" // ends the work, but not swoop
 )
 
 // Tell sends a word to the running swoop.

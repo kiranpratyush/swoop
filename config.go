@@ -47,6 +47,12 @@ record = false
 # Leaves out tools you do not want: any of studio, draw, code and browser.
 # without = draw, studio
 
+# Shortcuts that work anywhere while swoop runs: open the line to type in, microphone off
+# and on, and end what it is doing. off for none.
+key-type = ctrl+alt+enter
+key-mute = ctrl+alt+m
+key-stop = ctrl+alt+backspace
+
 # DeepSeek, for any of these, needs DEEPSEEK_API_KEY in the environment. Your screen
 # is then sent to DeepSeek.
 # planner = deepseek/deepseek-flash

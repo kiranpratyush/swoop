@@ -81,3 +81,15 @@ const (
 	Right  = 0x111
 	Middle = 0x112
 )
+
+// Label writes a combination the way it is printed on keys: "ctrl+alt+enter" becomes
+// "Ctrl+Alt+Enter".
+func Label(s string) string {
+	parts := strings.Split(s, "+")
+	for i, p := range parts {
+		if p != "" {
+			parts[i] = strings.ToUpper(p[:1]) + strings.ToLower(p[1:])
+		}
+	}
+	return strings.Join(parts, "+")
+}

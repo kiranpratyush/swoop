@@ -28,6 +28,7 @@ import (
 	"swoop/internal/desktop"
 	"swoop/internal/dirs"
 	"swoop/internal/grammar"
+	"swoop/internal/keys"
 	"swoop/internal/loop"
 	"swoop/internal/model"
 	"swoop/internal/platform"
@@ -48,9 +49,10 @@ const usage = `swoop: a low-latency computer-use agent
   swoop [flags] "task"     run one task and exit
   swoop setup              find your agents, fetch the speech models, set up VS Code
                            and the microphone (swoop setup voice or vscode for one part)
-  swoop stop               halt a running swoop (bind this to a key)
-  swoop mute               turn its microphone off or on (bind this too)
-  swoop type               open the line to type in, on the panel (and this)
+  swoop type               open the line to type in, on the panel
+  swoop mute               turn its microphone off or on
+  swoop halt               end what a running swoop is doing
+  swoop stop               the same, and end swoop itself if it does nothing
   swoop mics [NAME]        show microphones and levels, or choose one
   swoop usage              what your requests cost, and how much of your plan is used
   swoop voice              list the recordings made with -record, and where they are
@@ -92,6 +94,11 @@ func run() error {
 	pause := flag.Duration("pause", 400*time.Millisecond, "silence that ends a command")
 	patience := flag.Duration("patience", 800*time.Millisecond, "silence that ends any other sentence; more if you are cut off while thinking, less for quicker answers")
 	without := flag.String("without", "", "plugins to leave out, such as draw,studio; have studio, draw, code and browser")
+	shortcuts := map[string]*string{
+		proc.Type: flag.String("key-type", "ctrl+alt+enter", "shortcut that opens the line to type in, from anywhere; off for none"),
+		proc.Mute: flag.String("key-mute", "ctrl+alt+m", "shortcut that turns the microphone off and on; off for none"),
+		proc.Halt: flag.String("key-stop", "ctrl+alt+backspace", "shortcut that ends what swoop is doing; off for none"),
+	}
 	output := flag.String("output", "", "output to control, e.g. DP-3; default is the focused one")
 	size := flag.Int("size", 1280, "long edge of screenshots in pixels")
 	quality := flag.Int("quality", 75, "JPEG quality")
@@ -120,6 +127,8 @@ func run() error {
 		return proc.Tell(proc.Mute)
 	case "type":
 		return proc.Tell(proc.Type)
+	case "halt":
+		return proc.Tell(proc.Halt)
 	case "mics":
 		return mics(flag.Arg(1))
 	case "voice":
@@ -229,7 +238,15 @@ func run() error {
 				s.in <- typed(line)
 			})
 			desk.Wait = s.ui.Typed
+			s.ui.Stoppable(func() { s.told(proc.Halt) })
 		}
+	}
+	if task == "" {
+		release, err := s.bind(sys, shortcuts)
+		if err != nil {
+			return err
+		}
+		defer release()
 	}
 	go func() {
 		if !uses(web.Name()) {
@@ -256,9 +273,15 @@ func run() error {
 	}
 	if useVoice {
 		if err := s.listen(*source, *pause, *patience, *mute, *speak); err != nil {
-			return fmt.Errorf("%w (or use -voice=false)", err)
+			if s.ui == nil {
+				return fmt.Errorf("%w (or use -voice=false)", err)
+			}
+			s.lis, s.deaf = nil, true // there is still the keyboard
+			fmt.Fprintf(os.Stderr, "No voice: %v. Type instead.\n", err)
+			s.ui.Deaf("I cannot hear you: " + err.Error() + ". Type instead.")
+		} else {
+			fmt.Fprintln(os.Stderr, "Listening. Speak or type; say \"stop\" to halt.")
 		}
-		fmt.Fprintln(os.Stderr, "Listening. Speak or type; say \"stop\" to halt.")
 	}
 	go readLines(os.Stdin, s.in)
 	return s.loop()
@@ -369,6 +392,7 @@ type session struct {
 	ui      *ui.UI         // nil with -panel=false
 	second  voice.Second   // nil if it is not installed
 	lis     *voice.Listener
+	deaf    bool // was to listen, but cannot
 
 	clips     *clips      // nil unless -record
 	last      *repeatable // may be nil
@@ -464,14 +488,54 @@ func (s *session) listen(source string, pause, patience time.Duration, muted, sp
 			}
 		})
 		fmt.Fprintln(os.Stderr, "\r\033[Kmicrophone closed", errText(err))
+		s.ui.Deaf("The microphone is gone. Type instead, or start swoop again.")
 	}()
 	return nil
+}
+
+// bind makes the shortcuts work, and has the panel show those that do.
+func (s *session) bind(sys platform.Platform, wanted map[string]*string) (release func(), err error) {
+	var ss []platform.Shortcut
+	for _, word := range []string{proc.Type, proc.Mute, proc.Halt} {
+		if k := *wanted[word]; k != "" && k != "off" {
+			c, err := keys.ParseCombo(k)
+			if err != nil {
+				return nil, fmt.Errorf("the shortcut for %s: %w", word, err)
+			}
+			if c.Mods&(keys.Ctrl|keys.Alt|keys.Super) == 0 {
+				return nil, fmt.Errorf("the shortcut for %s, %s, needs ctrl, alt or super, or it could not be typed any more", word, k)
+			}
+			ss = append(ss, platform.Shortcut{Word: word, Keys: c})
+		}
+	}
+	failed, release := sys.Shortcuts(ss, s.told)
+	works := map[string]string{}
+	for _, x := range ss {
+		label := keys.Label(*wanted[x.Word])
+		switch err := failed[x.Word]; {
+		case err == nil:
+			works[x.Word] = label
+		case errors.Is(err, platform.ErrUnsupported):
+			fmt.Fprintf(os.Stderr, "%s: swoop cannot set shortcuts on this desktop. Have yours run: swoop %s\n", label, x.Word)
+		default:
+			fmt.Fprintf(os.Stderr, "%s, to %s: %v. Choose another in the settings (swoop config).\n", label, x.Word, err)
+		}
+	}
+	s.ui.Shortcuts(works[proc.Type], works[proc.Mute], works[proc.Halt])
+	return release, nil
 }
 
 // told acts on "swoop stop", "swoop mute" and the like. It must not block.
 func (s *session) told(word string) {
 	if word == proc.Type {
 		s.ui.Type()
+		return
+	}
+	if word == proc.Halt {
+		select {
+		case s.in <- event{stop: true}: // nothing happens if there is no work
+		default:
+		}
 		return
 	}
 	c := s.stop
@@ -502,6 +566,9 @@ func (s *session) loop() error {
 			return nil
 		case e := <-s.in:
 			if e.eof && s.lis == nil {
+				if s.deaf { // started without a terminal, but there is the panel
+					continue
+				}
 				return nil
 			}
 			if e.text == "" {

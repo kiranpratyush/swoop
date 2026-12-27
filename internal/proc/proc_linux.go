@@ -28,7 +28,10 @@ func kill(c *exec.Cmd) {
 func pidFile() string { return filepath.Join(dirs.Private(), "swoop.pid") }
 
 // signals that carry the words; an interrupt from the terminal means stop as well.
-var signals = map[string]syscall.Signal{Stop: syscall.SIGINT, Mute: syscall.SIGUSR1, Type: syscall.SIGUSR2}
+var signals = map[string]syscall.Signal{Stop: syscall.SIGINT, Mute: syscall.SIGUSR1, Type: syscall.SIGUSR2, Halt: halt}
+
+// halt is the first real-time signal that neither C nor Go keeps for itself.
+const halt = syscall.Signal(40)
 
 func tell(word string) error {
 	b, err := os.ReadFile(pidFile())
@@ -52,7 +55,7 @@ func listen(heard func(string)) (func(), error) {
 		return nil, err
 	}
 	c := make(chan os.Signal, 4)
-	signal.Notify(c, syscall.SIGINT, syscall.SIGTERM, syscall.SIGUSR1, syscall.SIGUSR2)
+	signal.Notify(c, syscall.SIGINT, syscall.SIGTERM, syscall.SIGUSR1, syscall.SIGUSR2, halt)
 	go func() {
 		for s := range c {
 			switch s {
@@ -60,6 +63,8 @@ func listen(heard func(string)) (func(), error) {
 				heard(Mute)
 			case syscall.SIGUSR2:
 				heard(Type)
+			case halt:
+				heard(Halt)
 			default:
 				heard(Stop)
 			}

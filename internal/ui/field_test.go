@@ -101,6 +101,42 @@ func TestTyping(t *testing.T) {
 	}
 }
 
+// Each button is there only when it does something.
+func TestButtons(t *testing.T) {
+	p := newPainter(Look{})
+	for _, c := range []struct {
+		name string
+		s    state
+		want [Buttons]bool
+	}{
+		{"nothing to press", state{}, [Buttons]bool{}},
+		{"listening", state{mic: true, keys: true, stops: true}, [Buttons]bool{Mic: true, Keys: true}},
+		{"working", state{mic: true, keys: true, stops: true, mode: Working}, [Buttons]bool{Mic: true, Keys: true, Halt: true}},
+		{"no microphone", state{keys: true, stops: true, deaf: true}, [Buttons]bool{Keys: true}},
+	} {
+		var got [Buttons]bool
+		for b, x := range p.buttons(c.s) {
+			got[b] = x.img != nil
+		}
+		if got != c.want {
+			t.Errorf("%s: %v, not %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestClicked(t *testing.T) {
+	u := New(&fakeScreen{}, "")
+	defer u.Close()
+	var got []string
+	u.Mutable(func() { got = append(got, "mute") })
+	u.Stoppable(func() { got = append(got, "stop") })
+	u.clicked(Halt)
+	u.clicked(Mic)
+	if s := strings.Join(got, " "); s != "stop mute" {
+		t.Error(s)
+	}
+}
+
 func TestDrawable(t *testing.T) {
 	p := newPainter(Look{})
 	if s := p.drawable("✓ Größe 5 €, 日本 ❤️"); s != " Größe 5 €, 日本 " {

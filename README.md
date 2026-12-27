@@ -38,11 +38,15 @@ Run the same line again to update, and `swoop setup` to go through setup again.
 
 ### Keys
 
-Worth binding in Hyprland, for example in `~/.config/hypr/hyprland.conf`:
+These work anywhere while swoop runs, in Hyprland and on Windows:
 
-    bind = SUPER, F9,  exec, swoop stop
-    bind = SUPER, F10, exec, swoop mute
-    bind = SUPER, F11, exec, swoop type
+| | |
+| --- | --- |
+| `Ctrl+Alt+Enter` | type to swoop instead of speaking; Enter sends, Esc closes |
+| `Ctrl+Alt+M` | microphone off and on |
+| `Ctrl+Alt+Backspace` | stop what it is doing |
+
+The panel has buttons for the same. To change a shortcut, set `key-type`, `key-mute` or `key-stop` in the settings (`swoop config`), or `off` for none. One that another program already uses is left alone, and swoop says so. On other desktops, bind `swoop type`, `swoop mute` and `swoop halt` yourself.
 
 ### Web pages
 
@@ -54,9 +58,10 @@ Switch on remote debugging once at `brave://inspect/#remote-debugging` (or `chro
 | --- | --- |
 | `swoop` | listen, act, and answer in a panel at the side |
 | `swoop "TASK"` | do one thing and exit |
-| `swoop type` | type to it in the panel; the keyboard button there does the same |
+| `swoop type` | type to it in the panel; the Type button there does the same |
 | `swoop mute` | microphone off and on; the microphone button does the same |
-| `swoop stop` | halt; so do "stop", moving the mouse and Ctrl+C |
+| `swoop halt` | end what it is doing; so do "stop", moving the mouse and the Stop button |
+| `swoop stop` | the same, and end swoop itself if it is doing nothing; so does Ctrl+C |
 | `swoop mics [NAME]` | show microphones and levels, or choose one |
 | `swoop usage` | what your requests cost |
 | `swoop setup` | go through setup again |

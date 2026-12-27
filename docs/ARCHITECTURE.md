@@ -610,6 +610,7 @@ Everything that differs between operating systems is behind one interface, [`Pla
 | Move the mouse, press keys | virtual pointer and virtual keyboard protocols | `SendInput` |
 | List and move windows | ask Hyprland through its socket | window functions of the system (`user32`) |
 | Draw the panel | a layer above all windows | a see-through window that stays on top |
+| Shortcuts that work anywhere | ask Hyprland to run `swoop type` and the like | `RegisterHotKey` |
 
 **Wayland** is the language in which Linux programs talk to the desktop. swoop speaks it directly, in [350 lines of Go](../internal/platform/linux/wl/wl.go). The connection stays open, so a screenshot does not need to start another program each time.
 
