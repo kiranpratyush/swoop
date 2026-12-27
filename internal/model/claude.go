@@ -21,10 +21,9 @@ import (
 	"swoop/internal/tool"
 )
 
-// CLI works in an Env through a CLI that the user is signed in to: Claude Code's, or
-// GitHub Copilot's. One
-// process stays alive for the whole session, with its own tools switched off: the only
-// thing it can do is call "act" on a token-protected MCP server inside this process.
+// CLI works in an Env through a CLI that the user is signed in to: Claude Code, GitHub
+// Copilot or Google's agy. One process stays alive for the whole session, with its own
+// tools switched off or refused: the only thing it can do is call "act" on a token-protected MCP server inside this process.
 type CLI struct {
 	cfg   Config
 	env   tool.Env
@@ -124,7 +123,8 @@ func (c *CLI) Warm(context.Context) error {
 	if c.proc != nil {
 		return nil
 	}
-	p, err := startCLI(c.dir, c.cfg.Model, c.cfg.Effort, c.cfg.prompt(c.env)+cliHint, &actor{c.url, c.token})
+	schema, _ := json.Marshal(actTool(toolsOf(c.env)))
+	p, err := startCLI(c.dir, c.cfg.Model, c.cfg.Effort, c.cfg.prompt(c.env)+cliHint, &actor{c.url, c.token, schema})
 	if err != nil {
 		return err
 	}

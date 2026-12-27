@@ -6,24 +6,17 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
 	"swoop/internal/proc"
 )
-
-// cliProc is one warm Claude Code process that takes and returns JSON lines.
-type cliProc struct {
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	events chan cliEvent
-}
 
 // process is a CLI that is kept warm and takes one message after another.
 type process interface {
@@ -34,20 +27,91 @@ type process interface {
 }
 
 // actor is where a CLI finds its one tool; nil for one that only thinks.
-type actor struct{ url, token string }
+type actor struct {
+	url, token string
+	schema     []byte // of the tool, for a CLI that does not show it to the model
+}
+
+// program is a CLI that swoop can run models through, on the user's own subscription.
+type program struct {
+	command, get string // what it is called, and how to come by it
+	runs         func(model string) bool
+	start        func(dir, model, effort, prompt string, act *actor) (process, error)
+}
+
+// programs are asked in this order; Claude Code takes what is left.
+var programs = []program{
+	{"copilot", "npm install -g @github/copilot, then copilot login", isCopilot, startCopilot},
+	{"agy", "https://antigravity.google", isGemini, startAgy},
+	{"claude", "https://claude.com/claude-code", func(string) bool { return true }, startClaude},
+}
+
+func programFor(model string) program {
+	return programs[slices.IndexFunc(programs, func(p program) bool { return p.runs(model) })]
+}
+
+// Program names the CLI that runs a model. If only is set there is no other way to it;
+// Claude's models can also be had from the API.
+func Program(model string) (command string, only bool) {
+	p := programFor(model)
+	return p.command, p.command != "claude"
+}
 
 // startCLI starts the CLI that a model needs.
 func startCLI(dir, model, effort, prompt string, act *actor) (process, error) {
-	if name, ok := Copilot(model); ok {
-		return startCopilot(dir, name, effort, prompt, act)
+	p := programFor(model)
+	if _, err := exec.LookPath(p.command); err != nil {
+		return nil, fmt.Errorf("model %q needs the %s CLI, which is not installed: %s", model, p.command, p.get)
 	}
-	return startClaude(dir, model, effort, prompt, act)
+	return p.start(dir, model, effort, prompt, act)
 }
 
-func startClaude(dir, model, effort, prompt string, act *actor) (process, error) {
-	if _, err := exec.LookPath("claude"); err != nil {
-		return nil, errors.New("the claude CLI is not installed")
+// child is what all of them have in common: a process that is kept running, spoken to in
+// JSON lines, and followed through events in the form that Claude Code gives them.
+type child struct {
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	errs   *tail
+	events chan cliEvent
+}
+
+// launch starts cmd in dir and gives what it writes.
+func launch(cmd *exec.Cmd, dir, model string) (c child, out io.Reader, err error) {
+	cmd.Dir = dir
+	c = child{cmd: cmd, errs: &tail{}, events: make(chan cliEvent, 1024)}
+	cmd.Stderr = c.errs
+	if c.stdin, err = cmd.StdinPipe(); err != nil {
+		return c, nil, err
 	}
+	if out, err = cmd.StdoutPipe(); err != nil {
+		return c, nil, err
+	}
+	if err := proc.Tether(cmd); err != nil {
+		return c, nil, err
+	}
+	if path := os.Getenv("SWOOP_DEBUG"); path != "" { // the CLI's raw output, for bug hunting
+		if f, err := os.OpenFile(path+"."+strings.ReplaceAll(model, "/", "-"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+			out = io.TeeReader(out, f)
+		}
+	}
+	return c, out, nil
+}
+
+func (c *child) stream() <-chan cliEvent { return c.events }
+
+func (c *child) kill() {
+	proc.Kill(c.cmd)
+	go func() { // the reader must not be left blocked on a full channel
+		for range c.events {
+		}
+	}()
+	c.cmd.Wait()
+}
+
+// cliProc is one warm Claude Code process.
+type cliProc struct{ child }
+
+func startClaude(dir, model, effort, prompt string, act *actor) (process, error) {
 	var extra []string
 	if act != nil {
 		// The token goes in a private file: command lines are visible to every process.
@@ -72,40 +136,13 @@ func startClaude(dir, model, effort, prompt string, act *actor) (process, error)
 		args = append(args, "--effort", "low")
 	}
 	cmd := exec.Command("claude", args...)
-	cmd.Dir, cmd.Env = dir, env
-	in, err := cmd.StdinPipe()
+	cmd.Env = env
+	c, out, err := launch(cmd, dir, model)
 	if err != nil {
 		return nil, err
 	}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	errs := &tail{}
-	cmd.Stderr = errs
-	if err := proc.Tether(cmd); err != nil {
-		return nil, err
-	}
-	p := &cliProc{cmd: cmd, stdin: in, events: make(chan cliEvent, 1024)}
-	var raw io.Reader = out
-	if path := os.Getenv("SWOOP_DEBUG"); path != "" { // the CLI's raw output, for bug hunting
-		if f, err := os.OpenFile(path+"."+model, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
-			raw = io.TeeReader(out, f)
-		}
-	}
-	go read(raw, errs, p.events, model)
-	return p, nil
-}
-
-func (p *cliProc) stream() <-chan cliEvent { return p.events }
-
-func (p *cliProc) kill() {
-	proc.Kill(p.cmd)
-	go func() { // the reader must not be left blocked on a full channel
-		for range p.events {
-		}
-	}()
-	p.cmd.Wait()
+	go read(out, c.errs, c.events, model)
+	return &cliProc{c}, nil
 }
 
 func (p *cliProc) send(v any) error {

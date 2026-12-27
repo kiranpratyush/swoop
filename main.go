@@ -135,7 +135,7 @@ func run() error {
 		return openClips().report(os.Stdout)
 	case "usage":
 		err := usageReport(os.Stdout, openHistory().recent(1<<30), time.Now())
-		if strings.Contains(*brain+*triage+*expert, "gemini-") {
+		if slices.ContainsFunc([]string{*executor, *brain, *triage, *expert}, func(m string) bool { c, _ := model.Program(m); return c == "agy" }) {
 			fmt.Println("\nLeft of the plan that agy uses:")
 			c := exec.Command("agy", "usage")
 			c.Stdout, c.Stderr = os.Stdout, os.Stderr
@@ -310,17 +310,14 @@ func open(via string, cfg model.Config, desk *desktop.Desktop, brain, triage, ex
 	if via != "claude" && via != "api" {
 		return nil, "", fmt.Errorf("unknown -via %q", via)
 	}
-	seer := cfg.Model // looks at the screen for minds that cannot
-	if strings.HasPrefix(cfg.Model, "gemini-") {
-		return nil, "", errors.New("Gemini models can plan but not act: agy takes no screenshots")
-	}
+	command, only := model.Program(cfg.Model)
 	hands := func() (loop.Hands, error) {
 		name, client, elsewhere, err := model.Elsewhere(cfg.Model)
 		if err != nil {
 			return nil, err
 		}
 		if !elsewhere {
-			if _, copilot := model.Copilot(cfg.Model); copilot || via == "claude" {
+			if only || via == "claude" {
 				return model.NewCLI(cfg, desk)
 			}
 			client = anthropic.NewClient()
@@ -328,35 +325,29 @@ func open(via string, cfg model.Config, desk *desktop.Desktop, brain, triage, ex
 		cfg.Model = name
 		return model.New(cfg, client, desk), nil
 	}
-	var mind func(model, prompt string) (loop.Mind, error)
-	mind = func(which, prompt string) (loop.Mind, error) {
-		if strings.HasPrefix(which, "gemini-") {
-			m, err := model.NewAgyMind(which, prompt)
-			if err != nil {
-				return nil, err
-			}
-			return model.WithEyes(m, func(p string) (loop.Mind, error) { return mind(seer, p) })
-		}
+	mind := func(which, prompt string) (loop.Mind, error) {
 		name, client, elsewhere, err := model.Elsewhere(which)
 		if err != nil {
 			return nil, err
 		}
 		if !elsewhere {
-			if _, copilot := model.Copilot(which); copilot || via == "claude" {
+			if _, only := model.Program(which); only || via == "claude" {
 				return model.NewCLIMind(name, "", prompt)
 			}
 			client = anthropic.NewClient()
 		}
 		return model.NewAPIMind(name, "", prompt, client), nil
 	}
-	name := map[string]string{"claude": "the claude CLI", "api": "the API"}[via]
+	name := "the " + command + " CLI"
+	if !only && via == "api" {
+		name = "the API"
+	}
 	b, err := hands()
 	if err != nil {
 		return nil, "", err
 	}
-	b = loop.Steady{Hands: b}
 	if !think {
-		return b, name, nil
+		return loop.Steady{Hands: b}, name, nil
 	}
 	m, err := mind(brain, prompt)
 	if err != nil {

@@ -47,7 +47,8 @@ type Agent struct {
 	client anthropic.Client
 	env    tool.Env
 	msgs   []anthropic.MessageParam
-	size   int64 // tokens in them
+	size   int64    // tokens in them
+	recent []string // the last requests and replies
 }
 
 func New(cfg Config, client anthropic.Client, env tool.Env) *Agent {
@@ -115,16 +116,24 @@ func (a *Agent) once(ctx context.Context, task string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	texts, jpeg := message("", task, obs)
+	before := ""
+	limit := tooLong
+	if a.cfg.Context > 0 {
+		limit = int(a.cfg.Context)
+	}
+	if a.size > int64(limit) {
+		a.msgs, a.size = nil, 0
+		if !strings.HasPrefix(task, loop.Resumed) && len(a.recent) > 0 {
+			before = "Finished requests and your replies, only for when the new one refers to them:\n" + strings.Join(a.recent, "\n")
+		}
+	}
+	texts, jpeg := message(before, task, obs)
 	var content []anthropic.ContentBlockParamUnion
 	if jpeg != nil {
 		content = append(content, anthropic.NewImageBlockBase64("image/jpeg", base64.StdEncoding.EncodeToString(jpeg)))
 	}
 	for _, t := range texts {
 		content = append(content, anthropic.NewTextBlock(t))
-	}
-	if a.size > tooLong && strings.HasPrefix(task, loop.Resumed) {
-		a.msgs = nil
 	}
 	a.msgs = append(a.msgs, anthropic.NewUserMessage(content...))
 
@@ -139,7 +148,9 @@ func (a *Agent) once(ctx context.Context, task string) (string, error) {
 		a.msgs = append(a.msgs, msg.ToParam())
 		if len(results) == 0 {
 			a.cfg.report(turn)
-			return text(msg), nil
+			reply := text(msg)
+			a.remember(task, reply)
+			return reply, nil
 		}
 		obs, err := a.env.Observe(ctx, true, len(results) == 1 && msg.Content[len(msg.Content)-1].Name == "screenshot")
 		if err != nil {
@@ -156,10 +167,16 @@ func (a *Agent) once(ctx context.Context, task string) (string, error) {
 		a.cfg.report(turn)
 		if reply, ok := turn.run.over(obs); ok {
 			a.msgs = append(a.msgs, anthropic.NewAssistantMessage(anthropic.NewTextBlock(reply)))
+			a.remember(task, reply)
 			return reply, nil
 		}
 	}
 	return "", fmt.Errorf("stopped after %d turns; say \"continue\" to keep going (%w)", a.cfg.MaxTurns, loop.ErrTurns)
+}
+
+func (a *Agent) remember(task, reply string) {
+	a.recent = append(a.recent, "User: "+clip(task, 500)+"\nYou: "+clip(reply, 400))
+	a.recent = a.recent[max(0, len(a.recent)-12):]
 }
 
 // native are the tools that Anthropic's own computer toolset stands for.

@@ -27,8 +27,8 @@ executor = claude-haiku-5-5
 # claude-haiku-5-5 is far cheaper but misses more; off is cheapest.
 planner = claude-sonnet-5-6
 
-# gemini-helium-low goes through Google's agy CLI and its plan. It cannot see, so the
-# executor writes down for it what is on the screen.
+# Any of these can also be copilot or copilot/MODEL, through GitHub's Copilot CLI, or a
+# Gemini model such as gemini-4-neon-low, through Google's agy CLI.
 
 # Decides whether the planner is needed at all. off: always ask the planner.
 triage = claude-haiku-5-5

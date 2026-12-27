@@ -1,6 +1,6 @@
 # swoop
 
-Talk to your computer and it does the work: it clicks, types, fills in forms, codes and answers. Talk again to change its mind, or say "stop". A small, fast, voice-first computer-use agent for **Linux** (Hyprland) and **Windows**, in one Go binary, on the Claude or Copilot subscription you already have, with Gemini to plan through your Google plan if you like. Inspired by OpenAI's Skydive, and not affiliated with OpenAI, Anthropic or GitHub.
+Talk to your computer and it does the work: it clicks, types, fills in forms, codes and answers. Talk again to change its mind, or say "stop". A small, fast, voice-first computer-use agent for **Linux** (Hyprland) and **Windows**, in one Go binary, on the Claude, Copilot or Google plan you already have. Inspired by OpenAI's Skydive, and not affiliated with OpenAI, Anthropic or GitHub.
 
 > [!WARNING]
 > **Not production ready.** This is an experiment. It moves your real mouse and types on your real keyboard, with everything you are signed in to, and it makes mistakes. Watch it while it works, and do not leave it alone with anything you cannot undo. See [Safety and privacy](#safety-and-privacy) and [the trade-offs](TRADEOFFS.md).
@@ -20,7 +20,7 @@ This is the whole demo, without sound. [With sound](https://github.com/kiranprat
 
 ## Install
 
-First, an agent for swoop to run on, signed in: [Claude Code](https://claude.com/claude-code) or [GitHub Copilot CLI](https://github.com/github/copilot-cli). With Google's `agy` as well, Gemini can do the planning. Setup finds what you have. You also need about 2.5 GB of disk, and 2 GB of free memory while it runs.
+First, an agent for swoop to run on, signed in: [Claude Code](https://claude.com/claude-code), [GitHub Copilot CLI](https://github.com/github/copilot-cli) or Google's `agy`. Any of them can do all the work, or one can act while another plans. Setup finds what you have. You also need about 2.5 GB of disk, and 2 GB of free memory while it runs.
 
 **Linux** (Hyprland, at its best on [Omarchy](https://omarchy.org))
 
@@ -149,7 +149,7 @@ Each can come from a different provider:
 | --- | --- | --- |
 | Claude Code | `claude-haiku-5-5`, `claude-sonnet-5-6`, … | the `claude` CLI, signed in |
 | GitHub Copilot | `copilot` or `copilot/MODEL` | the `copilot` CLI, signed in |
-| Google agy | `gemini-helium-low` as `planner` | the `agy` CLI, signed in |
+| Google agy | `gemini-4-neon-low`, `gemini-helium-low`, … (`agy models` lists them) | the `agy` CLI, signed in |
 | Claude API | `via = api` | `ANTHROPIC_API_KEY` |
 | DeepSeek | `deepseek/deepseek-flash` | `DEEPSEEK_API_KEY` |
 | OpenRouter | `openrouter/MODEL` | `OPENROUTER_API_KEY` |
@@ -161,7 +161,7 @@ For example, Haiku acting on your Claude plan with Gemini planning on your Googl
 
 What is on your screen goes to the providers you choose. Every other flag works in the settings file too, and flags on the command line win.
 
-`swoop usage` shows what your requests cost at list prices and how much of your Claude plan is used, and of `agy`'s if that is the planner.
+`swoop usage` shows what your requests cost at list prices and how much of your Claude plan is used, and of `agy`'s if you use it.
 
 To compare models: `SWOOP_LIVE=1 SWOOP_MINDS="claude-haiku-5-5 claude-sonnet-5-6" go test ./internal/model -run 'LiveMinds|LiveAim|LiveChoose' -v`. `opencode/MODEL` goes through the OpenCode CLI, `gemini…` through agy, and `jev` (LiveChoose only) needs `TYPESAFE_API_KEY`.
 

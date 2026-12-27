@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
@@ -93,15 +94,13 @@ var decisions = []struct{ ask, view, kinds, must string }{
 }
 
 func mindOf(t *testing.T, model, prompt string) loop.Mind {
-	switch {
-	case strings.HasPrefix(model, "opencode/"):
+	if strings.HasPrefix(model, "opencode/") {
 		return newOpenMind(t, model, prompt)
-	case strings.HasPrefix(model, "gemini"):
-		m, err := NewAgyMind(model, prompt)
-		if err != nil {
+	}
+	if command, _ := Program(model); command != "claude" {
+		if _, err := exec.LookPath(command); err != nil {
 			t.Skip(err)
 		}
-		return m
 	}
 	m, err := NewCLIMind(model, "", prompt)
 	if err != nil {

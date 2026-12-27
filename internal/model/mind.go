@@ -17,6 +17,7 @@ import (
 	"swoop/internal/loop"
 )
 
+// cliMind thinks through any of the CLIs, none of which gets a tool.
 type cliMind struct {
 	model, effort, prompt, dir string
 	turn                       chan struct{} // held while a question is being answered
@@ -61,7 +62,7 @@ func (m *cliMind) drop(p process) {
 	m.mu.Lock()
 	mine := m.proc == p
 	if mine {
-		m.proc = nil
+		m.proc, m.size, m.carry = nil, 0, true
 	}
 	m.mu.Unlock()
 	if mine {
@@ -124,7 +125,10 @@ func (m *cliMind) Ask(ctx context.Context, question string, jpeg []byte) (string
 				got <- answer{err: e.err}
 				return
 			case e.Type == "result" && e.IsError:
-				got <- answer{err: fmt.Errorf("claude: %s", clip(e.Result+e.Subtype, 200))}
+				got <- answer{err: fmt.Errorf("the planner failed: %s", clip(e.Result+e.Subtype, 200))}
+				return
+			case e.Type == "result" && strings.TrimSpace(e.Result) == "":
+				got <- answer{err: errors.New("the planner gave no answer")}
 				return
 			case e.Type == "result":
 				m.cost.Store(int64(e.Cost * 1e6))
@@ -175,6 +179,9 @@ type apiMind struct {
 	client                anthropic.Client
 	mu                    sync.Mutex
 	msgs                  []anthropic.MessageParam
+	size                  int64
+	recent                []string
+	carry                 bool
 }
 
 func NewAPIMind(model, effort, prompt string, client anthropic.Client) loop.Mind {
@@ -187,9 +194,23 @@ func NewAPIMind(model, effort, prompt string, client anthropic.Client) loop.Mind
 func (m *apiMind) Close()                     {}
 func (m *apiMind) Warm(context.Context) error { return nil } // shares the executor's connection
 
+// Rest replaces a conversation that has grown long, between requests.
+func (m *apiMind) Rest() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.size > tooLong {
+		m.msgs, m.size, m.carry = nil, 0, true
+	}
+}
+
 func (m *apiMind) Ask(ctx context.Context, question string, jpeg []byte) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	asked := clip(firstLine(question), 300)
+	if m.carry && len(m.recent) > 0 {
+		question = "(Earlier, for reference:\n" + strings.Join(m.recent, "\n") + ")\n\n" + question
+	}
+	m.carry = false
 	blocks := []anthropic.ContentBlockParamUnion{anthropic.NewTextBlock(question)}
 	if jpeg != nil {
 		blocks = append(blocks, anthropic.NewImageBlockBase64("image/jpeg", base64.StdEncoding.EncodeToString(jpeg)))
@@ -201,9 +222,9 @@ func (m *apiMind) Ask(ctx context.Context, question string, jpeg []byte) (string
 		Messages:     append(m.msgs[:len(m.msgs):len(m.msgs)], ask),
 		CacheControl: anthropic.NewCacheControlEphemeralParam(),
 	}
-	if !isClaude(m.model) {
+	if !isClaude(m.model) || strings.Contains(m.model, "haiku") {
 		p.Thinking = anthropic.ThinkingConfigParamUnion{OfDisabled: &anthropic.ThinkingConfigDisabledParam{}}
-	} else if !strings.Contains(m.model, "haiku") {
+	} else {
 		p.OutputConfig = anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffort(m.effort)}
 	}
 	stream := m.client.Messages.NewStreaming(ctx, p)
@@ -221,6 +242,10 @@ func (m *apiMind) Ask(ctx context.Context, question string, jpeg []byte) (string
 	if msg.StopReason == anthropic.StopReasonRefusal || text(msg) == "" {
 		return "", errors.New("the planner gave no answer")
 	}
+	reply := strings.TrimSpace(text(msg))
 	m.msgs = append(p.Messages, msg.ToParam())
-	return strings.TrimSpace(text(msg)), nil
+	m.size = msg.Usage.InputTokens + msg.Usage.CacheCreationInputTokens + msg.Usage.CacheReadInputTokens
+	m.recent = append(m.recent, asked+" -> "+clip(reply, 300))
+	m.recent = m.recent[max(0, len(m.recent)-8):]
+	return reply, nil
 }

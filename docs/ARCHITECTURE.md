@@ -216,7 +216,7 @@ You can read on without this, but it is more fun with the program at hand.
 
 - [Go](https://go.dev/dl/) 1.27 or newer.
 - A C compiler. The speech recognition library is written in C++, and Go needs a compiler to join it on.
-- Claude Code, signed in (`claude`). GitHub Copilot CLI works too.
+- Claude Code, signed in (`claude`). GitHub Copilot CLI and Google's `agy` work too.
 - On Linux: the Hyprland desktop. On Windows: Windows 10 (2004) or newer.
 
 **Linux**
@@ -453,15 +453,16 @@ With each look, the model also gets a list of open windows, the volume, what is 
 
 ## 9. Models: talking to the brain
 
-### Three ways to reach a model
+### Four ways to reach a model
 
 | Way | File | When |
 | --- | --- | --- |
 | The **Claude Code** program | [`claude.go`](../internal/model/claude.go), [`cli.go`](../internal/model/cli.go) | You have a Claude subscription. The default |
 | The **Copilot** program | [`copilot.go`](../internal/model/copilot.go) | You have a GitHub Copilot subscription |
+| The **agy** program | [`agy.go`](../internal/model/agy.go) | You have a Google plan, for Gemini |
 | The **API**, straight over the internet | [`api.go`](../internal/model/api.go) | You pay per use, with a key |
 
-Gemini, through Google's `agy` program ([`agy.go`](../internal/model/agy.go)), can think along, but cannot act.
+Copilot and `agy` speak the same language, the *Agent Client Protocol*, so [`acp.go`](../internal/model/acp.go) does the talking for both, and their own files hold only what differs. All programs are listed in one table in `cli.go`; the rest of swoop does not know which one it uses.
 
 ### Using Claude Code as an engine
 
