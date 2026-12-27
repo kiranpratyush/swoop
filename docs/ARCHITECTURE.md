@@ -634,7 +634,7 @@ Such a job ends when it is finished, when you say "stop", after two hours, or wh
 
 ### Checking its own work
 
-If you say something long, with several parts, small models like to forget one. [`Steady`](../internal/loop/long.go) helps: if a request has 25 words or more, the hands are asked once more at the end to compare, part by part, what you wanted with what they did. This is only used when there is no planner. Where there is one, it does the checking, and two checks would cost twice.
+If you say something long, with several parts, small models like to forget one. [`Steady`](../internal/loop/long.go) helps: if a request has 25 words or more, the hands are asked once more at the end to compare, part by part, what you wanted with what they did. They are told not to open anything again only to make sure: without that, a request that was carried out in one turn was followed by six more of looking. This is only used when there is no planner. Where there is one, it does the checking, and two checks would cost twice.
 
 ### Layers like an onion
 
@@ -912,6 +912,10 @@ They run in small programs and on a little web site inside the test, which takes
 | `SWOOP_MODEL` | the model that acts |
 | `SWOOP_PLANNER` | the planner; none if you leave it out |
 | `SWOOP_BENCH` | a file that gets one line per run: right or not, seconds, turns and actions |
+
+Where there is no headless desktop, or to try an idea quickly, the trials in [`internal/sim`](../internal/sim) need no screen at all. They count turns and check the result, on an office and a window made of text:
+
+    SWOOP_LIVE=3 SWOOP_MODEL=copilot/gpt-6.1-terra SWOOP_PLANNER= go test ./internal/sim -run Live -v
 
 Run it before and after a change that is meant to help, and compare. The same task takes a different time on every run, so do not trust a small difference after three of them. [The updates](UPDATES-DRAW-LATENCY-RECHECK.md#8-what-it-came-to) have an example with real numbers.
 

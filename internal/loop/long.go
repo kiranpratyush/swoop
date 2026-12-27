@@ -441,7 +441,7 @@ func (s Steady) Run(ctx context.Context, task string, steer <-chan string) (stri
 	if again {
 		what = "It is about the job described above."
 	}
-	reply, err = s.Hands.Run(ctx, "(Check, from swoop itself. "+what+"\nCompare it, part by part, with what you have done. If something is missing or wrong, do it now. When all of it is done, reply DONE: <your last reply to the user, corrected if need be>. If there will be more to do later, or only the user can end it, reply ONGOING <seconds>: <where it stands>.)", steer)
+	reply, err = s.Hands.Run(ctx, "(Check, from swoop itself. "+what+"\nCompare it, part by part, with what you have done. What was reported as carried out, and what you have seen since, is proof enough: do not open or look at anything again only to make sure. If something is missing or wrong, do it now. When all of it is done, reply DONE: <your last reply to the user, corrected if need be>. If there will be more to do later, or only the user can end it, reply ONGOING <seconds>: <where it stands>.)", steer)
 	return result(reply), err
 }
 
