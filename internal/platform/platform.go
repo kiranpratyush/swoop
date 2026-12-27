@@ -8,6 +8,7 @@ import (
 	"image"
 	"time"
 
+	"swoop/internal/keys"
 	"swoop/internal/screen"
 	"swoop/internal/tool"
 	"swoop/internal/ui"
@@ -66,7 +67,17 @@ type Platform interface {
 	Tools(asked func(words ...string) bool) []tool.Tool
 
 	Panel() (ui.Screen, error)
+	// Shortcuts makes keys work everywhere until the returned function is called. Pressing
+	// them calls pressed, or sends the word to this process as package proc does. Those that
+	// did not work are in failed, by their word: nothing is taken away from another program.
+	Shortcuts(ss []Shortcut, pressed func(word string)) (failed map[string]error, release func())
 	Close()
+}
+
+// Shortcut is a combination of keys that stands for a word of package proc.
+type Shortcut struct {
+	Word string
+	Keys keys.Combo
 }
 
 // Ops on windows. A platform lists those it knows.

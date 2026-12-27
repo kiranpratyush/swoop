@@ -43,6 +43,7 @@ type Button int
 const (
 	Mic Button = iota
 	Keys
+	Halt
 	Buttons
 )
 
@@ -77,7 +78,8 @@ type UI struct {
 	done  chan struct{}
 
 	strokes chan Stroke
-	toggle  func()        // the microphone
+	toggle  func() // the microphone
+	halt    func()
 	send    func(string)  // what was typed
 	free    chan struct{} // closed while nobody is typing
 }
@@ -87,6 +89,10 @@ type state struct {
 	mode    Mode
 	muted   bool
 	mic     bool   // there is a microphone to mute
+	stops   bool   // the work can be stopped with a button
+	deaf    bool   // there should be a microphone, but it does not work
+	press   labels // the shortcuts, as they are printed on keys
+	taught  bool   // the user knows how to type here
 	heard   string // the user's words
 	doing   string // the latest action or thought
 	reply   string
@@ -102,6 +108,9 @@ type state struct {
 	pointer bool
 	clicks  int
 }
+
+// labels are the shortcuts of the buttons; empty where there is none.
+type labels struct{ typing, mute, stop string }
 
 func New(scr Screen, monitor string) *UI {
 	u := &UI{scr: scr, wake: make(chan struct{}, 1), quit: make(chan struct{}), done: make(chan struct{}),
@@ -142,6 +151,25 @@ func (u *UI) Mutable(toggle func()) {
 	}
 }
 
+// Stoppable puts a button on the panel while swoop works; stop is called when it is clicked.
+func (u *UI) Stoppable(stop func()) {
+	if u != nil {
+		u.change(func(s *state) { u.halt, s.stops = stop, true })
+	}
+}
+
+// Shortcuts has the panel name the keys that do the same as its buttons, such as
+// "Ctrl+Alt+M". Those that do not work are empty.
+func (u *UI) Shortcuts(typing, mute, stop string) {
+	u.change(func(s *state) { s.press = labels{typing, mute, stop} })
+}
+
+// Deaf shows that there is no microphone to listen to, and why.
+func (u *UI) Deaf(why string) {
+	u.change(func(s *state) { s.deaf, s.mic, s.muted = true, false, false })
+	u.Idle(why, true)
+}
+
 func (u *UI) clicked(b Button) {
 	if b == Keys {
 		u.Type()
@@ -149,6 +177,9 @@ func (u *UI) clicked(b Button) {
 	}
 	u.mu.Lock()
 	f := u.toggle
+	if b == Halt {
+		f = u.halt
+	}
 	u.mu.Unlock()
 	if f != nil {
 		f()
@@ -182,6 +213,7 @@ func (u *UI) typing(s *state, on bool) {
 		}
 	}
 	s.typing = on
+	s.taught = s.taught || on
 }
 
 // Typed waits until the user has finished typing here, because until then keys that swoop
@@ -298,6 +330,7 @@ func (u *UI) loop() {
 	u.paint = newPainter(u.scr.Look()) // reads fonts and colours, so not while anyone waits
 	var shown state
 	first, lit := true, false
+	var on [Buttons]placed
 	x, y := 0.5, 0.5
 	expire := time.NewTimer(time.Hour)
 	for {
@@ -319,6 +352,7 @@ func (u *UI) loop() {
 		if moved && !first {
 			for b := range Buttons {
 				u.scr.Button(b, shown.monitor, nil, 0, 0)
+				on[b] = placed{}
 			}
 			u.scr.Panel(shown.monitor, nil)
 			u.scr.Pointer(shown.monitor, nil, 0, 0)
@@ -332,15 +366,12 @@ func (u *UI) loop() {
 		if p != q || first {
 			u.scr.Panel(s.monitor, u.paint.panel(s))
 		}
-		if s.mic && (!shown.mic || moved || s.muted != shown.muted) {
-			u.scr.Button(Mic, s.monitor, u.paint.mic(s.muted), micInset, micInset)
-		}
-		if s.keys && (!shown.keys || moved || s.typing != shown.typing || s.mic != shown.mic) {
-			right := micInset
-			if s.mic {
-				right += micSize
+		for b, want := range u.paint.buttons(s) {
+			if want == on[b] {
+				continue
 			}
-			u.scr.Button(Keys, s.monitor, u.paint.keys(s.typing), right, micInset)
+			on[b] = want
+			u.scr.Button(Button(b), s.monitor, want.img, want.right, micInset)
 		}
 		if s.typing && (!shown.typing || moved) {
 			if err := u.scr.Keyboard(u.stroke); err != nil {
@@ -356,10 +387,10 @@ func (u *UI) loop() {
 		if s.reply != "" {
 			expire.Reset(time.Until(s.until))
 		}
-		if on := s.mode == Working; on && !lit {
+		if busy := s.mode == Working; busy && !lit {
 			u.light(s.monitor)
 			lit = true
-		} else if lit && !on && s.mode != Hearing { // speaking over the work does not end it
+		} else if lit && !busy && s.mode != Hearing { // speaking over the work does not end it
 			u.dark(s.monitor)
 			lit = false
 		}

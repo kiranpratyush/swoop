@@ -68,6 +68,9 @@ func (p *pair) Launch(string) error  { defer p.lock()(); p.launches(p); return n
 func (p *pair) Status() []string     { return nil }
 func (p *pair) Playing() string      { return "" }
 func (p *pair) Ops() []string        { return []string{platform.ToMonitor} }
+func (p *pair) Shortcuts([]platform.Shortcut, func(string)) (map[string]error, func()) {
+	return nil, func() {}
+}
 func (p *pair) Tools(func(...string) bool) []tool.Tool {
 	return nil
 }

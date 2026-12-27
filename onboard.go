@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -243,9 +242,7 @@ func onboard() error {
 
 	g.say("\nGood to know")
 	g.say("  Web pages: open brave://inspect/#remote-debugging (or chrome://, edge://) once and\n  switch it on. swoop then reads pages instead of looking at them.")
-	if runtime.GOOS == "linux" {
-		g.say("  Keys worth binding in Hyprland: swoop stop, swoop mute, swoop type.")
-	}
+	g.say("  Ctrl+Alt+Enter types to it, Ctrl+Alt+M mutes the microphone, Ctrl+Alt+Backspace stops it.")
 	g.say("  Say \"stop\" or move the mouse to halt it.")
 	if set == nil {
 		g.say("\nAlmost there: install an agent (see above), then start it with: swoop\n")

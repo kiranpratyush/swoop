@@ -19,6 +19,9 @@ func TestConfig(t *testing.T) {
 		f.String("planner", "", "")
 		f.String("advisor", "", "")
 		f.String("triage", "", "")
+		for _, k := range []string{"key-type", "key-mute", "key-stop"} {
+			f.String(k, "", "")
+		}
 		f.Bool("record", false, "")
 		f.Duration("patience", 0, "")
 		return f, m, f.Bool("panel", true, "")

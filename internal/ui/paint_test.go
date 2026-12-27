@@ -20,7 +20,7 @@ func TestLooks(t *testing.T) {
 		look.Bold = string(out)
 	}
 	p := newPainter(look)
-	const w, h = 1100, 640
+	const w, h = 1100, 700
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	xdraw.Draw(img, image.Rect(0, 0, w/2, h), image.NewUniform(color.RGBA{240, 240, 238, 255}), image.Point{}, xdraw.Src)
 	xdraw.Draw(img, image.Rect(w/2, 0, w, h), image.NewUniform(color.RGBA{24, 25, 38, 255}), image.Point{}, xdraw.Src)
@@ -31,25 +31,30 @@ func TestLooks(t *testing.T) {
 	put(p.glow(Bottom, w, h, 1), 0, h-GlowWidth)
 	put(p.glow(Left, w, h, 1), 0, GlowWidth)
 	put(p.glow(Right, w, h, 1), w-GlowWidth, GlowWidth)
+	press := labels{"Ctrl+Alt+Enter", "Ctrl+Alt+M", "Ctrl+Alt+Backspace"}
 	for i, s := range []state{
-		{mode: Listening, keys: true}, {mode: Hearing, heard: "Move this to my other monitor and make it"}, {muted: true},
+		{mode: Listening}, {mode: Listening, taught: true}, {mode: Hearing, heard: "Move this to my other monitor and make it", taught: true}, {muted: true}, {deaf: true, reply: "The microphone does not answer. You can type instead.", failed: true},
 		{mode: Working, heard: "Search for flight tickets from Bangalore to Bhubaneswar on the twenty second of February", doing: "opening google.com/travel/flights"},
-		{mode: Listening, heard: "What song is playing?", reply: "\u201cAjib Dastan Hai Yeh\u201d by Lata Mangeshkar, on Spotify. Want it on your main monitor?"},
-		{typing: true, field: field{"Look for backend jobs in Bangalore, keep the ones that use Go, and wri", 70}},
+		{mode: Listening, heard: "What song is playing?", reply: "\u201cAjib Dastan Hai Yeh\u201d by Lata Mangeshkar, on Spotify. Want it on your main monitor?", taught: true},
+		{typing: true}, {typing: true, field: field{"Look for backend jobs in Bangalore, keep the ones that use Go, and wri", 70}},
 	} {
-		s.mic, s.keys = i != 0, true
+		s.mic, s.keys, s.stops, s.press = !s.deaf, true, true, press
 		panel := p.panel(s)
-		x, y := 40+(i/3)*560, 36+(i%3)*[]int{110, 190}[i/3]
+		x, y := 40, 30+[]int{0, 66, 132, 236, 302, 0, 0, 0, 0}[i]
+		if i > 4 {
+			x, y = 600, 24+[]int{0, 178, 340, 482}[i-5]
+		}
 		put(panel, x, y)
-		if s.mic {
-			put(p.mic(s.muted), x+panel.Bounds().Dx()-micInset-micSize, y+micInset)
-			put(p.keys(s.typing), x+panel.Bounds().Dx()-micInset-2*micSize, y+micInset)
+		for _, b := range p.buttons(s) {
+			if b.img != nil {
+				put(b.img, x+panel.Bounds().Dx()-b.right-b.img.Bounds().Dx(), y+micInset)
+			}
 		}
 	}
 	p.panel(state{reply: "Claude did not answer. Say it again.", failed: true})
 	for i, f := range p.pointer {
-		put(f, 60+i*90, 480)
-		put(f, 600+i*90, 540)
+		put(f, 60+i*90, 520)
+		put(f, 640+i*90, 610)
 	}
 	if f := os.Getenv("SWOOP_LOOKS"); f != "" {
 		o, err := os.Create(f)

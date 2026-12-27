@@ -29,8 +29,9 @@ type painter struct {
 	small, body, title font.Face
 	back, text, dim    color.RGBA
 	accent, good, bad  color.RGBA
-	pointer            []*image.RGBA // at rest, then the frames of a click
-	font               *sfnt.Font    // what the text is written in; nil for the built-in one
+	pointer            []*image.RGBA       // at rest, then the frames of a click
+	font               *sfnt.Font          // what the text is written in; nil for the built-in one
+	drawn              map[any]*image.RGBA // the buttons so far
 }
 
 // drawable leaves out the symbols that the font lacks: ticks and smileys say nothing as
@@ -71,7 +72,7 @@ func newPainter(k Look) *painter {
 		file string
 		size float64
 		to   *font.Face
-	}{{k.Font, 13.5, &p.small}, {k.Font, 17, &p.body}, {k.Bold, 16, &p.title}} {
+	}{{k.Font, 13, &p.small}, {k.Font, 16.5, &p.body}, {k.Bold, 15.5, &p.title}} {
 		b, _ := os.ReadFile(f.file)
 		if parsed, err := opentype.Parse(b); err == nil {
 			if x, err := opentype.NewFace(parsed, &opentype.FaceOptions{Size: f.size, DPI: 72, Hinting: font.HintingFull}); err == nil {
@@ -83,7 +84,7 @@ func newPainter(k Look) *painter {
 		}
 	}
 	p.vivid = vivid(p.accent)
-	p.pointer = p.pointers()
+	p.pointer, p.drawn = p.pointers(), map[any]*image.RGBA{}
 	return p
 }
 
@@ -99,20 +100,43 @@ type line struct {
 	gap  int // above
 }
 
-func (p *painter) panel(s state) *image.RGBA {
-	label, tone, hint := "Listening", p.good, ""
+// status says in a word how things are, and in a colour whether that is well.
+func (p *painter) status(s state) (label string, tone color.RGBA) {
 	switch {
 	case s.typing:
-		label, tone, hint = "Type", p.accent, "Enter sends, Esc closes"
+		return "Type a request", p.accent
 	case s.mode == Working:
-		label, tone, hint = "Working", p.accent, "Say \u201cstop\u201d or move the mouse to take over"
-	case s.muted:
-		label, tone = "Muted", p.dim
+		return "Working", p.accent
+	case s.deaf:
+		return "Voice is off", p.bad
+	case s.mic && s.muted:
+		return "Muted", p.dim
 	case s.mode == Hearing:
-		label, tone = "Hearing you", p.accent
+		return "Hearing you", p.accent
 	case s.reply != "" && s.failed:
-		tone = p.bad
+		return "Something went wrong", p.bad
+	case !s.mic:
+		return "Ready", p.good
 	}
+	return "Listening", p.good
+}
+
+// hint is the one thing worth knowing now.
+func (p *painter) hint(s state) string {
+	switch {
+	case s.typing:
+		return "Enter sends  \u00b7  Esc closes"
+	case s.mode == Working:
+		if s.press.stop != "" {
+			return s.press.stop + " or a move of the mouse stops it"
+		}
+		return "Say \u201cstop\u201d or move the mouse to take over"
+	}
+	return ""
+}
+
+func (p *painter) panel(s state) *image.RGBA {
+	label, tone := p.status(s)
 	var ls []line
 	add := func(text string, face font.Face, col color.RGBA, limit, gap int) {
 		for i, l := range wrap(face, p.drawable(text), panelWidth-2*pad, limit) {
@@ -128,74 +152,195 @@ func (p *painter) panel(s state) *image.RGBA {
 			limit = 2 // out of the way while there is something to see underneath
 		}
 		if s.reply != "" {
-			add(s.heard, p.small, p.dim, 2, 10)
+			add(s.heard, p.small, p.dim, 2, 12)
 		} else {
-			add(s.heard, p.body, p.text, limit, 10)
+			add(s.heard, p.body, p.text, limit, 12)
 		}
 	}
+	steps := -1 // the line with what it is doing
 	if s.doing != "" && s.mode == Working {
-		add(s.doing, p.small, p.accent, 1, 6)
+		steps = len(ls)
+		for i, l := range wrap(p.small, p.drawable(s.doing), panelWidth-2*pad-stepIn, 1) {
+			ls = append(ls, line{l, p.small, p.accent, 8 * (1 - i)})
+		}
 	}
 	if s.reply != "" {
-		add(s.reply, p.body, map[bool]color.RGBA{true: p.bad, false: p.text}[s.failed], 10, 8)
+		add(s.reply, p.body, p.text, 10, 6)
 	}
+	hint := p.hint(s)
 	if hint != "" {
-		add(hint, p.small, p.dim, 1, 8)
+		add(hint, p.small, p.dim, 1, 10)
 	}
-	const orb = 13 // radius
-	head := 2 * orb
-	w, h := panelWidth, 2*pad+head-6
-	if len(ls) == 0 {
-		w = pad + 2*orb + 12 + font.MeasureString(p.title, label).Ceil() + pad + 4
-		for _, on := range []bool{s.mic, s.keys} {
-			if on {
-				w += micSize
-			}
+	buttons := 0
+	for _, b := range p.buttons(s) {
+		if b.img != nil {
+			buttons = max(buttons, b.right+b.img.Rect.Dx()-micInset)
 		}
+	}
+	const orb = 12 // radius
+	w, h := panelWidth, headHeight
+	if named := pad + 2*orb + 10 + font.MeasureString(p.title, label).Ceil() + 14 + buttons + micInset; len(ls) == 0 && !s.typing {
+		w = named
+	} else {
+		w = max(w, named)
 	}
 	for _, l := range ls {
 		h += l.gap + lineHeight(l.face)
 	}
 	if s.typing {
-		h += p.fieldHeight(s.field) + 8
+		h += p.fieldHeight(s.field)
+	}
+	body := len(ls) > 0 || s.typing
+	if body {
+		h += pad - 4
 	}
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	r := float32(min(radius, h/2))
-	fill(img, func(z *vector.Rasterizer) { rounded(z, 0, 0, float32(w), float32(h), r) }, fade(mix(p.back, tone, 0.75), 1))
-	draw(img, func(z *vector.Rasterizer) { rounded(z, 1.5, 1.5, float32(w)-1.5, float32(h)-1.5, r-1.5) }, p.back, xdraw.Over)
-	y := pad - 3
-	p.orb(img, float32(pad+orb-2), float32(y+orb), orb, tone, s)
-	write(img, p.title, label, pad+2*orb+8, y+orb+p.title.Metrics().Ascent.Ceil()/2-2, p.text)
-	y += head
+	const r = radius
+	fill(img, func(z *vector.Rasterizer) { rounded(z, 0, 0, float32(w), float32(h), r) }, mix(p.back, p.text, 0.2))
+	draw(img, func(z *vector.Rasterizer) { rounded(z, 1, 1, float32(w)-1, float32(h)-1, r-1) }, p.back, xdraw.Over)
+	const mid = headHeight / 2
+	p.orb(img, float32(pad+orb-4), mid, orb, tone, s)
+	m := p.title.Metrics()
+	write(img, p.title, label, pad+2*orb+6, mid+(m.Ascent-m.Descent).Ceil()/2, p.text)
+	y := headHeight
 	if s.typing {
-		p.field(img, s.field, y+8)
-		y += p.fieldHeight(s.field) + 8
+		p.field(img, s.field, y)
+		y += p.fieldHeight(s.field)
+	} else if body { // sets apart what is said from what can be pressed
+		fill(img, func(z *vector.Rasterizer) { rounded(z, pad, headHeight, float32(w-pad), headHeight+1, 0.5) }, mix(p.back, p.text, 0.1))
 	}
-	for _, l := range ls {
+	for i, l := range ls {
 		y += l.gap + lineHeight(l.face)
-		write(img, l.face, l.text, pad, y-descent(l.face), l.col)
+		x := pad
+		if i == steps {
+			fill(img, circle(pad+4, float32(y-lineHeight(l.face)/2), 3), p.accent)
+			x += stepIn
+		}
+		write(img, l.face, l.text, x, y-descent(l.face), l.col)
 	}
 	return img
 }
 
 const (
-	micSize  = 36 // a little more than is drawn, to be easy to hit
-	micInset = 9
+	headHeight = micSize + 2*micInset
+	stepIn     = 16 // beside the dot of what it is doing
+	micSize    = 36 // a little more than is drawn, to be easy to hit
+	micInset   = 9
 )
 
-// mic is the button that mutes: a microphone, struck through and red while it is off.
-func (p *painter) mic(off bool) *image.RGBA {
-	img := image.NewRGBA(image.Rect(0, 0, micSize, micSize))
+// placed is a button's picture, and how far from the panel's right edge it is.
+type placed struct {
+	img   *image.RGBA
+	right int
+}
+
+// buttons are those of a state, from the right. A picture stays the same one for as long as
+// it shows the same.
+func (p *painter) buttons(s state) (out [Buttons]placed) {
+	right := micInset
+	put := func(b Button, what any, draw func() *image.RGBA) {
+		if p.drawn[what] == nil {
+			p.drawn[what] = draw()
+		}
+		out[b] = placed{p.drawn[what], right}
+		right += p.drawn[what].Rect.Dx()
+	}
+	type mic struct {
+		off  bool
+		keys string
+	}
+	type chip struct {
+		b           Button
+		label, keys string
+		on          bool
+	}
+	unmute := ""
+	if s.muted {
+		unmute = s.press.mute
+	}
+	if s.mic {
+		put(Mic, mic{s.muted, unmute}, func() *image.RGBA { return p.mic(s.muted, unmute) })
+	}
+	busy := s.mode == Working && s.stops && !s.typing
+	if s.keys {
+		c := chip{b: Keys, on: s.typing}
+		if !s.typing && !busy {
+			c.label = "Type"
+			if !s.taught || s.deaf { // when it is needed, or not known yet
+				c.keys = s.press.typing
+			}
+		}
+		put(Keys, c, func() *image.RGBA { return p.chip(p.keyboard, c.label, c.keys, c.on) })
+	}
+	if busy {
+		c := chip{b: Halt, label: "Stop"}
+		put(Halt, c, func() *image.RGBA { return p.chip(p.square, c.label, "", false) })
+	}
+	return out
+}
+
+// chip is a button with a sign, and room for a word and the keys that do the same.
+func (p *painter) chip(sign func(img *image.RGBA, x, y float32, ground, ink color.RGBA), label, keys string, on bool) *image.RGBA {
+	const c, gap, end = float32(micSize / 2), 4, 12
+	w := micSize
+	if label != "" {
+		w += font.MeasureString(p.small, label).Ceil() + end
+	}
+	if keys != "" {
+		w += font.MeasureString(p.small, keys).Ceil() + 2*gap
+	}
+	img := image.NewRGBA(image.Rect(0, 0, w, micSize))
+	ground, ink := mix(p.back, p.text, 0.12), p.text
+	if on {
+		ground, ink = p.accent, p.back
+	}
+	fill(img, func(z *vector.Rasterizer) { rounded(z, 0, 0, float32(w), micSize, micSize/2) }, p.back)
+	fill(img, func(z *vector.Rasterizer) { rounded(z, 4, 4, float32(w)-4, micSize-4, micSize/2-4) }, ground)
+	sign(img, c, c, ground, ink)
+	m := p.small.Metrics()
+	y := micSize/2 + (m.Ascent-m.Descent).Ceil()/2
+	write(img, p.small, label, micSize-1, y, ink)
+	write(img, p.small, keys, micSize+font.MeasureString(p.small, label).Ceil()+2*gap-1, y, mix(ground, ink, 0.6))
+	return img
+}
+
+func (p *painter) square(img *image.RGBA, x, y float32, _, _ color.RGBA) {
+	fill(img, func(z *vector.Rasterizer) { rounded(z, x-5, y-5, x+5, y+5, 2) }, p.bad)
+}
+
+func (p *painter) keyboard(img *image.RGBA, cx, cy float32, ground, ink color.RGBA) {
+	bar := func(x0, y0, x1, y1, r float32, col color.RGBA) {
+		fill(img, func(z *vector.Rasterizer) { rounded(z, cx+x0, cy+y0, cx+x1, cy+y1, r) }, col)
+	}
+	bar(-8.5, -5.5, 8.5, 5.5, 2, ink)
+	for y := range 2 {
+		for x := range 5 {
+			bar(-6.9+float32(x)*3, -3.7+float32(y)*3, -5.1+float32(x)*3, -1.9+float32(y)*3, 0.4, ground)
+		}
+	}
+	bar(-3.6, 2.2, 3.6, 3.7, 0.5, ground)
+}
+
+// mic is the button that mutes: a microphone, struck through and red while it is off, with
+// the keys that switch it on again.
+func (p *painter) mic(off bool, unmute string) *image.RGBA {
+	w := micSize
+	if unmute != "" {
+		w += font.MeasureString(p.small, unmute).Ceil() + 12
+	}
+	img := image.NewRGBA(image.Rect(0, 0, w, micSize))
 	const x, y, r = float32(micSize / 2), float32(micSize / 2), float32(14)
-	ground, ink := mix(p.back, p.text, 0.14), p.text
+	ground, ink := mix(p.back, p.text, 0.12), p.text
 	if off {
 		ground, ink = p.bad, p.back
 	}
-	fill(img, func(z *vector.Rasterizer) { rounded(z, 0, 0, micSize, micSize, micSize/2) }, p.back)
+	fill(img, func(z *vector.Rasterizer) { rounded(z, 0, 0, float32(w), micSize, micSize/2) }, p.back)
 	bar := func(x0, y0, x1, y1, r float32, c color.RGBA) {
 		fill(img, func(z *vector.Rasterizer) { rounded(z, x+x0, y+y0, x+x1, y+y1, r) }, c)
 	}
-	fill(img, circle(x, y, r), ground)
+	fill(img, func(z *vector.Rasterizer) { rounded(z, x-r, y-r, float32(w)-x+r, y+r, r) }, ground)
+	m := p.small.Metrics()
+	write(img, p.small, unmute, micSize-1, micSize/2+(m.Ascent-m.Descent).Ceil()/2, ink)
 	bar(-5, -5, 5, 4.6, 4.8, ink) // the bracket, hollowed out and open at the top
 	bar(-3.7, -6, 3.7, 3.3, 3.6, ground)
 	bar(-6, -8, 6, -1.2, 0.5, ground)
@@ -215,29 +360,6 @@ func (p *painter) mic(off bool) *image.RGBA {
 		slash(1.9, ground)
 		slash(0.8, ink)
 	}
-	return img
-}
-
-// keys is the button that opens the line to type in: a keyboard, lit while it is open.
-func (p *painter) keys(on bool) *image.RGBA {
-	img := image.NewRGBA(image.Rect(0, 0, micSize, micSize))
-	const c = float32(micSize / 2)
-	ground, ink := mix(p.back, p.text, 0.14), p.text
-	if on {
-		ground, ink = p.accent, p.back
-	}
-	fill(img, func(z *vector.Rasterizer) { rounded(z, 0, 0, micSize, micSize, micSize/2) }, p.back)
-	fill(img, circle(c, c, 14), ground)
-	bar := func(x0, y0, x1, y1, r float32, col color.RGBA) {
-		fill(img, func(z *vector.Rasterizer) { rounded(z, c+x0, c+y0, c+x1, c+y1, r) }, col)
-	}
-	bar(-8.5, -5.5, 8.5, 5.5, 2, ink)
-	for y := range 2 {
-		for x := range 5 {
-			bar(-6.9+float32(x)*3, -3.7+float32(y)*3, -5.1+float32(x)*3, -1.9+float32(y)*3, 0.4, ground)
-		}
-	}
-	bar(-3.6, 2.2, 3.6, 3.7, 0.5, ground)
 	return img
 }
 
