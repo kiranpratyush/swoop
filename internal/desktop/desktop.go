@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"swoop/internal/apps"
@@ -72,6 +73,9 @@ type Desktop struct {
 	seen    *screen.Frame     // the screen as last looked at
 	since   int               // actions since then
 	before  *screen.Frame     // the screen from before a click or key that may have asked for a page
+	landed  bool              // the page it asked for is there already: a wait has seen it come
+	did     string            // the last action, if all since the last look went well
+	amiss   bool              // one of them did not, or had something to report
 	noPaste map[string]bool   // programs in which pasting showed nothing
 	touched time.Time         // when something was last clicked or pressed before another action
 	sight   bool              // something was done since then that only the screen shows
@@ -86,6 +90,8 @@ type Desktop struct {
 	shellPID int // a program found to have a shell in it, and when
 	shellAt  time.Time
 	targetID string // window swoop last acted in, for scoped watching
+
+	allowed atomic.Int64 // nanoseconds that the user took to allow things
 }
 
 var (
@@ -222,7 +228,7 @@ func (d *Desktop) Enter() {
 		d.followFocus()
 	}
 	d.ignore(d.cx, d.cy)
-	d.told = nil
+	d.told, d.did, d.amiss = nil, "", false
 	for _, p := range d.plugins {
 		if s, ok := p.(plugin.Starter); ok {
 			s.Start()
@@ -254,9 +260,10 @@ func (d *Desktop) Observe(ctx context.Context, acted, look bool) (*tool.Seen, er
 		d.eye.WaitSettled(ctx, betweenActions, nil)
 	}
 	before := d.before
-	if d.before = nil; acted && before != nil {
+	if d.before = nil; acted && before != nil && !d.landed {
 		d.arrive(ctx, before)
 	}
+	d.landed = false
 	app, words := d.describe(ctx, d.at())
 	if app != nil && app.Private() {
 		private = "\n(No screenshot: a password or similar is readable on screen.)"
@@ -313,6 +320,10 @@ func (d *Desktop) finish(o *tool.Seen, words string, acted bool) {
 	o.Note = d.told.News(words, d.system(), d.windows())
 	said := d.Viewing(loop.View{JPEG: o.JPEG, Note: words + d.scene()}, acted, o.Changed)
 	o.Note, o.Told = said+o.Note, said != ""
+	if acted && o.Changed && d.did != "" && d.OnAction != nil { // it takes the model a second or more to say so
+		d.OnAction("✓ " + d.did)
+	}
+	d.did, d.amiss = "", false
 }
 
 // Focused is the window with focus, or nothing where the platform cannot say.
@@ -404,8 +415,9 @@ func (d *Desktop) Settle(ctx context.Context, after string) {
 	}
 }
 
-// arrive waits for the page that the last action may have asked for.
-func (d *Desktop) arrive(ctx context.Context, before *screen.Frame) {
+// arrive waits for the page that the last action may have asked for, and reports whether it
+// is there.
+func (d *Desktop) arrive(ctx context.Context, before *screen.Frame) bool {
 	w, h := d.in.Size()
 	bar := image.Rect(0, 0, w, h)
 	ws, _ := d.wins()
@@ -423,7 +435,8 @@ func (d *Desktop) arrive(ctx context.Context, before *screen.Frame) {
 	if panel := d.panel(); panel.Overlaps(bar) {
 		bar.Max.X = max(bar.Min.X, panel.Min.X)
 	}
-	d.eye.WaitArrived(ctx, screen.Arrival{Bar: bar, Start: 250 * time.Millisecond, Quiet: 120 * time.Millisecond, Late: 600 * time.Millisecond, Max: 3 * time.Second}, before)
+	there, err := d.eye.WaitArrived(ctx, screen.Arrival{Bar: bar, Start: 250 * time.Millisecond, Quiet: 120 * time.Millisecond, Late: 600 * time.Millisecond, Max: 3 * time.Second}, before)
+	return there && err == nil
 }
 
 // browserBar is how high the tabs and the address bar are together.
@@ -448,7 +461,7 @@ func asks(name string, raw json.RawMessage) bool {
 
 // mayLoad notes what the screen shows, if the action can bring a new page from afar.
 func (d *Desktop) mayLoad(ctx context.Context, name string, raw json.RawMessage) {
-	if d.before = nil; !asks(name, raw) {
+	if d.before, d.landed = nil, false; !asks(name, raw) {
 		return
 	}
 	for _, r := range d.readers {
@@ -477,6 +490,17 @@ func (d *Desktop) CheckTakeover() error { return d.Interrupted() }
 
 // Do runs one action.
 func (d *Desktop) Do(ctx context.Context, name string, raw json.RawMessage) (tool.Result, error) {
+	res, err := d.do(ctx, name, raw)
+	switch {
+	case err != nil || res.Text != tool.OK.Text: // there is more to say than that it was done
+		d.did, d.amiss = "", true
+	case name != "wait" && !d.amiss:
+		d.did = summary(name, raw)
+	}
+	return res, err
+}
+
+func (d *Desktop) do(ctx context.Context, name string, raw json.RawMessage) (tool.Result, error) {
 	t := tool.Find(d.tools, name)
 	if t == nil {
 		return tool.Result{}, fmt.Errorf("unsupported action %q", name)

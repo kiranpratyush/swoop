@@ -58,7 +58,10 @@ func (d *Desktop) approve(ctx context.Context, is tool.Traits, raw json.RawMessa
 	}
 	d.mu.Unlock()
 	d.resting = false // they need the mouse to answer, and do not take over with it
-	if err := d.Gate.Ask(ctx, *r); err != nil {
+	began := time.Now()
+	err = d.Gate.Ask(ctx, *r)
+	d.allowed.Add(int64(time.Since(began)))
+	if err != nil {
 		return err
 	}
 	d.resting = false
@@ -75,6 +78,9 @@ func (d *Desktop) approve(ctx context.Context, is tool.Traits, raw json.RawMessa
 	}
 	return nil
 }
+
+// Asked is how long the user has taken so far to allow what needs it, or to refuse.
+func (d *Desktop) Asked() time.Duration { return time.Duration(d.allowed.Load()) }
 
 // focusedWindow is the one that swoop's keys go to.
 func (d *Desktop) focusedWindow() (platform.Window, bool) {

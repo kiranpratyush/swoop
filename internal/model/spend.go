@@ -104,6 +104,7 @@ type Step struct {
 	Model   float64  `json:"model"`             // seconds until the model had answered
 	Acting  float64  `json:"acting,omitempty"`  // actions, and waiting for the screen to settle
 	Waiting float64  `json:"waiting,omitempty"` // the part of acting that the wait action took
+	Asked   float64  `json:"asked,omitempty"`   // the part of acting in which the user was asked to allow it
 	Did     []string `json:"did,omitempty"`
 	Failed  string   `json:"failed,omitempty"` // the action that failed
 	Same    bool     `json:"same,omitempty"`   // nothing changed on the screen
@@ -117,6 +118,8 @@ type Waits struct {
 	Worst   float64 `json:"worst"`             // the slowest of them
 	Acting  float64 `json:"acting"`            // actions, and waiting for the screen to settle
 	Waiting float64 `json:"waiting,omitempty"` // the part of it that the wait action took
+	Asked   float64 `json:"asked,omitempty"`   // the part of it in which the user was asked to allow something
+	Planner float64 `json:"planner,omitempty"` // the reply was there, but the planner was still at it
 	Paused  float64 `json:"paused,omitempty"`  // between two looks of a job that goes on
 	Turns   int     `json:"turns,omitempty"`
 	Failed  int     `json:"failed,omitempty"`  // turns in which an action failed
@@ -147,6 +150,7 @@ func Waited() (Waits, []Step) {
 		s := &steps[i]
 		w.Model, w.Worst = w.Model+s.Model, max(w.Worst, s.Model)
 		w.Acting, w.Waiting = w.Acting+s.Acting, w.Waiting+s.Waiting
+		w.Asked += s.Asked
 		if s.Failed != "" {
 			w.Failed++
 		}
@@ -156,9 +160,10 @@ func Waited() (Waits, []Step) {
 		if i > 0 && steps[i-1].vain(s.Did) {
 			w.Retried++
 		}
-		s.Model, s.Acting, s.Waiting = tenth(s.Model), tenth(s.Acting), tenth(s.Waiting)
+		s.Model, s.Acting, s.Waiting, s.Asked = tenth(s.Model), tenth(s.Acting), tenth(s.Waiting), tenth(s.Asked)
 	}
 	w.Model, w.Worst, w.Acting, w.Waiting = tenth(w.Model), tenth(w.Worst), tenth(w.Acting), tenth(w.Waiting)
+	w.Asked = tenth(w.Asked)
 	return w, steps[max(0, len(steps)-maxSteps):]
 }
 

@@ -154,7 +154,7 @@ func (d *Desktop) makeTools() []tool.Tool {
 		// A wait is a guess at how long something takes. Watching the screen instead ends it
 		// as soon as things have settled; the guess only limits how long to watch.
 		if t := seconds(a.Duration); d.before != nil && t <= 3*time.Second {
-			d.arrive(ctx, d.before)
+			d.landed = d.arrive(ctx, d.before)
 		} else if d.since == 1 {
 			// It has seen the screen and wants another. Cut short, it takes what is slow for dead.
 			d.eye.WaitChanged(ctx, 250*time.Millisecond, t)

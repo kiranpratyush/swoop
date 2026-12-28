@@ -69,6 +69,17 @@ func (h *habits) find(said, focus string) []tool.Step {
 	return b.Steps
 }
 
+// knows reports whether find has steps for a phrase, and changes nothing.
+func (h *habits) knows(said, focus string) bool {
+	if h == nil {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	b := h.all[speech.Clean(said)]
+	return b != nil && b.Seen >= settled && b.In == focus
+}
+
 func (h *habits) learn(said, focus string, steps []tool.Step) {
 	key := speech.Clean(said)
 	if h == nil || key == "" || len(steps) == 0 {

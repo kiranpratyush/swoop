@@ -388,7 +388,7 @@ func nothing(o *tool.Seen) []string {
 func (c Config) report(t Turn) {
 	s := Step{Model: t.Model / 1e3, Acting: (t.Tail + t.Settle + t.Encode) / 1e3, In: t.In}
 	if r := t.run; r != nil {
-		s.Did, s.Waiting, s.Failed, s.Same = r.did, r.waited.Seconds(), r.broke, t.same && r.acts > 0
+		s.Did, s.Waiting, s.Asked, s.Failed, s.Same = r.did, r.waited.Seconds(), r.asked.Seconds(), r.broke, t.same && r.acts > 0
 	}
 	note(s)
 	fmt.Fprintf(c.Log, "  turn %d: first token %.0fms, first action %.0fms, model %.0fms, +actions %.0fms, settle %.0fms, encode %.0fms | %d in (%d cached), %d out\n",

@@ -122,9 +122,9 @@ func TestWaited(t *testing.T) {
 	note(Step{Model: 1, Acting: 0.5, Did: []string{"left_click"}, Same: true})
 	note(Step{Model: 2, Acting: 1, Waiting: 0.7, Did: []string{"left_click", "wait"}})
 	note(Step{Model: 3, Did: []string{"browser"}, Failed: "browser"})
-	note(Step{Model: 1, Did: []string{"key"}})
+	note(Step{Model: 1, Did: []string{"key"}, Asked: 0.31})
 	w, steps := Waited()
-	if want := (Waits{Model: 7, Worst: 3, Acting: 1.5, Waiting: 0.7, Turns: 4, Failed: 1, Same: 1, Retried: 1}); w != want || len(steps) != 4 {
+	if want := (Waits{Model: 7, Worst: 3, Acting: 1.5, Waiting: 0.7, Asked: 0.3, Turns: 4, Failed: 1, Same: 1, Retried: 1}); w != want || len(steps) != 4 {
 		t.Errorf("%+v, %d steps", w, len(steps))
 	}
 	if w, steps := Waited(); w.Turns != 0 || len(steps) != 0 {

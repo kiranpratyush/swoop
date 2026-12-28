@@ -220,7 +220,11 @@ func run() error {
 		Taken: func(err error) bool { return errors.Is(err, desktop.ErrTakeover) }}
 	defer backend.Close()
 	go backend.Warm(context.Background())
-	s := &session{backend: backend, desk: desk, editor: editor, past: past, habits: openHabits(past), partial: make(chan string, 1), in: make(chan event, 16), stop: make(chan struct{}, 4), mute: make(chan struct{}, 1)}
+	held := func() time.Duration { return 0 }
+	if p, ok := hands.(*loop.Pair); ok {
+		held = p.Held
+	}
+	s := &session{held: held, backend: backend, desk: desk, editor: editor, past: past, habits: openHabits(past), partial: make(chan string, 1), in: make(chan event, 16), stop: make(chan struct{}, 4), mute: make(chan struct{}, 1)}
 	if !uses(editor.Name()) {
 		s.editor = nil
 	}
@@ -393,6 +397,7 @@ type event struct {
 // session joins everything the user can say or type into one stream of instructions.
 type session struct {
 	backend *loop.Long
+	held    func() time.Duration // how long the planner kept the last reply back
 	desk    *desktop.Desktop
 	editor  *code.Code
 	past    *history // nil with -history=false
@@ -445,9 +450,10 @@ func (s *session) listen(source string, pause, patience time.Duration, muted, sp
 	}
 	s.lis.Whole = func(said string) bool { return grammar.Whole(said, s.inEditor(s.desk.Focused())) }
 	s.lis.Ready = func(said string) bool {
-		editor := s.inEditor(s.desk.Focused()) // code comes in short pieces, and joins up by itself
+		w := s.desk.Focused()
+		editor := s.inEditor(w) // code comes in short pieces, and joins up by itself
 		_, known := grammar.Match(said, editor)
-		return known || editor
+		return known || editor || s.local(said, w)
 	}
 	if speak {
 		if s.spk, err = voice.LoadSpeaker(); err != nil {
@@ -841,6 +847,28 @@ func (s *session) instant(say, action string, raw json.RawMessage) bool {
 
 var byName = regexp.MustCompile(`^(open|launch|start|show|show me|focus|focus on|switch to|go to|bring up|expand|maximize|maximise) (?:the |my )?(.+?)(?: (?:app|application|window))?$`)
 
+// local reports whether words can be carried out without a model, as app, visit and habit
+// do. It does nothing itself, for it is asked while the user may still be speaking.
+func (s *session) local(said string, focus apps.Window) bool {
+	if s.dry {
+		return false
+	}
+	clean := speech.Clean(said)
+	if _, ok := s.arrangement(clean); ok {
+		return true
+	}
+	if m := byName.FindStringSubmatch(clean); m != nil {
+		if window, app := s.desk.Called(m[2]); window != "" || app != "" && !grows(m[1]) {
+			return true
+		}
+	}
+	return site(said, "") != "" || s.habits.knows(said, focus.Class)
+}
+
+func grows(verb string) bool {
+	return strings.HasPrefix(verb, "expand") || strings.HasPrefix(verb, "maximi")
+}
+
 // app brings up a program by name at once: its window if it has one, else a new one.
 func (s *session) app(e event) bool {
 	if s.dry {
@@ -869,7 +897,7 @@ func (s *session) app(e event) bool {
 		_, err := s.desk.Do(ctx, action, raw)
 		return err == nil
 	}
-	grow := strings.HasPrefix(m[1], "expand") || strings.HasPrefix(m[1], "maximi")
+	grow := grows(m[1])
 	switch {
 	case window != "":
 		if !do("focus_window", map[string]any{"id": window}) || grow && !do("window", map[string]any{"op": "maximize", "id": window}) {
@@ -894,22 +922,22 @@ var (
 	it      = map[string]bool{"": true, "it": true, "this": true, "that": true, "window": true, "this window": true, "that window": true}
 )
 
-// arrange closes, minimises or moves windows by name at once. If it is not plain which
-// window is meant, it does nothing and reports false.
-func (s *session) arrange(said string) bool {
+// arrangement is what to do with which window, if the words are about closing, minimising or
+// moving one by name, and it is plain which is meant.
+func (s *session) arrangement(said string) (map[string]any, bool) {
 	in := map[string]any{"action": "window"}
 	var name string
 	if m := dismiss.FindStringSubmatch(said); m != nil {
 		if in["op"] = "minimize"; m[1] == "close" || m[1] == "quit" {
 			if in["op"] = "close"; it[m[2]] && m[2] != "window" && m[2] != "this window" && m[2] != "that window" {
-				return false // "close it" may well mean a tab or a dialog
+				return nil, false // "close it" may well mean a tab or a dialog
 			}
 		}
 		name = m[2]
 	} else if m := carry.FindStringSubmatch(said); m != nil {
 		in["op"], in["to"], name = "to_monitor", m[2], m[1]
 	} else {
-		return false
+		return nil, false
 	}
 	if it[name] {
 		name = ""
@@ -927,9 +955,18 @@ func (s *session) arrange(said string) bool {
 		}
 	}
 	if len(ws) == 0 || len(ws) > 1 && in["op"] == "close" {
-		return false
+		return nil, false
 	}
 	in["id"] = ws[0].ID
+	return in, true
+}
+
+// arrange carries that out at once. Otherwise it does nothing and reports false.
+func (s *session) arrange(said string) bool {
+	in, ok := s.arrangement(said)
+	if !ok {
+		return false
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	raw, _ := json.Marshal(in)
@@ -963,6 +1000,7 @@ func (s *session) work(first event) error {
 		}
 		next = nil
 		s.ui.Working(strings.Join(said, " "))
+		s.ui.Doing("thinking…")
 		ctx, cancel := context.WithCancel(loop.WithSound(context.Background(), wav))
 		steer := make(chan string, 16)
 		done := make(chan outcome, 1)
@@ -997,6 +1035,7 @@ func (s *session) work(first event) error {
 					said = append(said, e.text)
 					s.desk.Heard(e.text)
 					s.ui.Working(e.text)
+					s.ui.Doing("thinking…")
 					loop.AddSound(ctx, e.wav)
 					select {
 					case steer <- e.full():
@@ -1014,7 +1053,9 @@ func (s *session) work(first event) error {
 		if cost, l := model.Spent(); len(cost) > 0 {
 			note.Cost, note.Limits = cost, &l
 		}
+		held := s.held()
 		if w, steps := model.Waited(); w.Turns > 0 { // Gemini's have no price, but take time all the same
+			w.Planner = math.Round(held.Seconds()*10) / 10
 			w.Paused = math.Round(s.backend.Paused().Seconds()*10) / 10
 			note.Waits, note.Steps = &w, steps
 		}

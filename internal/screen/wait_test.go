@@ -113,31 +113,35 @@ func TestWaitArrived(t *testing.T) {
 	for name, c := range map[string]struct {
 		at       func(time.Duration, []byte)
 		from, to time.Duration
+		arrived  bool
 	}{
-		"a click on nothing": {func(time.Duration, []byte) {}, 300, 900},
+		"a click on nothing": {func(time.Duration, []byte) {}, 300, 900, false},
 		"a page from afar, which the browser is loading": {func(d time.Duration, p []byte) {
 			if d < 1200*time.Millisecond {
 				bar(d, p)
 			} else {
 				page(p)
 			}
-		}, 1300, 1990},
+		}, 1300, 1990, true},
 		"a page that is there and goes on loading": {func(d time.Duration, p []byte) {
 			if bar(d, p); d > 200*time.Millisecond {
 				page(p)
 			}
-		}, 600, 1600},
-		"never arrives": {bar, 1990, 2800},
+		}, 600, 1600, true},
+		"never arrives": {bar, 1990, 2800, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			before := &Frame{Pix: make([]byte, 1280*768*4), W: 1280, H: 768, Stride: 1280 * 4}
 			e := &Eye{Source: film{time.Now(), c.at}}
 			t0 := time.Now()
-			err := e.WaitArrived(context.Background(), Arrival{Bar: image.Rect(0, 0, 1280, 64), Start: 350 * time.Millisecond, Quiet: 120 * time.Millisecond,
+			arrived, err := e.WaitArrived(context.Background(), Arrival{Bar: image.Rect(0, 0, 1280, 64), Start: 350 * time.Millisecond, Quiet: 120 * time.Millisecond,
 				Late: 500 * time.Millisecond, Max: 2 * time.Second}, before)
 			if took := time.Since(t0); err != nil || took < c.from*time.Millisecond || took > c.to*time.Millisecond {
 				t.Errorf("waited %v, want %d to %d ms (%v)", took, c.from, c.to, err)
+			}
+			if arrived != c.arrived {
+				t.Errorf("arrived: %t", arrived)
 			}
 		})
 	}

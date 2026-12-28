@@ -26,9 +26,11 @@ type cliMind struct {
 
 	mu     sync.Mutex
 	proc   process
+	spare  process  // a fresh one that is to take over; nil if none is needed
 	size   int64    // tokens in the conversation
 	recent []string // the last questions, in short, and answers
 	carry  bool     // the process does not know of them yet
+	closed bool
 }
 
 func NewCLIMind(model, effort, prompt string) (loop.Mind, error) {
@@ -47,6 +49,9 @@ func (m *cliMind) Warm(context.Context) error {
 func (m *cliMind) running() (process, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.proc == nil {
+		m.proc, m.spare = m.spare, nil
+	}
 	if m.proc == nil {
 		p, err := startCLI(m.dir, m.model, m.effort, m.prompt, nil)
 		if err != nil {
@@ -72,10 +77,14 @@ func (m *cliMind) drop(p process) {
 
 func (m *cliMind) Close() {
 	m.mu.Lock()
-	p := m.proc
+	p, spare := m.proc, m.spare
+	m.spare, m.closed = nil, true
 	m.mu.Unlock()
 	if p != nil {
 		m.drop(p)
+	}
+	if spare != nil {
+		spare.kill()
 	}
 	os.RemoveAll(m.dir)
 }
@@ -86,8 +95,9 @@ func (m *cliMind) Ask(ctx context.Context, question string, jpeg []byte) (string
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
+	m.renew()
 	p, err := m.running()
-	asked := clip(firstLine(question), 300)
+	asked := clip(gist(question), 300)
 	m.mu.Lock()
 	if m.carry && len(m.recent) > 0 {
 		question = "(Earlier, for reference:\n" + strings.Join(m.recent, "\n") + ")\n\n" + question
@@ -158,20 +168,56 @@ func (m *cliMind) Ask(ctx context.Context, question string, jpeg []byte) (string
 	}
 }
 
-func firstLine(s string) string { s, _, _ = strings.Cut(s, "\n"); return s }
+// gist is the line of a question that says what it is about. What the planner missed, and
+// for the senior model what the user asked, stand before it.
+func gist(question string) string {
+	first, _, _ := strings.Cut(question, "\n")
+	about := ""
+	for l := range strings.Lines(question) {
+		l = strings.TrimSpace(l)
+		if s, ok := strings.CutPrefix(l, "The user asked: "); ok && about == "" {
+			about = clip(s, 150) + ": "
+		}
+		for _, k := range []string{"NEW:", "STUCK:", "ASKED:", "REVIEW:"} {
+			if strings.HasPrefix(l, k) {
+				return about + l
+			}
+		}
+	}
+	return first
+}
 
-// Rest replaces a conversation that has grown long, between requests.
+// Rest gets a fresh process ready beside a conversation that has grown long, between
+// requests. Until it is, the old one goes on answering, so that nobody waits for a start.
 func (m *cliMind) Rest() {
 	m.mu.Lock()
-	p, long := m.proc, m.size > tooLong
-	if long {
-		m.proc, m.size, m.carry = nil, 0, true
+	defer m.mu.Unlock()
+	if m.size <= m.limit() || m.proc == nil || m.spare != nil || m.closed {
+		return
 	}
-	m.mu.Unlock()
-	if long && p != nil {
-		go p.kill()
-		go m.running()
+	if p, err := startCLI(m.dir, m.model, m.effort, m.prompt, nil); err == nil {
+		m.spare = p
 	}
+}
+
+// renew lets it take over. Only whoever holds the turn may call it.
+func (m *cliMind) renew() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.spare == nil || !m.spare.warm() {
+		return
+	}
+	if m.proc != nil {
+		go m.proc.kill()
+	}
+	m.proc, m.spare, m.size, m.carry = m.spare, nil, 0, true
+}
+
+func (m *cliMind) limit() int64 {
+	if isGemini(m.model) {
+		return tooSeen
+	}
+	return tooLong
 }
 
 type apiMind struct {
@@ -206,7 +252,7 @@ func (m *apiMind) Rest() {
 func (m *apiMind) Ask(ctx context.Context, question string, jpeg []byte) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	asked := clip(firstLine(question), 300)
+	asked := clip(gist(question), 300)
 	if m.carry && len(m.recent) > 0 {
 		question = "(Earlier, for reference:\n" + strings.Join(m.recent, "\n") + ")\n\n" + question
 	}

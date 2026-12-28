@@ -75,6 +75,7 @@ func timeReport(w io.Writer, es []entry, now time.Time) {
 		x := e.Waits
 		each, total = append(each, e.Seconds), total+e.Seconds
 		sum.Model, sum.Acting, sum.Waiting, sum.Paused = sum.Model+x.Model, sum.Acting+x.Acting, sum.Waiting+x.Waiting, sum.Paused+x.Paused
+		sum.Asked, sum.Planner = sum.Asked+x.Asked, sum.Planner+x.Planner
 		sum.Turns, sum.Failed, sum.Same, sum.Retried = sum.Turns+x.Turns, sum.Failed+x.Failed, sum.Same+x.Same, sum.Retried+x.Retried
 	}
 	if total == 0 {
@@ -83,7 +84,7 @@ func timeReport(w io.Writer, es []entry, now time.Time) {
 	slices.Sort(each)
 	n, part := float64(len(each)), func(f float64) float64 { return 100 * f / total }
 	fmt.Fprintf(w, "Time in the last 7 days: %d requests, half of them within %.1f s, %.1f turns each.\n", len(each), each[len(each)/2], float64(sum.Turns)/n)
-	fmt.Fprintf(w, "  %.0f%% model, %.0f%% acting (%.0f%% in the wait action), %.0f%% paused in jobs that go on, %.0f%% other.\n",
-		part(sum.Model), part(sum.Acting), part(sum.Waiting), part(sum.Paused), max(0, 100-part(sum.Model+sum.Acting+sum.Paused)))
+	fmt.Fprintf(w, "  %.0f%% model, %.0f%% acting (%.0f%% in the wait action, %.0f%% until you allowed something), %.0f%% waiting for the planner, %.0f%% paused in jobs that go on, %.0f%% other.\n",
+		part(sum.Model), part(sum.Acting), part(sum.Waiting), part(sum.Asked), part(sum.Planner), part(sum.Paused), max(0, 100-part(sum.Model+sum.Acting+sum.Planner+sum.Paused)))
 	fmt.Fprintf(w, "  Turns in which an action failed: %d; that changed nothing: %d; that tried the same again after that: %d.\n", sum.Failed, sum.Same, sum.Retried)
 }

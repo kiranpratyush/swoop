@@ -266,8 +266,9 @@ const spins = 250 * time.Millisecond
 // WaitArrived waits for a page to take the place of another. The old one stays on show,
 // quite still, until the new one has come from afar, so looking for a calm screen would end
 // too soon. What gives it away is the browser itself, which shows that it is loading.
-// before is the screen from before the click.
-func (s *Eye) WaitArrived(ctx context.Context, a Arrival, before *Frame) error {
+// before is the screen from before the click. It reports whether another page came and has
+// come to rest, rather than that it gave up or that nothing was asked for.
+func (s *Eye) WaitArrived(ctx context.Context, a Arrival, before *Frame) (arrived bool, err error) {
 	start := time.Now()
 	prev := before
 	much := before.W*before.H/(tile*tile)/70 + Noise
@@ -278,10 +279,10 @@ func (s *Eye) WaitArrived(ctx context.Context, a Arrival, before *Frame) error {
 	for {
 		cur, err := s.Grab(ctx)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if cur.W != before.W || cur.H != before.H {
-			return nil
+			return false, nil
 		}
 		now := time.Now()
 		if prev != before && differ(prev, cur, a.Bar) { // the click itself may show there too
@@ -297,14 +298,14 @@ func (s *Eye) WaitArrived(ctx context.Context, a Arrival, before *Frame) error {
 		prev = cur
 		loading := !moved.IsZero() && now.Sub(moved) < spins
 		switch {
-		case now.Sub(start) >= a.Max,
-			there && now.Sub(last) >= a.Quiet && (!loading || now.Sub(last) >= a.Late),
-			!there && !loading && now.Sub(start) >= a.Start:
-			return nil
+		case there && now.Sub(last) >= a.Quiet && (!loading || now.Sub(last) >= a.Late):
+			return true, nil
+		case now.Sub(start) >= a.Max, !there && !loading && now.Sub(start) >= a.Start:
+			return false, nil
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return false, ctx.Err()
 		case <-time.After(15 * time.Millisecond):
 		}
 	}

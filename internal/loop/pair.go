@@ -76,7 +76,17 @@ type Pair struct {
 	Triage Mind
 	unseen map[Mind][]string // requests a mind was not asked about, so does not know of
 
+	held time.Duration // see Held
+
 	told string // an answer the hands did not give themselves, so do not know of
+}
+
+// Held is how long the user has waited for the planner since the last call, though the hands
+// were through.
+func (p *Pair) Held() time.Duration {
+	h := p.held
+	p.held = 0
+	return h
 }
 
 // Rester is a Mind that tidies up between requests.
@@ -191,6 +201,9 @@ func (p *Pair) Run(parent context.Context, task string, steer <-chan string) (st
 			r.Rest()
 		}
 	}
+	if r, ok := p.expert.(Rester); ok {
+		r.Rest()
+	}
 	if p.told = ""; err == nil && !own {
 		p.told = reply
 	}
@@ -211,7 +224,16 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 	done := make(chan outcome, 1)
 	working := false
 	letGo := func() {}
+	var through time.Time // when the hands were
+	judged := func() {
+		if !through.IsZero() {
+			p.held += time.Since(through)
+			through = time.Time{}
+		}
+	}
+	defer judged()
 	work := func(task string) {
+		judged()
 		if p.told != "" {
 			task += fmt.Sprintf("\n(After your last turn the user was told: %q)", clip(p.told, 300))
 			p.told = ""
@@ -378,7 +400,7 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 			}
 
 		case o := <-done:
-			working = false
+			working, through = false, time.Now()
 			reply = o.reply
 			if answer != "" && errors.Is(o.err, context.Canceled) && ctx.Err() == nil {
 				return answer, false, nil // the planner got there first

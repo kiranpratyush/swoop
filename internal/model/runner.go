@@ -37,6 +37,7 @@ type runner struct {
 	did    []string      // their names, and that of one that failed
 	broke  string        // the one that failed
 	waited time.Duration // how long the wait action took
+	asked  time.Duration // how long the user took to allow things
 	final  string        // the reply that came along with the actions
 	halt   error         // set when the whole run must stop, not just this batch
 }
@@ -67,8 +68,9 @@ func (r *runner) run(ctx context.Context, name string, input json.RawMessage) (t
 	if r.last != "" {
 		r.env.Settle(ctx, r.last)
 	}
-	began := time.Now()
+	began, asked := time.Now(), askedOf(r.env)
 	res, err := attempt(ctx, r.env, name, input)
+	r.asked += askedOf(r.env) - asked
 	r.env.Did(name, input, err)
 	r.did = append(r.did, name)
 	if name == "wait" {
@@ -85,6 +87,14 @@ func (r *runner) run(ctx context.Context, name string, input json.RawMessage) (t
 	r.last = name
 	r.acts++
 	return res, nil
+}
+
+// askedOf is how long an Env has waited for the user's approval so far, if it ever does.
+func askedOf(env tool.Env) time.Duration {
+	if a, ok := env.(interface{ Asked() time.Duration }); ok {
+		return a.Asked()
+	}
+	return 0
 }
 
 // attempt carries out an action. A fault in a tool is told to the model like any other
