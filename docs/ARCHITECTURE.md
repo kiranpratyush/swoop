@@ -1250,6 +1250,8 @@ A test for a bug should fail without your fix. Try that once.
 
 ### Send it in
 
+Looking for something to work on? [The roadmap](ROADMAP.md) has ideas with a place to begin and a way to tell when they are done.
+
 1. Fork the repository on GitHub, clone your fork, and make a branch: `git switch -c my-change`.
 2. Keep to one subject in each pull request. For something big, open an [issue](https://github.com/kiranpratyush/swoop/issues) first and ask.
 3. Write the commit message as the others are written (`git log` shows them): a first line that says what swoop does now, such as "Rest before a drag grabs, and let it hold a key", then why, in plain words, with numbers if you measured something.

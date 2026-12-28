@@ -183,7 +183,7 @@ To compare models: `SWOOP_LIVE=1 SWOOP_MINDS="claude-haiku-5-5 claude-sonnet-5-6
 
 ## Layers
 
-New to this? [How swoop works, and how to build it](docs/ARCHITECTURE.md) explains everything from the beginning, with a [tiny agent](docs/mini/main.go) to start from. [What changed lately, and what it brought](docs/UPDATES-DRAW-LATENCY-RECHECK.md) has the details and the measurements.
+New to this? [How swoop works, and how to build it](docs/ARCHITECTURE.md) explains everything from the beginning, with a [tiny agent](docs/mini/main.go) to start from. [What changed lately, and what it brought](docs/UPDATES-DRAW-LATENCY-RECHECK.md) has the details and the measurements. [The roadmap](docs/ROADMAP.md) lists what could come next.
 
 Each knows only the one below it through an interface, so the loop can be put on top of something else, and a new system needs nothing above `platform`.
 
