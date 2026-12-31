@@ -52,12 +52,11 @@ It installs what is missing from the system (with `sudo`, on Arch and Debian), b
 
 ### Run it without installing
 
-    swoop/run.sh             # builds what changed, and starts it
-    swoop/run.sh stop        # ends it
+    swoop/run.sh
 
-In WSL this builds swoop for Windows and runs it there; that needs Go, and `sudo apt install gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64`. What follows `run.sh` goes to swoop, such as `setup`, `config` or `"open the calculator"`.
+It builds swoop and starts it, on Linux or, from WSL, on Windows. That needs Go, and in WSL `sudo apt install gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64`. The first time, it goes through the setup.
 
-Nothing is put into your PATH or among your programs. Settings, history and speech models are still kept where an installed swoop has them; `uninstall.sh --all` removes them, in WSL with `--windows`.
+Settings, history and speech models are kept where an installed swoop has them; `uninstall.sh --all` removes them, in WSL with `--windows`.
 
 ### Uninstall
 
