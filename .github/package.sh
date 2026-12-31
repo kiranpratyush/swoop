@@ -1,6 +1,11 @@
 #!/bin/bash
 # Builds swoop with the libraries and licence texts it is passed on with: package.sh DIR
+# On Linux and in WSL, "package.sh --windows DIR" builds the one for Windows.
 set -euo pipefail
+if [ "$1" = --windows ]; then
+  shift
+  export GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc CXX=x86_64-w64-mingw32-g++
+fi
 out=$1; mkdir -p "$out/licences"
 module() { go list -m -f '{{.Dir}}' "$1"; }
 unix() { if command -v cygpath >/dev/null; then cygpath "$1"; else echo "$1"; fi; }

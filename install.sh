@@ -52,7 +52,7 @@ main() {
   mkdir -p "$tmp/new"
   if [ "$source" ] && [ "$windows" ]; then
     echo "Building swoop for Windows from $source..."
-    (cd "$source" && GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc CXX=x86_64-w64-mingw32-g++ .github/package.sh "$tmp/new")
+    (cd "$source" && .github/package.sh --windows "$tmp/new")
   elif [ "$source" ]; then
     echo "Building swoop from $source..."
     # The libraries for speech lie beside the program, so that it does not need Go's cache.
