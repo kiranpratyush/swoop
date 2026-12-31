@@ -68,6 +68,8 @@ type Desktop struct {
 
 	restX, restY int // the system's pointer when we last looked
 	resting      bool
+	turn         chan struct{} // held by an action that uses the screen, or by a question of others
+	aside        atomic.Bool   // the mouse was moved to answer such a question
 
 	start   start
 	came    map[string]string // the windows of what swoop launched, by the program's name
@@ -110,7 +112,7 @@ type view struct {
 }
 
 func Open(cfg Config, sys platform.Platform, with ...plugin.Plugin) (*Desktop, error) {
-	d := &Desktop{Diary: tool.NewDiary(), cfg: cfg, sys: sys, Gate: &gate.Gate{}, views: map[string]*view{}, came: map[string]string{}}
+	d := &Desktop{Diary: tool.NewDiary(), cfg: cfg, sys: sys, Gate: &gate.Gate{}, views: map[string]*view{}, came: map[string]string{}, turn: make(chan struct{}, 1)}
 	name := cfg.Output
 	if name == "" {
 		name = d.focusedMonitor()
@@ -476,6 +478,9 @@ func (d *Desktop) mayLoad(ctx context.Context, name string, raw json.RawMessage)
 
 // Interrupted reports whether the pointer moved since the last observation.
 func (d *Desktop) Interrupted() error {
+	if d.aside.Swap(false) {
+		d.resting = false
+	}
 	if !d.cfg.Takeover || !d.resting || d.co.on != "" || d.Gate.Open() { // on a screen of its own it waits instead
 		return nil
 	}
@@ -519,8 +524,23 @@ func (d *Desktop) do(ctx context.Context, name string, raw json.RawMessage) (too
 			return tool.Result{}, err
 		}
 	}
-	if is.Ask != nil && !own(ctx) {
-		if err := d.approve(ctx, is, raw); err != nil {
+	uses := !is.Quiet && !is.Harmless && name != "wait"
+	asks := is.Ask != nil && !own(ctx)
+	if uses || asks {
+		done, err := d.still(ctx)
+		if err != nil {
+			return tool.Result{}, err
+		}
+		if uses {
+			defer done()
+		}
+		if asks {
+			err = d.approve(ctx, is, raw)
+		}
+		if !uses {
+			done()
+		}
+		if err != nil {
 			return tool.Result{}, err
 		}
 	}
@@ -559,6 +579,45 @@ func (d *Desktop) do(ctx context.Context, name string, raw json.RawMessage) (too
 		d.noteTarget()
 	}
 	return res, err
+}
+
+// still waits until nothing else uses the screen, and keeps it so until done is called. If it
+// had to wait and the user went to another window meanwhile, the screen is theirs.
+func (d *Desktop) still(ctx context.Context) (done func(), err error) {
+	done = func() { <-d.turn }
+	select {
+	case d.turn <- struct{}{}:
+		return done, nil
+	default:
+	}
+	before, _ := d.focusedWindow()
+	select {
+	case d.turn <- struct{}{}:
+	case <-ctx.Done():
+		return nil, context.Cause(ctx)
+	}
+	if now, _ := d.focusedWindow(); now.ID != before.ID {
+		done()
+		return nil, ErrTakeover
+	}
+	return done, nil
+}
+
+// Aside has the user asked something that is not about the work here, such as what another
+// agent may do. It comes between two actions, and none follows until ask returns.
+func (d *Desktop) Aside(ctx context.Context, ask func() error) error {
+	select {
+	case d.turn <- struct{}{}:
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	}
+	defer func() { <-d.turn }()
+	before, _ := d.focusedWindow()
+	err := ask()
+	if now, _ := d.focusedWindow(); now.ID == before.ID { // they moved the mouse only to answer
+		d.aside.Store(true)
+	}
+	return err
 }
 
 // named is what a model can write instead of a long text: {{kept}} for what an app has

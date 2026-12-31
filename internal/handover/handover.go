@@ -694,6 +694,8 @@ func (p *Plugin) Now() string {
 		}
 		what := j.step
 		switch {
+		case j.Question != "":
+			what = "asks: " + clip(j.Question, 200)
 		case j.waiting > 0:
 			what = "waits for you"
 		case what == "":

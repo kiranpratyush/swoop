@@ -186,7 +186,7 @@ func (p *painter) panel(s state) *image.RGBA {
 	}
 	if s.beside != "" && !asks {
 		for i, l := range strings.Split(s.beside, "\n") {
-			add(l, p.small, p.accent, 2, 8*max(0, 1-i))
+			add(l, p.small, p.accent, 4, 8*max(0, 1-i))
 		}
 	}
 	hint := p.hint(s)

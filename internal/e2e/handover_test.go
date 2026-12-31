@@ -83,6 +83,7 @@ read end
 	w.until("the first question", says("Allow this?", 1))
 	yes()
 	w.until("claude's wish", says("make install", 1))
+	w.until("the end of the request", says("done in", 1))
 	io.WriteString(in, "please tell me what two and two is\n")
 	w.until("something else meanwhile", says("Four.", 1))
 	w.until("the wish again", says("make install", 2))
@@ -100,5 +101,40 @@ read end
 	r := w.requests()
 	if all := fmt.Sprint(r[len(r)-1].Messages); !strings.Contains(all, "waits for the user's answer") {
 		t.Error("the model did not know of the question")
+	}
+}
+
+// swoop may wait for the agent in the middle of a request. The agent's wish is shown then too,
+// or both would wait for ever, and its result is what swoop goes on with.
+func TestHandoverWithin(t *testing.T) {
+	w := setupApp(t, "",
+		reply{calls: []call{{name: "handover", input: `{"agent":"claude","task":"find the name","folder":"~"}`}}},
+		reply{text: "ONGOING 60: waiting for Claude"}, reply{text: "DONE: Opened lambda-7."})
+	dir := filepath.Dir(w.log)
+	script := `#!/bin/sh
+read task
+echo '{"type":"control_request","request_id":"1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"make names"}}}'
+read a; echo "$a" >>heard
+echo '{"type":"result","result":"It is lambda-7.","session_id":"s"}'
+read end
+`
+	if err := os.WriteFile(filepath.Join(dir, "bin", "claude"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out, in := w.session("-via", "api", "-planner=off", "-voice=false")
+	says := func(s string) func() bool { return func() bool { return strings.Contains(out.String(), s) } }
+	yes := func() {
+		time.Sleep(time.Second) // a yes that comes at once is not meant for the question
+		io.WriteString(in, "yes\n")
+	}
+	io.WriteString(in, "have claude find the name and then open it\n")
+	w.until("the first question", says("Allow this?"))
+	yes()
+	w.until("claude's wish while swoop waits", says("make names"))
+	yes()
+	w.until("the rest of the request", says("Opened lambda-7."))
+	r := w.requests()
+	if last := fmt.Sprint(r[len(r)-1].Messages); !strings.Contains(last, "It is lambda-7.") {
+		t.Errorf("the model was not told: %s", last)
 	}
 }

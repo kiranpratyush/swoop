@@ -429,15 +429,17 @@ type session struct {
 	model   string // that acts
 	stop    chan struct{}
 	mute    chan struct{}
-	others  *handover.Plugin  // nil if it was left out
-	results chan handover.Job // of work that other agents did, and their questions
-	permits chan *permission  // that they want
-	settled chan error        // what became of the one the user is asked for
-	open    *permission       // that one; nil if there is none
-	later   []*permission     // put off while swoop does something else
-	spk     *voice.Speaker    // nil unless -speak
-	ui      *ui.UI            // nil with -panel=false
-	second  voice.Second      // nil if it is not installed
+	others  *handover.Plugin           // nil if it was left out
+	results chan handover.Job          // of work that other agents did, and their questions
+	late    []handover.Job             // that came while swoop was at work
+	shown   atomic.Pointer[permission] // what an agent asks and the user sees now
+	permits chan *permission           // that they want
+	settled chan error                 // what became of the one the user is asked for
+	open    *permission                // that one; nil if there is none
+	later   []*permission              // put off while swoop does something else
+	spk     *voice.Speaker             // nil unless -speak
+	ui      *ui.UI                     // nil with -panel=false
+	second  voice.Second               // nil if it is not installed
 	lis     *voice.Listener
 	deaf    bool // was to listen, but cannot
 
@@ -627,6 +629,13 @@ func (s *session) loop() error {
 	remind := time.NewTicker(3 * time.Minute)
 	defer remind.Stop()
 	for {
+		if len(s.late) > 0 {
+			j := s.late[0]
+			s.late = s.late[1:]
+			s.postpone()
+			s.handed(j)
+			continue
+		}
 		permits := s.permits
 		if s.reopen(); s.open != nil {
 			permits = nil // one at a time
@@ -703,9 +712,7 @@ func (s *session) handed(j handover.Job) {
 	if j.Stopped() {
 		return
 	}
-	sum := j.Summary()
-	fmt.Fprintf(os.Stderr, "\r\033[K%s\n", j.Result())
-	s.past.add(entry{At: time.Now(), Said: "(job " + fmt.Sprint(j.ID) + " for " + j.Agent + ") " + j.Task, Reply: sum, Outcome: "done"})
+	sum := s.came(j)
 	if j.Err == nil && j.Then != "" {
 		err := s.work(event{text: j.Then, with: "(" + j.Agent + " has finished what you handed over for the user. This is what you were to do with the result then. Do not hand it over again.)\n" + j.Handed()})
 		if err == nil {
@@ -715,6 +722,14 @@ func (s *session) handed(j handover.Job) {
 	}
 	s.backend.Aside(fmt.Sprintf("job %d of %s ended; handover op result has its answer", j.ID, j.Agent))
 	s.tell(sum, j.Err != nil)
+}
+
+// came notes the result of a job, and returns the gist of it.
+func (s *session) came(j handover.Job) string {
+	sum := j.Summary()
+	fmt.Fprintf(os.Stderr, "\r\033[K%s\n", j.Result())
+	s.past.add(entry{At: time.Now(), Said: "(job " + fmt.Sprint(j.ID) + " for " + j.Agent + ") " + j.Task, Reply: sum, Outcome: "done"})
+	return sum
 }
 
 // follow keeps the panel current on what other agents are doing.
@@ -1108,9 +1123,22 @@ func (s *session) work(first event) error {
 		}()
 		var out outcome
 		stopped, eof := false, false
+		tick := time.NewTicker(300 * time.Millisecond)
 	wait:
 		for {
+			permits := s.permits
+			if s.reopen(); s.open != nil {
+				permits = nil // one at a time
+			}
 			select {
+			case q := <-permits: // the agent waits for it, and swoop perhaps for the agent
+				s.put(q)
+			case err := <-s.settled:
+				s.settle(err)
+			case j := <-s.results:
+				s.meanwhile(j)
+			case <-tick.C:
+				s.deliver(steer)
 			case out = <-done:
 				break wait
 			case <-s.stop:
@@ -1125,12 +1153,15 @@ func (s *session) work(first event) error {
 					eof = true
 					s.alone.Store(true)
 				case s.answers(e):
-				case speech.Filler(e.text, s.backend.Asking()): // "okay", "wow": not worth interrupting work for
+				case speech.Filler(e.text, s.backend.Asking() || len(s.waiting()) > 0): // "okay", "wow": not worth interrupting work for
 				case e.text != "":
 					said = append(said, e.text)
 					s.desk.Heard(e.text)
 					if s.others != nil {
 						s.others.Heard(e.text)
+					}
+					if s.others != nil {
+						e.with = s.others.Open()
 					}
 					s.ui.Working(e.text)
 					s.ui.Doing("thinking…")
@@ -1142,6 +1173,7 @@ func (s *session) work(first event) error {
 				}
 			}
 		}
+		tick.Stop()
 		cancel()
 		if eof {
 			s.in <- event{eof: true}

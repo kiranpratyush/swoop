@@ -72,9 +72,9 @@ func (s *session) answers(e event) bool {
 		}
 		return true
 	case refusal.MatchString(said):
-		if s.open != nil { // the agent is told what it should do instead
+		if q := s.shown.Load(); q != nil { // the agent is told what it should do instead
 			if len(strings.Fields(said)) > 1 {
-				s.open.said = e.text
+				q.said = e.text
 			}
 			s.desk.Gate.Answer(false)
 			return true
@@ -82,7 +82,7 @@ func (s *session) answers(e event) bool {
 		s.desk.Gate.Answer(false)
 		return len(strings.Fields(said)) == 1 // else it says what to do instead
 	}
-	if s.open != nil { // that has nothing to do with it, so it is asked again afterwards
+	if s.shown.Load() != nil { // that has nothing to do with it, so it is asked again afterwards
 		return false
 	}
 	s.desk.Gate.Answer(false) // they want something else
@@ -104,7 +104,8 @@ func keepDecision(e gate.Entry) {
 }
 
 // permission is something that another agent wants to do, beside what swoop does itself. The
-// user is asked between requests: while a question is open swoop's own hands are tied.
+// user is asked at once, or between two actions of swoop's: while a question is open its own
+// hands are tied.
 type permission struct {
 	ctx     context.Context
 	request tool.Request
@@ -152,7 +153,13 @@ func (s *session) allow(ctx context.Context, ask func(context.Context, tool.Requ
 func (s *session) put(q *permission) {
 	ctx, cancel := context.WithCancelCause(q.ctx)
 	q.putOff, s.open = cancel, q
-	go func() { s.settled <- s.desk.Gate.Ask(ctx, q.request) }()
+	go func() {
+		s.settled <- s.desk.Aside(ctx, func() error {
+			s.shown.Store(q)
+			defer s.shown.Store(nil)
+			return s.desk.Gate.Ask(ctx, q.request)
+		})
+	}()
 }
 
 // settle passes on what became of it.
@@ -203,4 +210,38 @@ func (s *session) question(j handover.Job) {
 	fmt.Fprintf(os.Stderr, "\r\033[K%s asks: %s\n", j.Agent, j.Question)
 	s.tell(j.Agent+" asks: "+j.Question, false)
 	s.asked = time.Now()
+}
+
+// meanwhile is what other agents come up with while swoop works on a request.
+func (s *session) meanwhile(j handover.Job) {
+	s.late = append(s.late, j)
+	if j.Question != "" { // the panel has it in the line about that agent
+		fmt.Fprintf(os.Stderr, "\r\033[K%s asks: %s\n", j.Agent, j.Question)
+		if s.spk != nil {
+			s.spk.Say(j.Agent + " asks: " + j.Question)
+		}
+	}
+}
+
+// deliver gives finished work to the hands, if they are only waiting: most likely for that.
+func (s *session) deliver(steer chan<- string) {
+	if !s.backend.Waits() {
+		return
+	}
+	for i, j := range s.late {
+		if j.Question != "" || j.Stopped() {
+			continue
+		}
+		text := "(This is not from the user. " + j.Agent + " is through with what you handed over, job " + fmt.Sprint(j.ID) + ". Go on with the request now"
+		if j.Then != "" {
+			text += ", and do this with the result: " + j.Then
+		}
+		select {
+		case steer <- text + ". Do not hand it over again.)\n" + j.Handed():
+			s.late = append(s.late[:i:i], s.late[i+1:]...)
+			s.came(j)
+		default:
+		}
+		return
+	}
 }
