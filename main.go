@@ -81,9 +81,9 @@ func main() {
 
 func run() error {
 	via := flag.String("via", "auto", "model access: claude (your signed-in Claude Code CLI), api (API key), or auto")
-	executor := flag.String("model", "claude-haiku-5-5", "model that acts; speed matters most here")
-	brain := flag.String("brain", "claude-sonnet-5-6", "stronger model that plans and checks alongside; off for none")
-	expert := flag.String("expert", "claude-opus-5-6", "strongest model, asked only when the others are stuck; off for none")
+	executor := flag.String("executor", "claude-haiku-5-5", "model that acts; speed matters most here")
+	brain := flag.String("planner", "claude-sonnet-5-6", "stronger model that plans and checks alongside; off for none")
+	expert := flag.String("advisor", "claude-opus-5-6", "strongest model, asked only when the others are stuck; off for none")
 	triage := flag.String("triage", "claude-haiku-5-5", "cheap model that decides whether the planner is needed; off to always ask the planner")
 	keep := flag.Bool("history", true, "remember requests and replies on this machine, so the planner learns what you usually mean")
 	effort := flag.String("effort", "", "thinking effort of the acting model (low, medium, ...); empty is none or low, whichever is the least it is known to take")
@@ -114,9 +114,6 @@ func run() error {
 	dry := flag.Bool("dry-run", false, "print actions without performing them")
 	takeover := flag.Bool("takeover", true, "stop when you move the mouse")
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage); flag.PrintDefaults() }
-	flag.StringVar(executor, "executor", *executor, "same as -model")
-	flag.StringVar(brain, "planner", *brain, "same as -brain")
-	flag.StringVar(expert, "advisor", *expert, "same as -expert")
 	if err := loadConfig(configPath(), flag.CommandLine); err != nil {
 		return err
 	}

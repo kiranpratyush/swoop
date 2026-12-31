@@ -17,7 +17,7 @@ func TestLongJobWakesOnChange(t *testing.T) {
 	again := reply{text: "ONGOING 60: popped; waiting for the next"}
 	w := setupApp(t, "pop.py", again, pop, again, pop, again, pop, reply{text: "Won."}, reply{text: "Won."})
 	t0 := time.Now()
-	out, _ := w.swoop("-brain=off", "keep popping until the game is over")
+	out, _ := w.swoop("-planner=off", "keep popping until the game is over")
 	if n := len(w.events("pop")); n != 3 || len(w.events("early")) != 0 || !strings.Contains(out, "\nWon.\n") {
 		t.Errorf("%d pops, %d early\n%s", n, len(w.events("early")), out)
 	}

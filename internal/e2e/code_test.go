@@ -159,7 +159,7 @@ func TestLiveDictation(t *testing.T) {
 		"public static with mainstream arcs (The other recogniser heard: \"public static void mainstream args\")",
 		"rename max retries to retry limit and save the file",
 	} {
-		w.swoop("-via", "claude", "-brain", "claude-sonnet-5-6", say)
+		w.swoop("-via", "claude", "-planner", "claude-sonnet-5-6", say)
 	}
 	b, _ := os.ReadFile(proj + "/src/UserService.java")
 	got := string(b)

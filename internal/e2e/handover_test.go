@@ -23,7 +23,7 @@ func TestHandover(t *testing.T) {
 		t.Fatal(err)
 	}
 	there := func(name string) bool { _, err := os.Stat(filepath.Join(dir, name)); return err == nil }
-	out, in := w.session("-via", "api", "-brain=off", "-voice=false")
+	out, in := w.session("-via", "api", "-planner=off", "-voice=false")
 	says := func(s string) func() bool { return func() bool { return strings.Contains(out.String(), s) } }
 
 	io.WriteString(in, "have claude find the bug\n")
@@ -71,7 +71,7 @@ read end
 		b, _ := os.ReadFile(filepath.Join(dir, "heard"))
 		return strings.Split(strings.TrimSpace(string(b)), "\n")
 	}
-	out, in := w.session("-via", "api", "-brain=off", "-voice=false")
+	out, in := w.session("-via", "api", "-planner=off", "-voice=false")
 	says := func(s string, n int) func() bool {
 		return func() bool { return strings.Count(out.String(), s) >= n }
 	}

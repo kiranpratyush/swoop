@@ -107,7 +107,7 @@ func TestSpokenStopReleasesMouse(t *testing.T) {
 	w.realHome()
 	wav := filepath.Join(filepath.Dir(w.log), "say.wav")
 	recording(t, wav, 500*time.Millisecond, "Drag the box to the right.", 2500*time.Millisecond, "Okay, stop!", 2*time.Second)
-	out, _ := w.session("-via", "api", "-brain=off", "-mic", wav)
+	out, _ := w.session("-via", "api", "-planner=off", "-mic", wav)
 	w.until("press", func() bool { return len(w.events("press")) == 1 })
 	w.until("release", func() bool { return len(w.events("release")) == 1 })
 	w.until("stopped", func() bool { return strings.Contains(out.String(), "stopped") })
@@ -235,7 +235,7 @@ func started(w *world) time.Time {
 // A long conversation starts afresh without the user noticing: it still knows what was said.
 func TestLiveFreshStart(t *testing.T) {
 	w := live(t)
-	out, in := w.session("-via", "claude", "-voice=false", "-brain", "off", "-context", "1000")
+	out, in := w.session("-via", "claude", "-voice=false", "-planner", "off", "-context", "1000")
 	io.WriteString(in, "My favourite fruit is the papaya. Just say noted.\n")
 	w.until("first reply", func() bool { return strings.Count(out.String(), "done in") == 1 })
 	time.Sleep(4 * time.Second) // until the fresh conversation is ready
@@ -271,7 +271,7 @@ func TestMuteButton(t *testing.T) {
 	w.realHome()
 	wav := filepath.Join(filepath.Dir(w.log), "say.wav")
 	recording(t, wav, 25*time.Second)
-	out, in := w.session("-via", "api", "-brain=off", "-mic", wav)
+	out, in := w.session("-via", "api", "-planner=off", "-mic", wav)
 	w.until("listening", func() bool { return strings.Contains(out.String(), "Listening.") })
 	time.Sleep(time.Second) // the button comes up
 	for _, want := range []string{"microphone muted", "microphone on"} {
@@ -293,7 +293,7 @@ func TestMuteButton(t *testing.T) {
 func TestTypeInPanel(t *testing.T) {
 	w := setup(t,
 		reply{calls: []call{{name: "left_click", input: entry}, {name: "type", input: `{"text":"from swoop"}`}, {name: "left_click", input: submit}}}, reply{text: "written"}, reply{text: "all right"})
-	out, in := w.session("-via", "api", "-brain=off", "-voice=false")
+	out, in := w.session("-via", "api", "-planner=off", "-voice=false")
 	w.until("the start", func() bool { return strings.Contains(out.String(), "swoop: ") })
 	time.Sleep(time.Second) // the panel comes up
 	w.press(1920-14-9-18, 14+9+18)

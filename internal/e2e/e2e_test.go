@@ -304,7 +304,7 @@ func (w *world) triage() string {
 func (w *world) swoop(args ...string) (string, []map[string]float64) {
 	w.t.Helper()
 	trace := w.log + ".trace"
-	c := exec.Command(bin, append([]string{"-trace", trace, "-brain", w.brain(), "-triage", w.triage()}, args...)...)
+	c := exec.Command(bin, append([]string{"-trace", trace, "-planner", w.brain(), "-triage", w.triage()}, args...)...)
 	c.Env = w.env
 	out, err := c.CombinedOutput()
 	w.t.Logf("swoop:\n%s", out)
@@ -423,7 +423,7 @@ func TestStopMidDragThenContinue(t *testing.T) {
 			{name: "left_mouse_down", input: `{}`},
 		}},
 		reply{text: "second task done"})
-	c := exec.Command(bin, "-voice=false", "-brain=off")
+	c := exec.Command(bin, "-voice=false", "-planner=off")
 	c.Env = w.env
 	in, _ := c.StdinPipe()
 	var out bytes.Buffer

@@ -14,8 +14,7 @@ import (
 func TestConfig(t *testing.T) {
 	flags := func() (*flag.FlagSet, *string, *bool) {
 		f := flag.NewFlagSet("", flag.ContinueOnError)
-		m := f.String("model", "a", "")
-		f.StringVar(m, "executor", *m, "")
+		m := f.String("executor", "a", "")
 		f.String("planner", "", "")
 		f.String("advisor", "", "")
 		f.String("triage", "", "")
@@ -42,7 +41,7 @@ func TestConfig(t *testing.T) {
 	if err := loadConfig(path, f); err != nil || *m != "b" || *panel {
 		t.Error(err, *m, *panel)
 	}
-	if f.Parse([]string{"-model", "c"}); *m != "c" {
+	if f.Parse([]string{"-executor", "c"}); *m != "c" {
 		t.Error("the command line must win")
 	}
 	for _, bad := range []string{"nonsense", "plannr = x", "panel = maybe"} {
