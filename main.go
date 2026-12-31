@@ -264,6 +264,9 @@ func run() error {
 				p.Draft = s.ui.Doing
 			}
 			web.Ask = s.ui.Doing
+			if s.others != nil {
+				go s.follow()
+			}
 			s.ui.Typable(func(line string) {
 				fmt.Fprintf(os.Stderr, "\r\033[K> %s  (typed)\n", line)
 				s.in <- typed(line)
@@ -712,6 +715,17 @@ func (s *session) handed(j handover.Job) {
 	}
 	s.backend.Aside(fmt.Sprintf("job %d of %s ended; handover op result has its answer", j.ID, j.Agent))
 	s.tell(sum, j.Err != nil)
+}
+
+// follow keeps the panel current on what other agents are doing.
+func (s *session) follow() {
+	shown := ""
+	for range time.Tick(time.Second) {
+		if now := s.others.Now(); now != shown {
+			shown = now
+			s.ui.Beside(now)
+		}
+	}
 }
 
 // tell shows a reply where the user is looking, not only in the terminal.

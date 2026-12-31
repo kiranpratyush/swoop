@@ -120,6 +120,18 @@ func playClaude() {
 		return at(m, "response", "response")
 	}
 	reply := "Fixed it.\n\nDetails"
+	if strings.Contains(task, "patient") {
+		put(map[string]any{"type": "assistant", "message": map[string]any{"content": []any{map[string]any{"type": "tool_use", "name": "Read", "input": map[string]any{"file_path": "/home/me/shop/look.go"}}}}})
+		os.WriteFile("ready", nil, 0o600)
+		for {
+			if _, err := os.Stat("go"); err == nil {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		put(map[string]any{"type": "result", "subtype": "success", "result": "alone", "session_id": "c-1"})
+		reply = fmt.Sprint("then heard ", at(in.next(), "message", "content"))
+	}
 	if strings.Contains(task, "permit") {
 		r := ask("Bash", map[string]any{"command": "make install"})
 		reply = fmt.Sprint(at(r, "behavior"), ": ", at(r, "message"), at(r, "updatedInput", "command"))
@@ -168,6 +180,27 @@ func playACP(name string) {
 			say("Let me look.")
 			note(map[string]any{"sessionUpdate": "tool_call", "title": "look", "kind": "read"})
 			switch {
+			case strings.HasPrefix(task, "While you"): // it was said after the turn
+				say("then heard " + task)
+			case strings.HasPrefix(task, "patient"):
+				os.WriteFile("ready", nil, 0o600)
+				more := in.next()
+				text := at(more["params"].(map[string]any)["prompt"].([]any)[0], "text")
+				switch name {
+				case "copilot": // takes it at its next step, as one turn
+					say(fmt.Sprint("heard ", text))
+					put(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "cancelled"}})
+				case "agy": // one turn after the other
+					say("the first answer")
+					put(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+					say(fmt.Sprint("heard ", text))
+				default: // not while it works
+					put(map[string]any{"jsonrpc": "2.0", "id": more["id"], "error": map[string]any{"code": -1, "message": "busy"}})
+					say("alone")
+					put(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+					continue
+				}
+				id = more["id"]
 			case strings.HasPrefix(task, "permit"):
 				put(map[string]any{"jsonrpc": "2.0", "id": 0, "method": "session/request_permission", "params": map[string]any{
 					"toolCall": map[string]any{"title": "Install", "kind": "execute", "rawInput": map[string]any{"CommandLine": "make install"}},

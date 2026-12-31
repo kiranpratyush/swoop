@@ -45,6 +45,10 @@ type order struct {
 type host interface {
 	// opened tells which session it is.
 	opened(session string)
+	// step notes what it is doing, for the user to see.
+	step(what string)
+	// tells sets how the agent is told more while it works; nil when it no longer can be.
+	tells(func(text string) error)
 	// permit returns nil if the user allows it, else why not.
 	permit(what, text string) error
 	// ask returns the user's answer to a question.

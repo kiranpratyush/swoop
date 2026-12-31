@@ -13,6 +13,7 @@ import (
 	"image"
 	"io"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"swoop/internal/agents"
@@ -20,6 +21,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"swoop/internal/acp"
 	"swoop/internal/command"
@@ -48,9 +50,11 @@ type Job struct {
 
 	agent   agent
 	careful bool
-	screen  bool        // it is shown the user's screen
-	lost    bool        // it has to find the project itself
-	picture []byte      // of the screen
+	screen  bool   // it is shown the user's screen
+	lost    bool   // it has to find the project itself
+	picture []byte // of the screen
+	step    string // what it is doing
+	tell    func(string) error
 	around  string      // what the user said, and has on the screen
 	waiting int         // for the user, with so many things
 	answer  chan string // to the open question
@@ -161,14 +165,15 @@ func (p *Plugin) Tools(h plugin.Host) []tool.Tool {
 		}
 		names, about = append(names, a.name), append(about, a.name+" ("+what+")")
 	}
-	return []tool.Tool{tool.With(tool.New("handover", "Give work to a coding agent, and get its result.", `
+	return []tool.Tool{tool.With(tool.New("handover", "Give work to a coding agent, tell it more, and get its result.", `
 - handover gives work to another agent, which does it by itself in a folder: `+strings.Join(about, ", ")+`. Use it when the user names one of them, and for real work on a project: writing or changing a feature, finding a bug, tests, refactoring, questions that take reading much code. Do small edits and whatever is on the screen yourself. You are the go-between of the user and that agent: you pass on what is wanted and what you can see, the agent does the thinking and the work, and you put its answer where the user wants it.
   op start (usual): task says it all, for the agent sees nothing of this conversation but the user's last words, which it gets by itself: what is wanted, file names, errors word for word, limits the user gave. At most 500 letters. screen: true also sends it a picture of the screen, which may show private things: only if it cannot do the task without seeing what is there, such as an error or a design, and never because its answer goes there. folder is the full path of the project if you know it from the user or the screen. If not, leave it out and name the project in the task: the agent finds it. Never look for a project yourself, and never ask the user where it is.`+wsl+` agent is the one the user named, else leave it out. then is what you are to do once the result is there, if the user wants more than to be told: "put the diagram on the open page of Brain Ink". The agent is told of it too, and writes what is needed ready for use; you then only put it there. job goes on with an earlier job, with all that the agent knows from it: for "also add a test" or "no, not like that".
   ask_all has the agent ask the user before every change and command, not only what seems risky: only if they want that.
   swoop asks the user for approval by itself, for the task and later for what the agent may not do unasked. The work takes minutes and goes on beside you: reply at once that the agent is at it. Never wait for it, never answer ONGOING, and do not do the work yourself meanwhile. The result comes by itself.
+  op tell: when the user adds or changes something for an agent that is at work ("tell copilot to skip the tests"), passes on their last words as they are. Leave it to the agent what to do with them.
   op answer: when an agent has asked the user something, gives it their answer, in their words. Never make one up.
   op result: how job stands, or its full answer, and the command that opens its session in the agent's own program. op stop: ends job.`,
-		p.do, tool.OneOf("op?", "start if left out", "start", "answer", "result", "stop"), tool.OneOf("agent?", "who does it", names...),
+		p.do, tool.OneOf("op?", "start if left out", "start", "tell", "answer", "result", "stop"), tool.OneOf("agent?", "who does it", names...),
 		tool.Str("task?", "for start: the whole task"), tool.Str("folder?", "for start: full path of the project, if known"), tool.Bool("screen?", "for start: show the agent the screen"),
 		tool.Str("then?", "for start: what you do with the result"), tool.Int("job?", "number of an earlier job"),
 		tool.Str("answer?", "for answer: what the user said"), tool.Bool("ask_all?", "for start: the user wants to allow each step")),
@@ -278,6 +283,8 @@ func (p *Plugin) do(ctx context.Context, in input) (tool.Result, error) {
 		return p.start(ctx, in)
 	case "answer":
 		return p.reply(in)
+	case "tell":
+		return p.tell(in)
 	case "result", "stop":
 		j, err := p.find(in.Job)
 		if err != nil {
@@ -303,7 +310,7 @@ func (p *Plugin) do(ctx context.Context, in input) (tool.Result, error) {
 		}
 		return tool.Result{Text: fmt.Sprintf("Job %d: %s has been at it for %v. The result comes by itself; do not wait for it.", j.ID, j.Agent, time.Since(j.began).Round(time.Second))}, nil
 	}
-	return tool.Result{}, fmt.Errorf("op is start, answer, result or stop, not %q", in.Op)
+	return tool.Result{}, fmt.Errorf("op is start, tell, answer, result or stop, not %q", in.Op)
 }
 
 // errStopped is why a job ended that the user no longer wanted.
@@ -541,6 +548,18 @@ func (d *desk) opened(session string) {
 	d.j.Session = session
 }
 
+func (d *desk) step(what string) {
+	d.p.mu.Lock()
+	defer d.p.mu.Unlock()
+	d.j.step = short(what)
+}
+
+func (d *desk) tells(f func(string) error) {
+	d.p.mu.Lock()
+	defer d.p.mu.Unlock()
+	d.j.tell = f
+}
+
 // waits counts for how long a job waits for the user, which is not held against it.
 func (d *desk) waits() (over func()) {
 	d.p.mu.Lock()
@@ -621,6 +640,99 @@ func (p *Plugin) Questions() (out []Job) {
 	return out
 }
 
+var errThrough = errors.New("it is through already. To go on with it, start with its job number")
+
+// tell passes the user's own words on to an agent at work. They are not the model's, so there is
+// nothing to approve.
+func (p *Plugin) tell(in input) (tool.Result, error) {
+	j, err := p.find(in.Job)
+	if err != nil {
+		return tool.Result{}, err
+	}
+	p.mu.Lock()
+	if in.Job == 0 { // the last one that is still at work
+		for _, o := range p.jobs {
+			if o.tell != nil {
+				j = o
+			}
+		}
+	}
+	tell, question, said := j.tell, j.Question, ""
+	if len(p.heard) > 0 {
+		said = p.heard[len(p.heard)-1]
+	}
+	p.mu.Unlock()
+	select {
+	case <-j.done:
+		return tool.Result{}, fmt.Errorf("job %d: %w", j.ID, errThrough)
+	default:
+	}
+	switch {
+	case question != "":
+		return tool.Result{}, fmt.Errorf("job %d waits for the user's answer to: %s. If that is what they said, use op answer", j.ID, question)
+	case said == "":
+		return tool.Result{}, errors.New("the user has said nothing that could be passed on")
+	case tell == nil:
+		return tool.Result{}, fmt.Errorf("job %d is just starting or ending; try again in a moment", j.ID)
+	}
+	if err := tell(said); err != nil {
+		return tool.Result{}, fmt.Errorf("job %d: %w", j.ID, err)
+	}
+	return tool.Result{Text: fmt.Sprintf("%s has been told, in the user's words: %q. Tell the user so and end here.", j.Agent, said)}, nil
+}
+
+// Now is what the agents are doing, a line for each that is at work; empty if none is.
+func (p *Plugin) Now() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var all []string
+	for _, j := range p.jobs {
+		select {
+		case <-j.done:
+			continue
+		default:
+		}
+		what := j.step
+		switch {
+		case j.waiting > 0:
+			what = "waits for you"
+		case what == "":
+			what = "starting"
+		}
+		all = append(all, j.Agent+" \u00b7 "+since(time.Since(j.began))+" \u00b7 "+what)
+	}
+	const most = 2
+	if n := len(all) - most; n > 0 {
+		all = append(all[:most], fmt.Sprintf("and %d more", n))
+	}
+	return strings.Join(all, "\n")
+}
+
+// since changes seldom, so that the panel need not be drawn every second.
+func since(d time.Duration) string {
+	if d < time.Minute {
+		return fmt.Sprintf("%d s", int(d.Seconds())/5*5)
+	}
+	return fmt.Sprintf("%d min", int(d.Minutes()))
+}
+
+var long = regexp.MustCompile(`(?:[A-Za-z]:|~)?(?:[/\\][\w.@+-]+){2,}[/\\]?`)
+
+// short is a step as it fits in a line: of a path, only its end.
+func short(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return ' '
+		}
+		return r
+	}, s)
+	s = long.ReplaceAllStringFunc(s, func(p string) string {
+		p = strings.TrimRight(p, `/\`)
+		return p[strings.LastIndexAny(p, `/\`)+1:]
+	})
+	return clip(strings.Join(strings.Fields(s), " "), 80)
+}
+
 func (p *Plugin) reply(in input) (tool.Result, error) {
 	said := strings.TrimSpace(in.Answer)
 	if said == "" {
@@ -637,7 +749,7 @@ func (p *Plugin) reply(in input) (tool.Result, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if j.Question == "" {
-		return tool.Result{}, fmt.Errorf("job %d has asked nothing. To tell an agent more, wait until it is through, and start with job %d", j.ID, j.ID)
+		return tool.Result{}, fmt.Errorf("job %d has asked nothing. To tell it more, use op tell", j.ID)
 	}
 	j.Question = ""
 	j.answer <- said // there is room: only an open question is answered, and once

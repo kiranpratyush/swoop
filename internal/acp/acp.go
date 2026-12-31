@@ -59,6 +59,8 @@ type Conn struct {
 	Permit func(call json.RawMessage) bool
 	// Began is told when the model begins to say something, and when it uses a tool.
 	Began func()
+	// Step is told what the agent calls each thing that it does.
+	Step func(title string)
 	// Usage is told what the conversation has come to.
 	Usage func(Usage)
 
@@ -177,6 +179,7 @@ func (c *Conn) update(params json.RawMessage) {
 	var q struct {
 		Update struct {
 			SessionUpdate, MessageID string
+			Title                    string
 			Content                  json.RawMessage // a list in some updates, which do not matter here
 			Usage
 		}
@@ -198,6 +201,9 @@ func (c *Conn) update(params json.RawMessage) {
 	case "tool_call":
 		c.Forget() // what it said before acting is not the reply
 		began = true
+		if c.Step != nil && q.Update.Title != "" {
+			c.Step(q.Update.Title)
+		}
 	case "usage_update":
 		if c.Usage != nil {
 			c.Usage(u.Usage)

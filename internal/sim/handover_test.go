@@ -60,6 +60,17 @@ func TestLiveHandover(t *testing.T) {
 		}
 		return nil
 	})
+	live(t, "tell", func(t *testing.T, run func(place, ...string) []string) error {
+		o := New()
+		var got []string
+		o.tools = append(o.tools, noted{give, &got})
+		replies := run(o, "have copilot add a login to my shop project", "tell copilot to skip the tests")
+		t.Logf("%s\n%q", got, replies)
+		if len(got) != 2 || !strings.Contains(got[1], `"op":"tell"`) {
+			return fmt.Errorf("it was not told: %q", got)
+		}
+		return nil
+	})
 	live(t, "screen", func(t *testing.T, run func(place, ...string) []string) error {
 		o := New()
 		var got []string
