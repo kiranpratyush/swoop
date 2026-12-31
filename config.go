@@ -20,6 +20,14 @@ func configPath() string {
 const starter = `# swoop settings, read at every start. Any flag of swoop works here (see swoop -h),
 # written as name = value. Flags on the command line win over this file.
 
+# Where the agents are that swoop may use, by their full paths. "swoop setup" fills this in.
+# claude, copilot and agy can run the models below, and take work that you hand over.
+# agent.claude = ~/.local/bin/claude
+# On Windows also in WSL, to hand over work on projects there:
+# agent.claude-wsl = wsl: ~/.local/bin/claude
+# Work can also go to opencode, or any agent that speaks ACP, started as it needs to be:
+# agent.goose = ~/.local/bin/goose acp
+
 # Acts on the screen. Speed matters most here.
 executor = claude-haiku-5-5
 
@@ -86,7 +94,11 @@ func loadConfig(path string, flags *flag.FlagSet) error {
 		if !ok {
 			return fmt.Errorf("%s:%d: want name = value", path, i+1)
 		}
-		if err := flags.Set(strings.TrimSpace(name), strings.TrimSpace(value)); err != nil {
+		name, value = strings.TrimSpace(name), strings.TrimSpace(value)
+		if who, ok := strings.CutPrefix(name, "agent."); ok {
+			name, value = "agent", who+"="+value
+		}
+		if err := flags.Set(name, value); err != nil {
 			return fmt.Errorf("%s:%d: %w", path, i+1, err)
 		}
 	}

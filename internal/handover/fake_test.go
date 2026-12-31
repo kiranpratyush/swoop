@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"swoop/internal/agents"
 )
 
 // The test program plays the agents, if it is started as one. They speak as the real ones did
@@ -42,15 +44,13 @@ func fake(t *testing.T, names ...string) *Plugin {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("PATH", dir+":/usr/bin:/bin")
-	p := New()
-	var with []agent
-	for _, a := range p.agents { // not those of whoever runs the test
-		if at, _ := exec.LookPath(a.command); filepath.Dir(at) == dir {
-			with = append(with, a)
-		}
+	t.Setenv("PATH", "/usr/bin:/bin")
+	var with []agents.Agent
+	for _, n := range names {
+		with = append(with, agents.Agent{Name: n, Path: filepath.Join(dir, n)})
 	}
-	p.agents = with
+	t.Cleanup(agents.Use(with...))
+	p := New()
 	t.Cleanup(p.Close)
 	return p
 }

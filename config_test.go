@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"swoop/internal/agents"
 	"swoop/internal/model"
 )
 
@@ -22,6 +23,7 @@ func TestConfig(t *testing.T) {
 			f.String(k, "", "")
 		}
 		f.Bool("record", false, "")
+		f.Func("agent", "", agents.Set)
 		f.Duration("patience", 0, "")
 		return f, m, f.Bool("panel", true, "")
 	}
@@ -44,7 +46,16 @@ func TestConfig(t *testing.T) {
 	if f.Parse([]string{"-executor", "c"}); *m != "c" {
 		t.Error("the command line must win")
 	}
-	for _, bad := range []string{"nonsense", "plannr = x", "panel = maybe"} {
+	defer agents.Use()()
+	self, _ := os.Executable()
+	os.WriteFile(path, []byte("agent.copilot = "+self+" --x\n"), 0o600)
+	if err := loadConfig(path, f); err != nil {
+		t.Error(err)
+	}
+	if a, err := agents.Get("copilot"); err != nil || a.Path != self || len(a.Args) != 1 {
+		t.Errorf("%+v %v", a, err)
+	}
+	for _, bad := range []string{"agent.copilot = copilot", "nonsense", "plannr = x", "panel = maybe"} {
 		os.WriteFile(path, []byte("\n"+bad), 0o600)
 		if err := loadConfig(path, f); err == nil || !strings.Contains(err.Error(), "config:2") {
 			t.Errorf("%q: %v", bad, err)

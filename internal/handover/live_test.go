@@ -3,10 +3,12 @@ package handover
 import (
 	"context"
 	"os"
+	"os/exec"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"swoop/internal/agents"
 	"swoop/internal/tool"
 )
 
@@ -15,7 +17,12 @@ func TestLiveAgents(t *testing.T) {
 	if os.Getenv("SWOOP_LIVE") == "" {
 		t.Skip("set SWOOP_LIVE=1 to use the real agents")
 	}
-	for _, a := range installed() {
+	for _, k := range known {
+		if at, err := exec.LookPath(k.name); err == nil {
+			agents.Set(k.name + "=" + at)
+		}
+	}
+	for _, a := range configured() {
 		t.Run(a.name, func(t *testing.T) {
 			t.Parallel()
 			p := New()

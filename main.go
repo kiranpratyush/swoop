@@ -13,7 +13,6 @@ import (
 	"io"
 	"math"
 	"os"
-	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
@@ -22,6 +21,7 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 
+	"swoop/internal/agents"
 	"swoop/internal/apps"
 	"swoop/internal/apps/browser"
 	"swoop/internal/apps/code"
@@ -113,6 +113,7 @@ func run() error {
 	beside := flag.String("cowork", askFirst, "with two screens, let swoop work on one while you use the other: a screen's name, ask, or off")
 	dry := flag.Bool("dry-run", false, "print actions without performing them")
 	takeover := flag.Bool("takeover", true, "stop when you move the mouse")
+	flag.Func("agent", "NAME=PATH of an agent that swoop may use, such as copilot=/usr/bin/copilot; can be given more than once", agents.Set)
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage); flag.PrintDefaults() }
 	if err := loadConfig(configPath(), flag.CommandLine); err != nil {
 		return err
@@ -141,10 +142,9 @@ func run() error {
 		err := usageReport(os.Stdout, openHistory().recent(1<<30), time.Now())
 		shown := map[string]bool{}
 		for _, m := range []string{*executor, *brain, *triage, *expert} {
-			if u := model.Usage(m); u != nil && !shown[u[0]] {
-				shown[u[0]] = true
-				fmt.Printf("\nLeft of the plan that %s uses:\n", u[0])
-				c := exec.Command(u[0], u[1:]...)
+			if name, c := model.Usage(m); c != nil && !shown[name] {
+				shown[name] = true
+				fmt.Printf("\nLeft of the plan that %s uses:\n", name)
 				c.Stdout, c.Stderr = os.Stdout, os.Stderr
 				c.Run()
 			}
@@ -343,7 +343,7 @@ func open(via string, cfg model.Config, desk *desktop.Desktop, brain, triage, ex
 	prompt := loop.PlannerPrompt + past.prompt()
 	if via == "auto" {
 		via = "claude"
-		if _, err := exec.LookPath("claude"); err != nil || os.Getenv("ANTHROPIC_API_KEY") != "" {
+		if _, err := agents.Get("claude"); os.Getenv("ANTHROPIC_API_KEY") != "" || err != nil && os.Getenv("ANTHROPIC_AUTH_TOKEN") != "" {
 			via = "api"
 		}
 	}

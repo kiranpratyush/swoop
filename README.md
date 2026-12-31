@@ -169,6 +169,16 @@ swoop asks you before it uses a tool that is not in `allow`; `"*"` allows all. A
 
 ## Models and cost
 
+swoop uses only the agents that the settings name, by their full paths, and never searches for one. `swoop setup` asks for them:
+
+```ini
+agent.copilot = C:\Users\me\AppData\Roaming\npm\copilot.cmd
+agent.copilot-wsl = wsl: ~/.local/bin/copilot
+agent.goose = "C:\Program Files\goose\goose.exe" acp
+```
+
+`claude`, `copilot` and `agy` run the models below. All of them, `opencode`, and any other agent that speaks the Agent Client Protocol take work that you hand over. With `wsl:` swoop on Windows starts one inside WSL, for work on projects there; it cannot run swoop's own models. A second one of a kind needs only a longer name, such as `copilot-wsl`.
+
 `swoop config` creates the settings file (`~/.config/swoop/config`, on Windows `%APPDATA%\swoop\config`) and shows it:
 
 | Setting | Default | Role |

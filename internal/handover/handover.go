@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"strings"
 	"sync"
 	"syscall"
@@ -68,7 +67,11 @@ func (j Job) Open() string {
 	if j.Session == "" {
 		return ""
 	}
-	return "cd " + quote(j.Folder) + " && " + j.agent.open + j.Session
+	if j.agent.open == "" {
+		return ""
+	}
+	_, there := j.agent.at.Command(j.Folder)
+	return "cd " + quote(there) + " && " + j.agent.open + j.Session
 }
 
 func quote(s string) string {
@@ -82,7 +85,11 @@ func quote(s string) string {
 func (j Job) Result() string {
 	head := fmt.Sprintf("Job %d, %s in %s: %s\n", j.ID, j.Agent, j.Folder, clip(j.Task, 300))
 	if o := j.Open(); o != "" {
-		head += "To see or go on with the session in the agent itself, the user runs: " + o + "\n"
+		where := ""
+		if j.agent.at.WSL {
+			where = " in WSL"
+		}
+		head += "To see or go on with the session in the agent itself, the user runs" + where + ": " + o + "\n"
 	}
 	if j.Err != nil {
 		return head + "It did not finish: " + clip(j.Err.Error(), 1500)
@@ -107,7 +114,7 @@ type Plugin struct {
 	wg     sync.WaitGroup
 }
 
-func New() *Plugin { return &Plugin{agents: installed()} }
+func New() *Plugin { return &Plugin{agents: configured()} }
 
 func (*Plugin) Name() string { return "handover" }
 
@@ -127,12 +134,17 @@ func (p *Plugin) Tools(plugin.Host) []tool.Tool {
 		return nil
 	}
 	var names, about []string
+	wsl := ""
 	for _, a := range p.agents {
-		names, about = append(names, a.name), append(about, a.name+" ("+a.title+")")
+		what := a.title
+		if a.at.WSL {
+			what, wsl = "in WSL, for projects there", " A folder in WSL is given as \\\\wsl.localhost\\Ubuntu\\home\\..., and needs an agent there."
+		}
+		names, about = append(names, a.name), append(about, a.name+" ("+what+")")
 	}
 	return []tool.Tool{tool.With(tool.New("handover", "Give work to a coding agent, and get its result.", `
 - handover gives work to another agent, which does it by itself in a folder: `+strings.Join(about, ", ")+`. Use it when the user names one of them, and for real work on a project: writing or changing a feature, finding a bug, tests, refactoring, questions that take reading much code. Do small edits and whatever is on the screen yourself.
-  op start (usual): task says it all, for the agent sees neither the screen nor this conversation: what is wanted, file names, errors word for word, limits the user gave. At most 500 letters. folder is the project, full path. agent is the one the user named, else leave it out. then is what you are to do once the result is there, if the user wants more than to be told: "draw it as a Mermaid diagram on the open page of Brain Ink". job goes on with an earlier job, with all that the agent knows from it: for "also add a test" or "no, not like that".
+  op start (usual): task says it all, for the agent sees neither the screen nor this conversation: what is wanted, file names, errors word for word, limits the user gave. At most 500 letters. folder is the project, full path.`+wsl+` agent is the one the user named, else leave it out. then is what you are to do once the result is there, if the user wants more than to be told: "draw it as a Mermaid diagram on the open page of Brain Ink". job goes on with an earlier job, with all that the agent knows from it: for "also add a test" or "no, not like that".
   ask_all has the agent ask the user before every change and command, not only what seems risky: only if they want that.
   swoop asks the user for approval by itself, for the task and later for what the agent may not do unasked. The work takes minutes and goes on beside you: reply at once that the agent is at it. Never wait for it, never answer ONGOING, and do not do the work yourself meanwhile. The result comes by itself.
   op answer: when an agent has asked the user something, gives it their answer, in their words. Never make one up.
@@ -172,7 +184,7 @@ func (p *Plugin) plan(in input) (*Job, error) {
 		if err != nil {
 			return nil, err
 		}
-		j.Folder, j.agent = dir, p.agents[0]
+		j.Folder, j.agent = dir, pick(p.agents, dir)
 		if in.Agent != "" {
 			found := false
 			for _, a := range p.agents {
@@ -181,7 +193,7 @@ func (p *Plugin) plan(in input) (*Job, error) {
 				}
 			}
 			if !found {
-				return nil, fmt.Errorf("%s is not installed here", in.Agent)
+				return nil, fmt.Errorf("the settings have no agent called %s", in.Agent)
 			}
 		}
 	}
@@ -356,9 +368,12 @@ func (p *Plugin) Close() {
 const manner = "\n\n(The user reads your final answer in a small panel. Begin it with a summary of at most 40 words in one plain paragraph: what came of it, how you checked it, what is left. Details may follow after an empty line.)"
 
 func (p *Plugin) run(ctx context.Context, j *Job) (string, error) {
-	o := order{task: j.Task + manner, folder: j.Folder, session: j.Session, careful: j.careful}
-	c := exec.Command(j.agent.command, j.agent.args(o)...)
-	c.Dir = j.Folder
+	if err := j.agent.at.Check(); err != nil {
+		return "", err
+	}
+	o := order{task: j.Task + manner, session: j.Session, careful: j.careful}
+	c, there := j.agent.at.Command(j.Folder, j.agent.args(o)...)
+	o.folder = there
 	c.WaitDelay = time.Second // something it started may hold on to the output
 	errs := &capped{max: 1 << 20}
 	c.Stderr = errs

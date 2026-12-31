@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -41,20 +40,20 @@ const agyAgent = "---\nname: swoop\ndescription: Operates the desktop.\nmainAgen
 
 // startAgy runs the CLI sandboxed. Should it have a tool of its own after all, each use of
 // it is refused when it asks.
-func startAgy(dir, model, _ /* part of the name */, prompt string, act *actor) (process, error) {
+func startAgy(cli command, dir, model, _ /* part of the name */, prompt string, act *actor) (process, error) {
 	if act != nil {
 		prompt += agyActs + string(act.schema)
 	} else {
 		prompt += agyThinks
 	}
-	agents := filepath.Join(dir, ".agents", "agents")
-	if err := os.MkdirAll(agents, 0o700); err != nil {
+	about := filepath.Join(dir, ".agents", "agents")
+	if err := os.MkdirAll(about, 0o700); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(agents, "swoop.md"), []byte(agyAgent+prompt), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(about, "swoop.md"), []byte(agyAgent+prompt), 0o600); err != nil {
 		return nil, err
 	}
-	cmd := exec.Command("agy", "acp", "--sandbox", "--include-default-customizations=false", "--agent", "swoop")
+	cmd := cli(dir, "acp", "--sandbox", "--include-default-customizations=false", "--agent", "swoop")
 	return startACP(cmd, dir, model, "", act, dialect{
 		name:   "agy",
 		unseen: true,

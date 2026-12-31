@@ -4,25 +4,32 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os/exec"
+	"slices"
 	"strings"
 
 	"swoop/internal/acp"
+	"swoop/internal/agents"
 )
 
-// agent is a program with a harness of its own for coding and other long work. It uses the
+// kind is a program with a harness of its own for coding and other long work. It uses the
 // user's own settings, sign-in and rules there. None is ever told to skip its permissions:
 // what it may not do by itself, it asks the user for, through swoop.
-type agent struct {
-	name    string
-	title   string // as the user knows it
-	command string
-	args    func(o order) []string
-	talk    func(l *acp.Lines, h host, o order) (reply string, err error)
+type kind struct {
+	name  string // the settings' name for it begins with this
+	title string // as the user knows it
+	args  func(o order) []string
+	talk  func(l *acp.Lines, h host, o order) (reply string, err error)
 	// halt is what to send so that it stops, if ending the program may not be enough: OpenCode
 	// can leave the work to a server that goes on.
 	halt func(session string) any
 	open string // the command with which the user goes on with a session by themselves
+}
+
+// agent is one of them, as the settings have it.
+type agent struct {
+	kind
+	name string
+	at   agents.Agent
 }
 
 // order is what an agent is to do.
@@ -49,12 +56,12 @@ func speaksACP(o acpOptions, args ...string) (func(order) []string, func(*acp.Li
 	return func(order) []string { return args }, func(l *acp.Lines, h host, j order) (string, error) { return talkACP(l, h, j, o) }
 }
 
-var known = func() []agent {
-	all := []agent{
-		{name: "claude", title: "Claude Code", command: "claude", args: claudeArgs, talk: talkClaude, open: "claude --resume "},
-		{name: "agy", title: "agy", command: "agy", open: "agy --conversation "},
-		{name: "opencode", title: "OpenCode", command: "opencode", open: "opencode --session "},
-		{name: "copilot", title: "Copilot", command: "copilot", open: "copilot --resume="},
+var known = func() []kind {
+	all := []kind{
+		{name: "claude", title: "Claude Code", args: claudeArgs, talk: talkClaude, open: "claude --resume "},
+		{name: "agy", title: "agy", open: "agy --conversation "},
+		{name: "opencode", title: "OpenCode", open: "opencode --session "},
+		{name: "copilot", title: "Copilot", open: "copilot --resume="},
 	}
 	all[1].args, all[1].talk = speaksACP(acpOptions{setting: "mode", usual: "auto", careful: "default"}, "acp")
 	all[2].args, all[2].talk = speaksACP(acpOptions{}, "acp")
@@ -65,32 +72,53 @@ var known = func() []agent {
 	return all
 }()
 
-func installed() (out []agent) {
-	for _, a := range known {
-		if _, err := exec.LookPath(a.command); err == nil {
-			out = append(out, a)
+// configured is the agents that the settings name: one of those above, or such a one with more
+// to its name, as copilot-wsl, or any other that speaks ACP once it is started.
+func configured() (out []agent) {
+	for _, a := range agents.All() {
+		first, more, _ := strings.Cut(a.Name, "-")
+		i := slices.IndexFunc(known, func(k kind) bool { return k.name == first })
+		k := kind{name: a.Name, title: a.Name, halt: acp.Cancel}
+		if i >= 0 {
+			if k = known[i]; more != "" {
+				k.title += " (" + more + ")"
+			}
+		} else {
+			k.args, k.talk = speaksACP(acpOptions{})
 		}
+		out = append(out, agent{kind: k, name: a.Name, at: a})
 	}
 	return out
 }
 
+// pick is the agent for a folder if the user named none: one in WSL for a folder there.
+func pick(all []agent, folder string) agent {
+	distro, _ := agents.Inside(folder)
+	for _, a := range all {
+		if a.at.WSL == (distro != "") {
+			return a
+		}
+	}
+	return all[0]
+}
+
 // about words what an agent wants to do so that the user can judge it: a command as it is, for
 // a file its name and how much is written, and anything else with all that is given to it.
-func about(kind, name, folder string, input json.RawMessage) (what, text string) {
+func about(sort, name, folder string, input json.RawMessage) (what, text string) {
 	var in struct {
 		Command, CommandLine, Cwd                       string
 		File_Path, FilePath, Path, TargetFile, FileName string
 		Content, New_String                             string
 	}
 	json.Unmarshal(input, &in)
-	if c := in.Command + in.CommandLine; c != "" && (kind == "execute" || kind == "") {
+	if c := in.Command + in.CommandLine; c != "" && (sort == "execute" || sort == "") {
 		if in.Cwd != "" && in.Cwd != folder {
 			c = "in " + in.Cwd + ":\n" + c
 		}
 		return "run a command", c
 	}
 	for _, f := range []string{in.File_Path, in.FilePath, in.Path, in.TargetFile, in.FileName} {
-		if f != "" && kind == "edit" {
+		if f != "" && sort == "edit" {
 			f = strings.TrimPrefix(f, folder+"/")
 			if s := in.Content + in.New_String; s != "" {
 				f += fmt.Sprintf(" (%d lines)", strings.Count(strings.TrimRight(s, "\n"), "\n")+1)

@@ -22,7 +22,7 @@ func isCopilot(model string) bool {
 }
 
 // startCopilot gives the CLI none of its own many tools.
-func startCopilot(dir, model, effort, prompt string, act *actor) (process, error) {
+func startCopilot(cli command, dir, model, effort, prompt string, act *actor) (process, error) {
 	args := []string{"--acp", "--available-tools", "swoop-act", "--allow-tool", "swoop", "--disable-builtin-mcps",
 		"--no-custom-instructions", "--no-ask-user", "--no-auto-update", "--log-level", "none"}
 	if _, name, _ := strings.Cut(model, "/"); name != "" {
@@ -31,7 +31,7 @@ func startCopilot(dir, model, effort, prompt string, act *actor) (process, error
 	if effort != "" {
 		args = append(args, "--reasoning-effort", effort)
 	}
-	cmd := exec.Command("copilot", args...)
+	cmd := cli(dir, args...)
 	env, keeps := copilotEnv(dir)
 	cmd.Env = env
 	return startACP(cmd, dir, model, prompt, act, dialect{

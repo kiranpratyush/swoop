@@ -301,10 +301,24 @@ func (w *world) triage() string {
 	return "claude-haiku-5-5"
 }
 
+// clis are the settings for the agents that a test, or else this computer, has.
+func (w *world) clis() (args []string) {
+	for _, n := range []string{"claude", "copilot", "agy", "opencode"} {
+		at := filepath.Join(filepath.Dir(w.log), "bin", n)
+		if _, err := os.Stat(at); err != nil {
+			if at, err = exec.LookPath(n); err != nil {
+				continue
+			}
+		}
+		args = append(args, "-agent", n+"="+at)
+	}
+	return args
+}
+
 func (w *world) swoop(args ...string) (string, []map[string]float64) {
 	w.t.Helper()
 	trace := w.log + ".trace"
-	c := exec.Command(bin, append([]string{"-trace", trace, "-planner", w.brain(), "-triage", w.triage()}, args...)...)
+	c := exec.Command(bin, append([]string{"-trace", trace, "-planner", w.brain(), "-triage", w.triage()}, append(w.clis(), args...)...)...)
 	c.Env = w.env
 	out, err := c.CombinedOutput()
 	w.t.Logf("swoop:\n%s", out)

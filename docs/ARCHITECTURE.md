@@ -161,8 +161,9 @@ Each box is a folder, or a few, under [`internal/`](../internal):
 | **Models** | [`model`](../internal/model) | Talks to Claude, Copilot, Gemini and others |
 | **Tools** | [`tool`](../internal/tool), [`desktop`](../internal/desktop) | What a model can do, what it sees, and sharing screens with you |
 | **Plugins** | [`plugin`](../internal/plugin), [`plugins`](../internal/plugins) | How tools are added, and the list of those that swoop comes with |
+| **Agents** | [`agents`](../internal/agents) | Where Claude Code, Copilot and the like are, as the settings say, and how to start them, also in WSL |
 | **Commands** | [`command`](../internal/command) | Runs shell commands directly, without a terminal, and caps their output |
-| **Handover** | [`handover`](../internal/handover) | Gives work to Claude Code, `agy`, OpenCode or Copilot in the background, brings their questions and wishes for permission to the user, and takes back the result. A new agent is one entry in [`agents.go`](../internal/handover/agents.go) |
+| **Handover** | [`handover`](../internal/handover) | Gives work to Claude Code, `agy`, OpenCode or Copilot in the background, brings their questions and wishes for permission to the user, and takes back the result. A new agent that speaks ACP needs only a line in the settings; one with ways of its own, an entry in [`agents.go`](../internal/handover/agents.go) |
 | **Approval gate** | [`gate`](../internal/gate) | Pauses sensitive actions until you click Allow or type `yes` |
 | **Drawing** | [`draw`](../internal/draw) | A plugin that draws and paints with the mouse |
 | **Apps** | [`apps/browser`](../internal/apps/browser), [`apps/code`](../internal/apps/code) | Work with web pages and VS Code directly, without looking at pixels |
@@ -180,7 +181,7 @@ Beside [`main.go`](../main.go), ten small files in the root folder each own one 
 | File | What it does |
 | --- | --- |
 | [`config.go`](../config.go) | Reads `~/.config/swoop/config` (or `%APPDATA%\swoop\config`) into the same flags the command line uses |
-| [`onboard.go`](../onboard.go) | Runs `swoop setup` and first-run setup: finds installed CLIs, picks models, downloads speech models |
+| [`onboard.go`](../onboard.go) | Runs `swoop setup` and first-run setup: asks where the agents are, picks models, downloads speech models |
 | [`cowork.go`](../cowork.go) | Asks which monitor swoop should use on a two-screen setup and handles "work on the other screen" |
 | [`habits.go`](../habits.go) | Learns repeatable tool sequences in `habits.json` after a model does the same thing twice |
 | [`sites.go`](../sites.go) | Recognises spoken URLs and common sites without calling a model |
@@ -258,7 +259,7 @@ You can read on without this, but it is more fun with the program at hand.
     .github/package.sh out
     out/swoop.exe setup
 
-`setup` finds your agent, downloads the speech models (about 1 GB) and tests the microphone.
+`setup` asks where your agents are and suggests what it finds, downloads the speech models (about 1 GB) and tests the microphone.
 
 **First steps that cannot do harm**
 

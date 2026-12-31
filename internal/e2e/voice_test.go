@@ -81,7 +81,7 @@ func (w *world) realHome() {
 }
 
 func (w *world) session(args ...string) (*safeBuffer, io.Writer) {
-	c := exec.Command(bin, append([]string{"-triage", w.triage()}, args...)...)
+	c := exec.Command(bin, append([]string{"-triage", w.triage()}, append(w.clis(), args...)...)...)
 	c.Env = w.env
 	out := &safeBuffer{}
 	c.Stdout, c.Stderr = out, out
@@ -152,7 +152,7 @@ func liveApp(t *testing.T, script string) *world {
 }
 
 func (w *world) usage() string {
-	c := exec.Command(bin, "usage")
+	c := exec.Command(bin, append(w.clis(), "usage")...)
 	c.Env = w.env
 	out, _ := c.CombinedOutput()
 	return string(out)
