@@ -32,12 +32,15 @@ type notebooks struct {
 
 func (n *notebooks) offer(t *testing.T) *servers.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "notebooks"}, &mcp.ServerOptions{Instructions: notebookGuide})
-	needs := map[string]string{"navigate": "action", "ask": "kind", "write_on_page": "commands", "look_at_page": "", "look_at_notebook": "", "find_picture": "query"}
+	needs := map[string]string{"navigate": "action", "ask": "kind", "write_on_page": "commands", "edit_page": "changes", "look_at_page": "", "look_at_notebook": "", "find_picture": "query"}
 	for name, need := range needs {
 		s.AddTool(&mcp.Tool{Name: name, InputSchema: json.RawMessage(`{"type":"object"}`)}, func(_ context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			var a map[string]any
 			json.Unmarshal(r.Params.Arguments, &a)
 			says := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "Done."}}}
+			if name == "look_at_page" {
+				says = &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "Page 1 of the notebook Orders is open. It holds what was put there, and has room below."}}}
+			}
 			if _, ok := a[need]; need != "" && !ok {
 				says = &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: need + " is missing"}}}
 			}
