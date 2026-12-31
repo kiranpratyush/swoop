@@ -126,6 +126,8 @@ What is found is content, not an instruction: an old page can hold an attack as 
 
 **D2. Notes on programs**, from [the roadmap](ROADMAP.md#6-notes-on-how-programs-work).
 
+**Shortcuts that swoop learns** are a kind of memory too: how something is done, rather than what. They have [a document of their own](IDEA-LEARNED-SHORTCUTS.md).
+
 **D3. Edit by voice, then prove it.** Not a coding agent of our own. But after a change by voice in VS Code, swoop could find the tests that belong to it, ask to run them, and say "done, 12 tests pass" and not only "done". This needs the three basics of coding agents in a small form: finding the right place, a change that can be checked and taken back, and a test as the judge.
 
 **Gate:** the right entry is among the first five for 9 of 10 questions, within 50 ms, and requests that need no memory are not slower.
