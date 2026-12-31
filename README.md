@@ -50,20 +50,14 @@ It installs what is missing from the system (with `sudo`, on Arch and Debian), b
 
 `install.sh --help` lists the other options: `--release`, `--no-packages` and `--no-setup`.
 
-### Run it without installing, from WSL
+### Run it without installing
 
-swoop runs on Windows, but can be built and started from a copy of the repository in WSL. That needs Go, and `sudo apt install gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64`. The first time:
+    swoop/run.sh             # builds what changed, and starts it
+    swoop/run.sh stop        # ends it
 
-```sh
-cd swoop
-.github/package.sh --windows out   # swoop.exe, with the libraries that have to lie beside it
-out/swoop.exe setup                # once: your agents, the speech models and the microphone
-out/swoop.exe
-```
+In WSL this builds swoop for Windows and runs it there; that needs Go, and `sudo apt install gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64`. What follows `run.sh` goes to swoop, such as `setup`, `config` or `"open the calculator"`.
 
-After a change, or `git pull`, run the first line again; it takes some seconds. All else works as usual, such as `out/swoop.exe config` or `out/swoop.exe -voice=false "open the calculator"`. End it with `out/swoop.exe stop` in another terminal.
-
-Nothing is put into your PATH or among your programs. Settings, history and speech models are still kept on Windows, in `%APPDATA%\swoop` and `%LOCALAPPDATA%\swoop`; `./uninstall.sh --windows --all` removes them.
+Nothing is put into your PATH or among your programs. Settings, history and speech models are still kept where an installed swoop has them; `uninstall.sh --all` removes them, in WSL with `--windows`.
 
 ### Uninstall
 
