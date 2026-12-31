@@ -165,7 +165,7 @@ swoop can use any program that speaks MCP. Name it in `~/.config/swoop/mcp.json`
 
 swoop asks you before it uses a tool that is not in `allow`; `"*"` allows all. A server costs one line of the instructions, so `about` is worth writing well. The rest is explained to the model, and the program started, only when it is needed. [All settings](docs/ARCHITECTURE.md#other-programs-over-mcp). Servers that want you to sign in through a browser do not work yet.
 
-[Brain Ink](docs/ARCHITECTURE.md#other-programs-over-mcp) needs no settings: if `brain-ink` is installed, swoop can write in your notebooks, turn their pages and ask about them.
+[Brain Ink](https://github.com/kiranpratyush/brain-ink) comes with its entry for this file, in `docs/swoop`. With it swoop can write in your notebooks, turn their pages and ask about them.
 
 ## Models and cost
 

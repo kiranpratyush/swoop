@@ -463,7 +463,7 @@ A plugin implements [`plugin.Plugin`](../internal/plugin/plugin.go) (`Name()` an
 | Setting | Meaning |
 | --- | --- |
 | `about` | the one line that is always in the instructions. Name the tools and their arguments, and the model mostly needs no more |
-| `guide` | how to use the tools, instead of the server's own descriptions |
+| `guide` | how to use the tools, instead of the server's own instructions and descriptions |
 | `tools` | the ones to offer; all if it is missing |
 | `allow` | the ones to use without asking you; `"*"` for all |
 | `window`, `context` | parts of the class or title of its windows, and a resource that says what they show |
@@ -481,7 +481,7 @@ Fast models mix up such a nested form now and then, and put `tool` among the arg
 
 A server is a stranger. What it returns can try to give the model orders, so you are asked before each tool that is not in `allow`, and variables ending in `_KEY`, `_TOKEN`, `_SECRET` or `_PASSWORD` are kept from it unless `env` passes them on.
 
-Brain Ink is built in as such a server, in `known` in [`settings.go`](../internal/servers/settings.go). An entry `brainink` in the file changes only what it names.
+swoop knows no server by name and looks for none: what is not in the file is not used. How the tools are to be used together a server says itself, in the `instructions` it sends when it is connected to. swoop adds only the tools that those leave out. That way a server and what is said of it change in one place.
 
 ### What makes a good tool
 

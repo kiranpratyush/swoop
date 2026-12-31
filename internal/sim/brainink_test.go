@@ -59,8 +59,9 @@ func newInkDesk(t *testing.T) *inkDesk {
 		time.Sleep(50 * time.Millisecond)
 	}
 	path := filepath.Join(dir, "mcp.json")
-	args, _ := json.Marshal(append(env, bridge, "mcp"))
-	os.WriteFile(path, fmt.Appendf(nil, `{"mcpServers":{"brainink":{"command":"env","args":%s}}}`, args), 0o600)
+	b, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{"brainink": servers.Settings{Command: "env", Args: append(env, bridge, "mcp"),
+		About: notebookAbout, Allow: []string{"*"}, Window: []string{"brain-ink"}, Context: "brainink://context", Timeout: "20m"}}})
+	os.WriteFile(path, b, 0o600)
 	all, err := servers.Load(path)
 	if err != nil || len(all) != 1 {
 		t.Fatal(all, err)

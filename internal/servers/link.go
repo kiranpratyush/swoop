@@ -146,7 +146,7 @@ func (s *Server) transport(said *tail) mcp.Transport {
 	c := exec.Command(s.set.Command, s.set.Args...)
 	c.Stderr = said
 	for _, e := range os.Environ() {
-		if name, _, _ := strings.Cut(e, "="); s.set.own || !secret(name) {
+		if name, _, _ := strings.Cut(e, "="); !secret(name) {
 			c.Env = append(c.Env, e)
 		}
 	}
