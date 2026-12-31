@@ -1,8 +1,6 @@
 package main
 
 import (
-	"bytes"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -36,14 +34,7 @@ func (c *clips) add(audio []float32, heard, alt string) {
 		return
 	}
 	name := time.Now().Format("20060102-150405.000")
-	pcm := voice.PCM(audio)
-	var b bytes.Buffer
-	b.WriteString("RIFF")
-	for _, v := range []any{uint32(36 + len(pcm)), []byte("WAVEfmt "), uint32(16), uint16(1), uint16(1), uint32(16000), uint32(32000), uint16(2), uint16(16), []byte("data"), uint32(len(pcm))} {
-		binary.Write(&b, binary.LittleEndian, v)
-	}
-	b.Write(pcm)
-	if os.WriteFile(filepath.Join(c.dir, name+".wav"), b.Bytes(), 0o600) != nil {
+	if os.WriteFile(filepath.Join(c.dir, name+".wav"), voice.WAV(audio), 0o600) != nil {
 		return
 	}
 	j, _ := json.Marshal(clip{name + ".wav", heard, alt})

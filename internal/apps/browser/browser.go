@@ -34,6 +34,7 @@ type Browser struct {
 	words    []string
 	kept     []entry
 	bare     bool // a private value is readable on screen
+	visual   bool // the page has a large visible canvas that needs a screenshot
 
 	emu     sync.Mutex // guards what events write
 	dialogs map[string]string
@@ -322,6 +323,21 @@ func (b *Browser) page(ctx context.Context, session, js string, out any) error {
 
 var isBrowser = regexp.MustCompile(`(?i)brave|chrom|edge`)
 
+// Loads reports whether pages come and go in the window. One without a name may be a browser.
+func (b *Browser) Loads(w apps.Window) bool {
+	return w.Class == "" || isBrowser.MatchString(w.Class)
+}
+
+// State spares the model the try.
+func (b *Browser) State() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.alive() || b.front.Class != "" && !isBrowser.MatchString(b.front.Class) {
+		return ""
+	}
+	return "The browser tool is not connected and cannot be used now: work in web pages by the screenshot, with mouse, keys and open_url."
+}
+
 func (b *Browser) Describe(ctx context.Context, w apps.Window) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -329,7 +345,7 @@ func (b *Browser) Describe(ctx context.Context, w apps.Window) string {
 	if !isBrowser.MatchString(w.Class) { // also when the compositor cannot say what has focus
 		return ""
 	}
-	b.bare = false
+	b.bare, b.visual = false, false
 	if !b.alive() {
 		go b.connect(context.Background()) // for next time
 		return ""
@@ -353,11 +369,12 @@ func (b *Browser) Describe(ctx context.Context, w apps.Window) string {
 		Cut                   bool
 		Frames                int
 		Bare                  bool
+		Canvas                bool
 	}
 	if err := b.page(ctx, s, "swoop.outline(9000)", &o); err != nil {
 		return "" // a page that draws itself, or one we may not enter: use the screen
 	}
-	b.bare = o.Bare
+	b.bare, b.visual = o.Bare, o.Canvas
 	if len(o.Text) < 20 || o.Frames > 0 && len(o.Text) < 400 {
 		return "" // what matters is inside a frame from another site
 	}
@@ -405,6 +422,13 @@ func (b *Browser) Private() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.bare
+}
+
+// Visual reports that the page has a large visible canvas that a text outline misses.
+func (b *Browser) Visual() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.visual
 }
 
 func (b *Browser) Words() []string {
@@ -655,6 +679,7 @@ func (b *Browser) click(ctx context.Context, s string, ref int) (string, error) 
 		return "", err
 	}
 	if at.X != nil && at.Y != nil {
+		b.c.call(ctx, s, "Emulation.setFocusEmulationEnabled", map[string]any{"enabled": true}, nil)
 		mouse := func(ctx context.Context, kind string, n int) error {
 			p := map[string]any{"type": kind, "x": *at.X, "y": *at.Y, "button": "left", "clickCount": n}
 			if n == 0 {
@@ -678,32 +703,64 @@ func (b *Browser) click(ctx context.Context, s string, ref int) (string, error) 
 	return fmt.Sprintf("clicked %q", at.Name), nil
 }
 
-var keys = map[string]struct {
-	code int
-	text string
-}{
-	"enter": {13, "\r"}, "tab": {9, ""}, "escape": {27, ""}, "backspace": {8, ""}, "delete": {46, ""}, "space": {32, " "},
-	"arrowup": {38, ""}, "arrowdown": {40, ""}, "arrowleft": {37, ""}, "arrowright": {39, ""}, "home": {36, ""}, "end": {35, ""}, "pageup": {33, ""}, "pagedown": {34, ""},
+type keySpec struct {
+	name, code string
+	vk         int
+	text       string
 }
 
-var keyName = map[string]string{"enter": "Enter", "tab": "Tab", "escape": "Escape", "backspace": "Backspace", "delete": "Delete", "space": " ",
-	"arrowup": "ArrowUp", "arrowdown": "ArrowDown", "arrowleft": "ArrowLeft", "arrowright": "ArrowRight", "home": "Home", "end": "End", "pageup": "PageUp", "pagedown": "PageDown"}
+var keys = map[string]keySpec{
+	"enter":      {"Enter", "Enter", 13, "\r"},
+	"tab":        {"Tab", "Tab", 9, ""},
+	"escape":     {"Escape", "Escape", 27, ""},
+	"backspace":  {"Backspace", "Backspace", 8, ""},
+	"delete":     {"Delete", "Delete", 46, ""},
+	"space":      {" ", "Space", 32, " "},
+	"arrowup":    {"ArrowUp", "ArrowUp", 38, ""},
+	"arrowdown":  {"ArrowDown", "ArrowDown", 40, ""},
+	"arrowleft":  {"ArrowLeft", "ArrowLeft", 37, ""},
+	"arrowright": {"ArrowRight", "ArrowRight", 39, ""},
+	"home":       {"Home", "Home", 36, ""},
+	"end":        {"End", "End", 35, ""},
+	"pageup":     {"PageUp", "PageUp", 33, ""},
+	"pagedown":   {"PageDown", "PageDown", 34, ""},
+}
+
+var keyAlias = map[string]string{
+	"return": "enter", "kp_enter": "enter",
+	"esc": "escape", "del": "delete",
+	"up": "arrowup", "down": "arrowdown", "left": "arrowleft", "right": "arrowright",
+	"page_up": "pageup", "page_down": "pagedown",
+}
 
 func (b *Browser) press(ctx context.Context, s, key string) error {
-	k := strings.ToLower(key)
+	k := strings.ToLower(strings.TrimSpace(key))
+	if alias, ok := keyAlias[k]; ok {
+		k = alias
+	}
 	v, ok := keys[k]
 	if !ok {
 		return fmt.Errorf("unknown key %q", key)
 	}
-	p := map[string]any{"type": "keyDown", "key": keyName[k], "code": keyName[k], "windowsVirtualKeyCode": v.code}
+	// Keys go to a tab that thinks it has focus, whichever window really does.
+	b.c.call(ctx, s, "Emulation.setFocusEmulationEnabled", map[string]any{"enabled": true}, nil)
+	p := map[string]any{
+		"type":                  "keyDown",
+		"key":                   v.name,
+		"code":                  v.code,
+		"windowsVirtualKeyCode": v.vk,
+		"nativeVirtualKeyCode":  v.vk,
+	}
 	if v.text != "" {
 		p["text"] = v.text
+		p["unmodifiedText"] = v.text
 	}
 	if err := b.c.call(ctx, s, "Input.dispatchKeyEvent", p, nil); err != nil {
 		return err
 	}
 	p["type"] = "keyUp"
 	delete(p, "text")
+	delete(p, "unmodifiedText")
 	return b.c.call(ctx, s, "Input.dispatchKeyEvent", p, nil)
 }
 

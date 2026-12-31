@@ -18,6 +18,9 @@ func TestHabits(t *testing.T) {
 	}
 	h.learn("make it cosy", "code", step(`{"command": "theme set gruvbox", "action":"omarchy"}`))
 	h = openHabits(past) // survives a restart
+	if !h.knows("Make it cosy.", "code") || h.knows("make it cosy", "spotify") || h.knows("no, make it cosy", "code") || h.last != "" {
+		t.Error("does not know what it would do, or did something")
+	}
 	if len(h.find("Can you make it cosy, please?", "code")) != 1 {
 		t.Error("not used after two")
 	}

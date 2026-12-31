@@ -37,6 +37,7 @@ import (
 	"swoop/internal/plugins"
 	"swoop/internal/proc"
 	"swoop/internal/screen"
+	"swoop/internal/servers"
 	"swoop/internal/speech"
 	"swoop/internal/tool"
 	"swoop/internal/ui"
@@ -52,6 +53,7 @@ const usage = `swoop: a low-latency computer-use agent
   swoop type               open the line to type in, on the panel
   swoop mute               turn its microphone off or on
   swoop halt               end what a running swoop is doing
+  swoop trust              let it do everything without asking you, or ask again
   swoop stop               the same, and end swoop itself if it does nothing
   swoop mics [NAME]        show microphones and levels, or choose one
   swoop usage              what your requests cost, and how much of your plan is used
@@ -89,11 +91,13 @@ func run() error {
 	panel := flag.Bool("panel", true, "show a panel at the side of the screen, and a pointer of its own")
 	source := flag.String("mic", "", "microphone to use: any part of its name, see swoop mics")
 	record := flag.Bool("record", false, "keep recordings of what you say on this machine, to improve recognition; see swoop voice")
+	hear := flag.Bool("hear", false, "let the model listen to what you say, not only read it: sends the recordings to it; only Gemini, through agy, can listen")
 	mute := flag.Bool("mute", false, "start with the microphone muted; toggle with swoop mute")
+	trust := flag.Bool("trust", false, "never ask before running commands or typing into terminals; toggle with swoop trust")
 	room := flag.Int64("context", 0, "tokens after which the conversation starts afresh with a summary (0: the default)")
 	pause := flag.Duration("pause", 400*time.Millisecond, "silence that ends a command")
 	patience := flag.Duration("patience", 800*time.Millisecond, "silence that ends any other sentence; more if you are cut off while thinking, less for quicker answers")
-	without := flag.String("without", "", "plugins to leave out, such as draw,studio; have studio, draw, code, browser and commands")
+	without := flag.String("without", "", "plugins to leave out, such as draw,studio; have studio, draw, code, browser, commands and the servers in mcp.json")
 	shortcuts := map[string]*string{
 		proc.Type: flag.String("key-type", "ctrl+alt+enter", "shortcut that opens the line to type in, from anywhere; off for none"),
 		proc.Mute: flag.String("key-mute", "ctrl+alt+m", "shortcut that turns the microphone off and on; off for none"),
@@ -129,13 +133,15 @@ func run() error {
 		return proc.Tell(proc.Type)
 	case "halt":
 		return proc.Tell(proc.Halt)
+	case "trust":
+		return proc.Tell(proc.Trust)
 	case "mics":
 		return mics(flag.Arg(1))
 	case "voice":
 		return openClips().report(os.Stdout)
 	case "usage":
 		err := usageReport(os.Stdout, openHistory().recent(1<<30), time.Now())
-		if strings.Contains(*brain+*triage+*expert, "gemini-") {
+		if slices.ContainsFunc([]string{*executor, *brain, *triage, *expert}, func(m string) bool { c, _ := model.Program(m); return c == "agy" }) {
 			fmt.Println("\nLeft of the plan that agy uses:")
 			c := exec.Command("agy", "usage")
 			c.Stdout, c.Stderr = os.Stdout, os.Stderr
@@ -159,9 +165,16 @@ func run() error {
 	}
 
 	editor, web := code.New(), browser.New()
-	with, err := plugins.Builtin(editor, web, *without)
+	added, err := servers.Load(servers.Path())
 	if err != nil {
 		return err
+	}
+	with, err := plugins.All(editor, web, added, *without)
+	if err != nil {
+		return err
+	}
+	for _, s := range added {
+		defer s.Close()
 	}
 	uses := func(name string) bool {
 		return slices.ContainsFunc(with, func(p plugin.Plugin) bool { return p.Name() == name })
@@ -215,7 +228,11 @@ func run() error {
 		Taken: func(err error) bool { return errors.Is(err, desktop.ErrTakeover) }}
 	defer backend.Close()
 	go backend.Warm(context.Background())
-	s := &session{backend: backend, desk: desk, editor: editor, past: past, habits: openHabits(past), partial: make(chan string, 1), in: make(chan event, 16), stop: make(chan struct{}, 4), mute: make(chan struct{}, 1)}
+	held := func() time.Duration { return 0 }
+	if p, ok := hands.(*loop.Pair); ok {
+		held = p.Held
+	}
+	s := &session{held: held, backend: backend, desk: desk, editor: editor, past: past, habits: openHabits(past), partial: make(chan string, 1), in: make(chan event, 16), stop: make(chan struct{}, 4), mute: make(chan struct{}, 1)}
 	if !uses(editor.Name()) {
 		s.editor = nil
 	}
@@ -247,6 +264,9 @@ func run() error {
 			s.ui.Answered(func(yes bool) { desk.Gate.Answer(yes) })
 		}
 	}
+	if *trust {
+		s.trust(true)
+	}
 	if task == "" {
 		release, err := s.bind(sys, shortcuts)
 		if err != nil {
@@ -263,7 +283,10 @@ func run() error {
 			fmt.Fprintf(os.Stderr, "\r\033[KWeb pages go by sight, which is slow. To let swoop read them, open %s in your browser and switch it on.\n", browser.Switch)
 		}
 	}()
-	s.dry = *dry
+	s.dry, s.hear, s.model = *dry, *hear, *executor
+	if *hear && !model.Listens(*executor) {
+		fmt.Fprintf(os.Stderr, "%s cannot listen, so it gets your words as text only. For hear = true, use a Gemini model.\n", *executor)
+	}
 	w, h := desk.Size()
 	who := *executor
 	if *brain != "off" && *brain != "" {
@@ -310,17 +333,14 @@ func open(via string, cfg model.Config, desk *desktop.Desktop, brain, triage, ex
 	if via != "claude" && via != "api" {
 		return nil, "", fmt.Errorf("unknown -via %q", via)
 	}
-	seer := cfg.Model // looks at the screen for minds that cannot
-	if strings.HasPrefix(cfg.Model, "gemini-") {
-		return nil, "", errors.New("Gemini models can plan but not act: agy takes no screenshots")
-	}
+	command, only := model.Program(cfg.Model)
 	hands := func() (loop.Hands, error) {
 		name, client, elsewhere, err := model.Elsewhere(cfg.Model)
 		if err != nil {
 			return nil, err
 		}
 		if !elsewhere {
-			if _, copilot := model.Copilot(cfg.Model); copilot || via == "claude" {
+			if only || via == "claude" {
 				return model.NewCLI(cfg, desk)
 			}
 			client = anthropic.NewClient()
@@ -328,35 +348,29 @@ func open(via string, cfg model.Config, desk *desktop.Desktop, brain, triage, ex
 		cfg.Model = name
 		return model.New(cfg, client, desk), nil
 	}
-	var mind func(model, prompt string) (loop.Mind, error)
-	mind = func(which, prompt string) (loop.Mind, error) {
-		if strings.HasPrefix(which, "gemini-") {
-			m, err := model.NewAgyMind(which, prompt)
-			if err != nil {
-				return nil, err
-			}
-			return model.WithEyes(m, func(p string) (loop.Mind, error) { return mind(seer, p) })
-		}
+	mind := func(which, prompt string) (loop.Mind, error) {
 		name, client, elsewhere, err := model.Elsewhere(which)
 		if err != nil {
 			return nil, err
 		}
 		if !elsewhere {
-			if _, copilot := model.Copilot(which); copilot || via == "claude" {
+			if _, only := model.Program(which); only || via == "claude" {
 				return model.NewCLIMind(name, "", prompt)
 			}
 			client = anthropic.NewClient()
 		}
 		return model.NewAPIMind(name, "", prompt, client), nil
 	}
-	name := map[string]string{"claude": "the claude CLI", "api": "the API"}[via]
+	name := "the " + command + " CLI"
+	if !only && via == "api" {
+		name = "the API"
+	}
 	b, err := hands()
 	if err != nil {
 		return nil, "", err
 	}
-	b = loop.Steady{Hands: b}
 	if !think {
-		return b, name, nil
+		return loop.Steady{Hands: b}, name, nil
 	}
 	m, err := mind(brain, prompt)
 	if err != nil {
@@ -376,23 +390,30 @@ func open(via string, cfg model.Config, desk *desktop.Desktop, brain, triage, ex
 	return p, name, nil
 }
 
+// hearPatience is the longest silence to wait for if the model hears the sound itself.
+const hearPatience = 500 * time.Millisecond
+
 type event struct {
 	text string
 	alt  string // what the other recogniser heard
 	stop bool
 	eof  bool
-	hand bool // typed
+	hand bool   // typed
+	wav  []byte // the sound of it, if the model is to listen
 }
 
 // session joins everything the user can say or type into one stream of instructions.
 type session struct {
 	backend *loop.Long
+	held    func() time.Duration // how long the planner kept the last reply back
 	desk    *desktop.Desktop
 	editor  *code.Code
 	past    *history // nil with -history=false
 	habits  *habits  // likewise
 	in      chan event
 	dry     bool
+	hear    bool   // the model gets the sound too
+	model   string // that acts
 	stop    chan struct{}
 	mute    chan struct{}
 	spk     *voice.Speaker // nil unless -speak
@@ -430,12 +451,17 @@ func (s *session) listen(source string, pause, patience time.Duration, muted, sp
 		fmt.Fprintln(os.Stderr, "Run swoop setup voice to add the second speech model: much better at code.")
 	}
 	s.lis = &voice.Listener{Rec: rec, EndSilence: pause, Patience: patience, Second: s.second}
-	s.lis.Keep = s.clips != nil
+	s.lis.Keep = s.clips != nil || s.hear
+	if s.hear && model.Listens(s.model) {
+		// Whoever goes on after a short pause interrupts a model that has not acted yet.
+		s.lis.Hurry, s.lis.Patience = true, min(patience, hearPatience)
+	}
 	s.lis.Whole = func(said string) bool { return grammar.Whole(said, s.inEditor(s.desk.Focused())) }
 	s.lis.Ready = func(said string) bool {
-		editor := s.inEditor(s.desk.Focused()) // code comes in short pieces, and joins up by itself
+		w := s.desk.Focused()
+		editor := s.inEditor(w) // code comes in short pieces, and joins up by itself
 		_, known := grammar.Match(said, editor)
-		return known || editor
+		return known || editor || s.local(said, w)
 	}
 	if speak {
 		if s.spk, err = voice.LoadSpeaker(); err != nil {
@@ -492,7 +518,11 @@ func (s *session) listen(source string, pause, patience time.Duration, muted, sp
 				fmt.Fprintf(os.Stderr, "\r\033[K> %s  (heard %dms after you stopped)\n", e.Text, e.Lag.Milliseconds())
 				fresh = true
 				s.clips.add(e.Audio, e.Text, e.Alt)
-				s.in <- event{text: e.Text, alt: e.Alt}
+				said := event{text: e.Text, alt: e.Alt}
+				if s.hear {
+					said.wav = voice.WAV(e.Audio)
+				}
+				s.in <- said
 			}
 		})
 		fmt.Fprintln(os.Stderr, "\r\033[Kmicrophone closed", errText(err))
@@ -533,10 +563,21 @@ func (s *session) bind(sys platform.Platform, wanted map[string]*string) (releas
 	return release, nil
 }
 
+// trust has swoop do everything without asking, or ask again.
+func (s *session) trust(on bool) {
+	s.desk.Gate.Trust(on)
+	s.ui.Trust(on)
+	fmt.Fprintf(os.Stderr, "\r\033[K%s\n", map[bool]string{true: "trusted: nothing needs your approval now. swoop trust turns that off", false: "asking for approval again"}[on])
+}
+
 // told acts on "swoop stop", "swoop mute" and the like. It must not block.
 func (s *session) told(word string) {
 	if word == proc.Type {
 		s.ui.Type()
+		return
+	}
+	if word == proc.Trust {
+		s.trust(!s.desk.Gate.Trusts())
 		return
 	}
 	if word == proc.Halt {
@@ -814,6 +855,28 @@ func (s *session) instant(say, action string, raw json.RawMessage) bool {
 
 var byName = regexp.MustCompile(`^(open|launch|start|show|show me|focus|focus on|switch to|go to|bring up|expand|maximize|maximise) (?:the |my )?(.+?)(?: (?:app|application|window))?$`)
 
+// local reports whether words can be carried out without a model, as app, visit and habit
+// do. It does nothing itself, for it is asked while the user may still be speaking.
+func (s *session) local(said string, focus apps.Window) bool {
+	if s.dry {
+		return false
+	}
+	clean := speech.Clean(said)
+	if _, ok := s.arrangement(clean); ok {
+		return true
+	}
+	if m := byName.FindStringSubmatch(clean); m != nil {
+		if window, app := s.desk.Called(m[2]); window != "" || app != "" && !grows(m[1]) {
+			return true
+		}
+	}
+	return site(said, "") != "" || s.habits.knows(said, focus.Class)
+}
+
+func grows(verb string) bool {
+	return strings.HasPrefix(verb, "expand") || strings.HasPrefix(verb, "maximi")
+}
+
 // app brings up a program by name at once: its window if it has one, else a new one.
 func (s *session) app(e event) bool {
 	if s.dry {
@@ -842,7 +905,7 @@ func (s *session) app(e event) bool {
 		_, err := s.desk.Do(ctx, action, raw)
 		return err == nil
 	}
-	grow := strings.HasPrefix(m[1], "expand") || strings.HasPrefix(m[1], "maximi")
+	grow := grows(m[1])
 	switch {
 	case window != "":
 		if !do("focus_window", map[string]any{"id": window}) || grow && !do("window", map[string]any{"op": "maximize", "id": window}) {
@@ -867,22 +930,22 @@ var (
 	it      = map[string]bool{"": true, "it": true, "this": true, "that": true, "window": true, "this window": true, "that window": true}
 )
 
-// arrange closes, minimises or moves windows by name at once. If it is not plain which
-// window is meant, it does nothing and reports false.
-func (s *session) arrange(said string) bool {
+// arrangement is what to do with which window, if the words are about closing, minimising or
+// moving one by name, and it is plain which is meant.
+func (s *session) arrangement(said string) (map[string]any, bool) {
 	in := map[string]any{"action": "window"}
 	var name string
 	if m := dismiss.FindStringSubmatch(said); m != nil {
 		if in["op"] = "minimize"; m[1] == "close" || m[1] == "quit" {
 			if in["op"] = "close"; it[m[2]] && m[2] != "window" && m[2] != "this window" && m[2] != "that window" {
-				return false // "close it" may well mean a tab or a dialog
+				return nil, false // "close it" may well mean a tab or a dialog
 			}
 		}
 		name = m[2]
 	} else if m := carry.FindStringSubmatch(said); m != nil {
 		in["op"], in["to"], name = "to_monitor", m[2], m[1]
 	} else {
-		return false
+		return nil, false
 	}
 	if it[name] {
 		name = ""
@@ -900,9 +963,18 @@ func (s *session) arrange(said string) bool {
 		}
 	}
 	if len(ws) == 0 || len(ws) > 1 && in["op"] == "close" {
-		return false
+		return nil, false
 	}
 	in["id"] = ws[0].ID
+	return in, true
+}
+
+// arrange carries that out at once. Otherwise it does nothing and reports false.
+func (s *session) arrange(said string) bool {
+	in, ok := s.arrangement(said)
+	if !ok {
+		return false
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	raw, _ := json.Marshal(in)
@@ -930,9 +1002,14 @@ func (s *session) work(first event) error {
 			said, full = append(said, e.text), append(full, e.full())
 		}
 		task := strings.Join(full, " ")
+		var wav []byte
+		if len(next) == 1 { // else one recording would stand for all of it
+			wav = next[0].wav
+		}
 		next = nil
 		s.ui.Working(strings.Join(said, " "))
-		ctx, cancel := context.WithCancel(context.Background())
+		s.ui.Doing("thinking…")
+		ctx, cancel := context.WithCancel(loop.WithSound(context.Background(), wav))
 		steer := make(chan string, 16)
 		done := make(chan outcome, 1)
 		t0 := time.Now()
@@ -966,6 +1043,8 @@ func (s *session) work(first event) error {
 					said = append(said, e.text)
 					s.desk.Heard(e.text)
 					s.ui.Working(e.text)
+					s.ui.Doing("thinking…")
+					loop.AddSound(ctx, e.wav)
 					select {
 					case steer <- e.full():
 					default:
@@ -980,8 +1059,13 @@ func (s *session) work(first event) error {
 		note := entry{At: t0, Alt: first.alt, Said: strings.Join(said, " / "), Reply: strings.TrimSpace(out.reply), Outcome: "done",
 			Seconds: math.Round(time.Since(t0).Seconds()*10) / 10, Actions: s.desk.Deeds()}
 		if cost, l := model.Spent(); len(cost) > 0 {
-			w := model.Waited()
-			note.Cost, note.Limits, note.Waits = cost, &l, &w
+			note.Cost, note.Limits = cost, &l
+		}
+		held := s.held()
+		if w, steps := model.Waited(); w.Turns > 0 { // Gemini's have no price, but take time all the same
+			w.Planner = math.Round(held.Seconds()*10) / 10
+			w.Paused = math.Round(s.backend.Paused().Seconds()*10) / 10
+			note.Waits, note.Steps = &w, steps
 		}
 		switch {
 		case stopped:

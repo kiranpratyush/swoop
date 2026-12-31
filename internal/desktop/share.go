@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"swoop/internal/apps"
+	"swoop/internal/keys"
 	"swoop/internal/platform"
 )
 
@@ -402,6 +403,53 @@ func (d *Desktop) browse(ctx context.Context) error {
 	return errors.New("the only browser window is the user's, and no other would open on your screen. Open one there first, with launch_app")
 }
 
+// worthPasting is how long a line must be to be pasted: typing it would take over a second.
+const worthPasting = 60
+
+// line is how much there is before the next Return or Tab. Those are always pressed as keys,
+// since they may send a message or go on to the next field.
+func line(r []rune) int {
+	if n := slices.IndexFunc(r, func(c rune) bool { return c < ' ' }); n >= 0 {
+		return n
+	}
+	return len(r)
+}
+
+// paste puts in text by way of the clipboard, which the user then gets back. It does not
+// where they may be using it themselves, in terminals, where ctrl+v is something else, and in
+// programs where nothing came of it before.
+func (d *Desktop) paste(ctx context.Context, text string) (did, showed bool, err error) {
+	l, can := d.in.Display.(platform.Lender)
+	if !can || d.apart() {
+		return false, false, nil
+	}
+	w, ok := d.focusedWindow()
+	if !ok || d.noPaste[w.Class] || d.shell(w) {
+		return false, false, nil
+	}
+	before, err := d.eye.Grab(ctx)
+	if err != nil {
+		return false, false, nil // it could not be seen to arrive
+	}
+	before = before.Clone()
+	giveBack, ok := l.Lend(text)
+	if !ok {
+		return false, false, nil
+	}
+	defer giveBack()
+	if err := d.in.Press(ctx, keys.Combo{Mods: keys.Ctrl, Code: codes("v")[0]}, 0); err != nil {
+		return true, false, err
+	}
+	// The program reads the clipboard when it gets to it, so it has to show the text first.
+	if _, showed, err = d.eye.WaitSettled(ctx, pasted, before); err == nil && !showed {
+		if d.noPaste == nil {
+			d.noPaste = map[string]bool{}
+		}
+		d.noPaste[w.Class] = true
+	}
+	return true, showed, err
+}
+
 // typeOut types in pieces and lets the program catch up after each. A program that is still
 // busy opening a field loses the first characters or takes them for shortcuts, and one that
 // lags has the next click arrive before the text. When the keyboard is shared, no more than a
@@ -412,6 +460,14 @@ func (d *Desktop) typeOut(ctx context.Context, text string) (seen bool, err erro
 		d.eye.WaitSettled(ctx, fieldOpens, nil)
 	}
 	for r := []rune(text); len(r) > 0; {
+		if n := line(r); n >= worthPasting {
+			if did, showed, err := d.paste(ctx, string(r[:n])); err != nil {
+				return seen, err
+			} else if did {
+				seen, r = seen || showed, r[n:]
+				continue
+			}
+		}
 		n := min(bitOff, len(r))
 		before, err := d.eye.Grab(ctx)
 		if err == nil {

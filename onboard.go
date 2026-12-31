@@ -25,7 +25,7 @@ import (
 type agent struct {
 	name, command string
 	settings      map[string]string // what the settings file says to use it
-	plans         bool              // it can only plan, beside one that acts
+	planner       string            // the model it offers to plan beside another that acts, if any
 	signIn        string            // what the user does to sign in
 	signedIn      func(context.Context) bool
 	get           string // where it comes from
@@ -49,8 +49,8 @@ var agents = []agent{
 			_, err := os.Stat(filepath.Join(home, ".copilot", "config.json"))
 			return err == nil
 		}},
-	{name: "Gemini, through Google's agy", command: "agy", signIn: "run: agy", plans: true,
-		settings: map[string]string{"planner": "gemini-helium-low"}},
+	{name: "Gemini, through Google's agy", command: "agy", signIn: "run: agy", get: "https://antigravity.google", planner: "gemini-helium-low",
+		settings: map[string]string{"executor": "gemini-4-neon-low", "planner": "gemini-helium-low", "triage": "gemini-4-neon-low", "advisor": "off"}},
 }
 
 type found struct {
@@ -100,57 +100,47 @@ func (g guide) yes(question string, preset bool) bool {
 
 // choose settles which agents do the work and returns the settings for it.
 func (g guide) choose(all []found) map[string]string {
-	var act, plan []found
 	for _, a := range all {
 		state := "ready"
 		if !a.ready {
 			state = "not signed in yet; " + a.signIn
 		}
 		g.say("  found %s (%s)", a.name, state)
-		if a.plans {
-			plan = append(plan, a)
-		} else {
-			act = append(act, a)
-		}
 	}
-	if len(act) == 0 {
+	if len(all) == 0 {
 		g.say("  swoop needs one of these to act. Install one, sign in, and run swoop setup again:")
 		for _, a := range agents {
-			if !a.plans {
-				g.say("    %-15s %s", a.name, a.get)
-			}
+			g.say("    %-28s %s", a.name, a.get)
 		}
 		return nil
 	}
 	n := 0
-	for i, a := range act { // the first that is ready
-		if a.ready {
+	for i, a := range all { // the first that is known to be ready
+		if a.ready && a.signedIn != nil {
 			n = i
 			break
 		}
 	}
-	if len(act) > 1 {
-		for i, a := range act {
+	if len(all) > 1 {
+		for i, a := range all {
 			g.say("    %d  %s", i+1, a.name)
 		}
-		if k, err := strconv.Atoi(g.ask("Which one should do the work?", strconv.Itoa(n+1))); err == nil && k >= 1 && k <= len(act) {
+		if k, err := strconv.Atoi(g.ask("Which one should do the work?", strconv.Itoa(n+1))); err == nil && k >= 1 && k <= len(all) {
 			n = k - 1
 		}
 	}
 	set := map[string]string{}
-	for k, v := range act[n].settings {
+	for k, v := range all[n].settings {
 		set[k] = v
 	}
-	for _, a := range plan {
-		if g.yes("Let "+a.name+", do the planning? What is on your screen then goes to Google too.", false) {
-			for k, v := range a.settings {
-				set[k] = v
-			}
+	for i, a := range all {
+		if i != n && a.planner != "" && g.yes("Let "+a.name+", do the planning? What is on your screen then goes to Google too.", false) {
+			set["planner"] = a.planner
 		}
 	}
-	g.say("  using %s", act[n].name)
-	if !act[n].ready {
-		g.say("  Sign in to it before you start swoop: %s", strings.TrimPrefix(act[n].signIn, "run: "))
+	g.say("  using %s", all[n].name)
+	if !all[n].ready {
+		g.say("  Sign in to it before you start swoop: %s", strings.TrimPrefix(all[n].signIn, "run: "))
 	}
 	return set
 }

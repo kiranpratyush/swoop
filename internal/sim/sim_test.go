@@ -16,6 +16,7 @@ import (
 
 	"swoop/internal/loop"
 	"swoop/internal/model"
+	"swoop/internal/tool"
 )
 
 type trial struct {
@@ -110,50 +111,73 @@ var trials = []trial{
 	}},
 }
 
-// TestLiveObedience runs every trial SWOOP_LIVE times against the real acting model.
-func TestLiveObedience(t *testing.T) {
+// place is somewhere to work.
+type place interface {
+	tool.Env
+	loop.World
+	loop.Watcher
+}
+
+var slots = make(chan struct{}, 7)
+
+// live runs something SWOOP_LIVE times against the real acting model, SWOOP_MODEL, with
+// SWOOP_PLANNER beside it if that is set.
+func live(t *testing.T, name string, try func(t *testing.T, run func(place, ...string) []string) error) {
 	times, _ := strconv.Atoi(os.Getenv("SWOOP_LIVE"))
 	if times == 0 {
 		t.Skip("set SWOOP_LIVE to how often each trial should run")
 	}
-	slots := make(chan struct{}, 7)
-	for _, x := range trials {
-		for i := range times {
-			t.Run(fmt.Sprint(x.name, "/", i), func(t *testing.T) {
-				t.Parallel()
-				slots <- struct{}{}
-				defer func() { <-slots }()
-				var log bytes.Buffer
-				o := New()
+	for i := range times {
+		t.Run(fmt.Sprint(name, "/", i), func(t *testing.T) {
+			t.Parallel()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			var log bytes.Buffer
+			err := try(t, func(o place, says ...string) (replies []string) {
 				hands, err := model.NewCLI(model.Config{Model: cmp.Or(os.Getenv("SWOOP_MODEL"), "claude-haiku-5-5"), MaxTurns: 40, Log: &log}, o)
 				if err != nil {
 					t.Fatal(err)
 				}
-				l := &loop.Long{Hands: loop.Steady{Hands: hands}, World: o, Log: &log, Max: time.Minute, Taken: func(error) bool { return false }}
+				var h loop.Hands = loop.Steady{Hands: hands}
+				if p := os.Getenv("SWOOP_PLANNER"); p != "" {
+					mind, err := model.NewCLIMind(p, "", loop.PlannerPrompt)
+					if err != nil {
+						t.Fatal(err)
+					}
+					h = loop.NewPair(hands, mind, o, &log)
+				}
+				l := &loop.Long{Hands: h, World: o, Log: &log, Max: time.Minute, Taken: func(error) bool { return false }}
 				defer l.Close()
 				l.Warm(context.Background())
 				ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 				defer cancel()
-				var replies []string
 				t0 := time.Now()
-				for _, s := range x.says {
+				for _, s := range says {
 					r, err := l.Run(ctx, s, nil)
 					if err != nil {
 						t.Fatalf("%q: %v\n%s", s, err, &log)
 					}
 					replies = append(replies, r)
 				}
-				took := time.Since(t0).Seconds()
-				err = x.check(o, replies)
-				t.Logf("%.1fs, %d turns, %q", took, strings.Count(log.String(), "  turn "), replies)
-				if err != nil {
-					t.Errorf("%v", err)
-					if os.Getenv("SWOOP_DEBUG") != "" {
-						t.Log(&log)
-					}
-				}
+				t.Logf("%.1fs, %d turns, %q", time.Since(t0).Seconds(), strings.Count(log.String(), "  turn "), replies)
+				return replies
 			})
-		}
+			if err != nil {
+				t.Error(err)
+			}
+			if os.Getenv("SWOOP_DEBUG") != "" {
+				t.Log(&log)
+			}
+		})
+	}
+}
+
+func TestLiveObedience(t *testing.T) {
+	for _, x := range trials {
+		live(t, x.name, func(t *testing.T, run func(place, ...string) []string) error {
+			o := New()
+			return x.check(o, run(o, x.says...))
+		})
 	}
 }
 

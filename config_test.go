@@ -69,3 +69,21 @@ func TestUsageReport(t *testing.T) {
 		}
 	}
 }
+
+// Gemini's requests have no price, but their time counts.
+func TestTimeReport(t *testing.T) {
+	now := time.Date(2026, 12, 26, 15, 0, 0, 0, time.UTC)
+	es := []entry{
+		{At: now.Add(-time.Hour), Seconds: 10, Waits: &model.Waits{Model: 6, Acting: 2, Waiting: 1, Asked: 2, Turns: 3, Failed: 1}},
+		{At: now.Add(-time.Hour), Seconds: 30, Waits: &model.Waits{Model: 10, Acting: 6, Waiting: 1, Planner: 4, Paused: 10, Turns: 5, Same: 2, Retried: 1}},
+		{At: now.Add(-200 * time.Hour), Seconds: 99, Waits: &model.Waits{Model: 99, Turns: 9}},
+		{At: now, Seconds: 99, Waits: &model.Waits{Model: 1}}, // from before turns were counted
+	}
+	var b strings.Builder
+	usageReport(&b, es, now)
+	for _, want := range []string{"2 requests, half of them within 30.0 s, 4.0 turns each", "40% model, 20% acting (5% in the wait action, 5% until you allowed something), 10% waiting for the planner, 25% paused in jobs that go on, 5% other", "failed: 1; that changed nothing: 2; that tried the same again after that: 1"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("no %q in\n%s", want, b.String())
+		}
+	}
+}

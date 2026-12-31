@@ -3,12 +3,15 @@ package desktop
 import (
 	"context"
 	"encoding/json"
+	"image"
 	"slices"
 	"strings"
 	"testing"
 
+	"swoop/internal/apps"
 	"swoop/internal/apps/browser"
 	"swoop/internal/apps/code"
+	"swoop/internal/platform"
 	"swoop/internal/plugin"
 	"swoop/internal/plugins"
 	"swoop/internal/tool"
@@ -16,7 +19,7 @@ import (
 
 func withPlugins(t *testing.T, off string) *Desktop {
 	t.Helper()
-	with, err := plugins.Builtin(code.New(), browser.New(), off)
+	with, err := plugins.All(code.New(), browser.New(), nil, off)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +106,7 @@ func TestPlugins(t *testing.T) {
 	if d := withPlugins(t, "draw, browser"); tool.Find(d.Tools(), "draw") != nil || tool.Find(d.Tools(), "browser") != nil || tool.Find(d.Tools(), "make") == nil || tool.Find(d.Tools(), "code") == nil {
 		t.Error("the wrong ones are left out")
 	}
-	if _, err := plugins.Builtin(code.New(), browser.New(), "drow"); err == nil || !strings.Contains(err.Error(), "draw") {
+	if _, err := plugins.All(code.New(), browser.New(), nil, "drow"); err == nil || !strings.Contains(err.Error(), "draw") {
 		t.Errorf("a mistake in the settings: %v", err)
 	}
 	greet := func(name string) *extra {
@@ -124,5 +127,90 @@ func TestPlugins(t *testing.T) {
 	d.Leave()
 	if e.started != 1 || e.finished != 1 {
 		t.Errorf("started %d times, finished %d times", e.started, e.finished)
+	}
+}
+
+type visualReader struct {
+	text    string
+	visual  bool
+	private bool
+}
+
+func (*visualReader) Name() string                                   { return "canvas-app" }
+func (*visualReader) Tools(plugin.Host) []tool.Tool                  { return nil }
+func (v *visualReader) Describe(context.Context, apps.Window) string { return v.text }
+func (*visualReader) Words() []string                                { return nil }
+func (v *visualReader) Private() bool                                { return v.private }
+func (v *visualReader) Visual() bool                                 { return v.visual }
+
+func TestVisualReader(t *testing.T) {
+	ctx := context.Background()
+	r := &visualReader{text: "Canvas outline"}
+	d, err := Open(Config{MaxLong: 640, Quality: 50}, newPair(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Plain text reader: no screenshot attached.
+	obs, err := d.Observe(ctx, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if obs.JPEG != nil || !strings.Contains(obs.Note, "Canvas outline") {
+		t.Fatalf("plain reader: jpeg=%v note=%q", obs.JPEG != nil, obs.Note)
+	}
+	// Visual reader: attaches both screenshot and text outline in Observe and Look.
+	r.visual = true
+	d.Enter()
+	obs, err = d.Observe(ctx, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(obs.JPEG) == 0 || !strings.Contains(obs.Note, "Canvas outline") {
+		t.Fatalf("visual Observe: jpeg=%d note=%q", len(obs.JPEG), obs.Note)
+	}
+	view, err := d.Look(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view.JPEG) == 0 || !strings.Contains(view.Note, "Canvas outline") {
+		t.Fatalf("visual Look: jpeg=%d note=%q", len(view.JPEG), view.Note)
+	}
+	// Private overrides Visual: never attach a screenshot.
+	r.private = true
+	obs, err = d.Observe(ctx, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if obs.JPEG != nil {
+		t.Fatal("private visual reader still attached a screenshot")
+	}
+}
+
+func TestWatchBoundsTargetWindow(t *testing.T) {
+	sys := newPair()
+	// Monitor "A" is (0,0)-(640,400); put a window on its right half.
+	sys.ws = []platform.Window{{
+		ID: "w1", Class: "brave-browser", Monitor: "A",
+		At: image.Rect(320, 0, 640, 400), Focused: true,
+	}}
+	d, err := Open(Config{Output: "A", MaxLong: 640, Quality: 50}, sys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Before acting: watchBounds is empty (whole monitor).
+	if r := d.watchBounds(640, 400); !r.Empty() {
+		t.Fatalf("before acting: got %v, want empty", r)
+	}
+	d.noteTarget()
+	if r := d.watchBounds(640, 400); r != image.Rect(320, 0, 640, 400) {
+		t.Fatalf("after acting: got %v, want (320,0)-(640,400)", r)
+	}
+	// If another window goes fullscreen on the same workspace, fall back to full monitor.
+	sys.ws = append(sys.ws, platform.Window{
+		ID: "w2", Class: "other", Monitor: "A",
+		At: image.Rect(0, 0, 640, 400), Full: true,
+	})
+	if r := d.watchBounds(640, 400); !r.Empty() {
+		t.Fatalf("behind fullscreen: got %v, want empty", r)
 	}
 }

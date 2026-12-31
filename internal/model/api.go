@@ -47,7 +47,8 @@ type Agent struct {
 	client anthropic.Client
 	env    tool.Env
 	msgs   []anthropic.MessageParam
-	size   int64 // tokens in them
+	size   int64    // tokens in them
+	recent []string // the last requests and replies
 }
 
 func New(cfg Config, client anthropic.Client, env tool.Env) *Agent {
@@ -76,7 +77,8 @@ type Turn struct {
 	Cached      int64   `json:"cache_read_tokens"`
 	Out         int64   `json:"output_tokens"`
 
-	run *runner
+	same bool // nothing changed on the screen
+	run  *runner
 }
 
 func ms(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
@@ -115,7 +117,18 @@ func (a *Agent) once(ctx context.Context, task string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	texts, jpeg := message("", task, obs)
+	before := ""
+	limit := tooLong
+	if a.cfg.Context > 0 {
+		limit = int(a.cfg.Context)
+	}
+	if a.size > int64(limit) {
+		a.msgs, a.size = nil, 0
+		if !strings.HasPrefix(task, loop.Resumed) && len(a.recent) > 0 {
+			before = "Finished requests and your replies, only for when the new one refers to them:\n" + strings.Join(a.recent, "\n")
+		}
+	}
+	texts, jpeg := message(before, task, obs)
 	var content []anthropic.ContentBlockParamUnion
 	if jpeg != nil {
 		content = append(content, anthropic.NewImageBlockBase64("image/jpeg", base64.StdEncoding.EncodeToString(jpeg)))
@@ -123,15 +136,15 @@ func (a *Agent) once(ctx context.Context, task string) (string, error) {
 	for _, t := range texts {
 		content = append(content, anthropic.NewTextBlock(t))
 	}
-	if a.size > tooLong && strings.HasPrefix(task, loop.Resumed) {
-		a.msgs = nil
-	}
 	a.msgs = append(a.msgs, anthropic.NewUserMessage(content...))
 
+	vain := trouble{}
 	for n := 1; n <= a.cfg.MaxTurns; n++ {
+		a.forget()
 		turn := Turn{N: n}
 		msg, results, err := a.step(ctx, &turn)
 		if err != nil {
+			note(Step{Model: turn.Model / 1e3, Cut: ctx.Err() != nil, In: turn.In})
 			a.repair(msg, results)
 			return "", err
 		}
@@ -139,16 +152,18 @@ func (a *Agent) once(ctx context.Context, task string) (string, error) {
 		a.msgs = append(a.msgs, msg.ToParam())
 		if len(results) == 0 {
 			a.cfg.report(turn)
-			return text(msg), nil
+			reply := text(msg)
+			a.remember(task, reply)
+			return reply, nil
 		}
 		obs, err := a.env.Observe(ctx, true, len(results) == 1 && msg.Content[len(msg.Content)-1].Name == "screenshot")
 		if err != nil {
 			a.msgs = append(a.msgs, anthropic.NewUserMessage(blocks(results)...))
 			return "", err
 		}
-		turn.Settle, turn.Encode = ms(obs.Settle), ms(obs.Encode)
+		turn.Settle, turn.Encode, turn.same = ms(obs.Settle), ms(obs.Encode), !obs.Changed
 		last := results[len(results)-1]
-		last.Content = append(last.Content, textPart(result(0, 0, obs, nothing(obs))+reminder(n, task)))
+		last.Content = append(last.Content, textPart(result(0, 0, obs, nothing(obs))+vain.word(turn.run, obs.Changed)+reminder(n, task)))
 		if obs.JPEG != nil {
 			last.Content = append(last.Content, imagePart(obs.JPEG))
 		}
@@ -156,10 +171,48 @@ func (a *Agent) once(ctx context.Context, task string) (string, error) {
 		a.cfg.report(turn)
 		if reply, ok := turn.run.over(obs); ok {
 			a.msgs = append(a.msgs, anthropic.NewAssistantMessage(anthropic.NewTextBlock(reply)))
+			a.remember(task, reply)
 			return reply, nil
 		}
 	}
 	return "", fmt.Errorf("stopped after %d turns; say \"continue\" to keep going (%w)", a.cfg.MaxTurns, loop.ErrTurns)
+}
+
+// A conversation keeps at most this many pictures of the screen. Leaving old ones out changes
+// what is cached, so it is done rarely, and then many go at once.
+const (
+	maxPictures  = 16
+	keepPictures = 4
+)
+
+// forget takes old pictures out of the conversation. What was done stays.
+func (a *Agent) forget() {
+	var at []*anthropic.ToolResultBlockParamContentUnion
+	for _, m := range a.msgs {
+		if m.OfUser == nil {
+			continue
+		}
+		for _, b := range m.OfUser.Content {
+			if r := b.OfToolResult; r != nil {
+				for k := range r.Content {
+					if r.Content[k].OfImage != nil {
+						at = append(at, &r.Content[k])
+					}
+				}
+			}
+		}
+	}
+	if len(at) <= maxPictures {
+		return
+	}
+	for _, c := range at[:len(at)-keepPictures] {
+		*c = textPart("(An earlier picture of the screen, no longer kept.)")
+	}
+}
+
+func (a *Agent) remember(task, reply string) {
+	a.recent = append(a.recent, "User: "+clip(task, 500)+"\nYou: "+clip(reply, 400))
+	a.recent = a.recent[max(0, len(a.recent)-12):]
 }
 
 // native are the tools that Anthropic's own computer toolset stands for.
@@ -333,7 +386,11 @@ func nothing(o *tool.Seen) []string {
 }
 
 func (c Config) report(t Turn) {
-	waitedFor(time.Duration(t.Model*1e6), time.Duration((t.Tail+t.Settle+t.Encode)*1e6))
+	s := Step{Model: t.Model / 1e3, Acting: (t.Tail + t.Settle + t.Encode) / 1e3, In: t.In}
+	if r := t.run; r != nil {
+		s.Did, s.Waiting, s.Asked, s.Failed, s.Same = r.did, r.waited.Seconds(), r.asked.Seconds(), r.broke, t.same && r.acts > 0
+	}
+	note(s)
 	fmt.Fprintf(c.Log, "  turn %d: first token %.0fms, first action %.0fms, model %.0fms, +actions %.0fms, settle %.0fms, encode %.0fms | %d in (%d cached), %d out\n",
 		t.N, t.TTFT, t.FirstAction, t.Model, t.Tail, t.Settle, t.Encode, t.In, t.Cached, t.Out)
 	if c.Trace != nil {

@@ -4,6 +4,7 @@
 package desktop
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"swoop/internal/apps"
@@ -70,16 +72,26 @@ type Desktop struct {
 	opening string            // windows as they were before something was launched, until it appears
 	seen    *screen.Frame     // the screen as last looked at
 	since   int               // actions since then
+	before  *screen.Frame     // the screen from before a click or key that may have asked for a page
+	landed  bool              // the page it asked for is there already: a wait has seen it come
+	did     string            // the last action, if all since the last look went well
+	amiss   bool              // one of them did not, or had something to report
+	noPaste map[string]bool   // programs in which pasting showed nothing
 	touched time.Time         // when something was last clicked or pressed before another action
 	sight   bool              // something was done since then that only the screen shows
 	note    string            // how the focused app last described itself
 
-	mu      sync.Mutex // guards what others read and write while actions run
-	views   map[string]*view
-	told    tool.Told
-	heard   []string
-	state   string // see system
-	stateAt time.Time
+	mu       sync.Mutex // guards what others read and write while actions run
+	views    map[string]*view
+	told     tool.Told
+	heard    []string
+	state    string // see system
+	stateAt  time.Time
+	shellPID int // a program found to have a shell in it, and when
+	shellAt  time.Time
+	targetID string // window swoop last acted in, for scoped watching
+
+	allowed atomic.Int64 // nanoseconds that the user took to allow things
 }
 
 var (
@@ -216,7 +228,7 @@ func (d *Desktop) Enter() {
 		d.followFocus()
 	}
 	d.ignore(d.cx, d.cy)
-	d.told = nil
+	d.told, d.did, d.amiss = nil, "", false
 	for _, p := range d.plugins {
 		if s, ok := p.(plugin.Starter); ok {
 			s.Start()
@@ -228,6 +240,7 @@ var (
 	betweenActions = plugin.Soon
 	fieldOpens     = plugin.Opening
 	catchUp        = screen.Settle{Quiet: 50 * time.Millisecond, NoReact: 200 * time.Millisecond, Max: 600 * time.Millisecond}
+	pasted         = screen.Settle{Quiet: 150 * time.Millisecond, NoReact: 1500 * time.Millisecond, Max: 2 * time.Second}
 	afterBatch     = screen.Settle{Quiet: 60 * time.Millisecond, NoReact: 200 * time.Millisecond, Max: 900 * time.Millisecond}
 )
 
@@ -246,11 +259,21 @@ func (d *Desktop) Observe(ctx context.Context, acted, look bool) (*tool.Seen, er
 	if acted && d.sight && !opened { // the app has not heard of a click or a key press yet
 		d.eye.WaitSettled(ctx, betweenActions, nil)
 	}
+	before := d.before
+	if d.before = nil; acted && before != nil && !d.landed {
+		d.arrive(ctx, before)
+	}
+	d.landed = false
 	app, words := d.describe(ctx, d.at())
+	if t, ok := app.(plugin.Teacher); ok {
+		if how := t.Teach(); how != "" {
+			defer func() { o.Note = how + "\n\n" + o.Note }()
+		}
+	}
 	if app != nil && app.Private() {
 		private = "\n(No screenshot: a password or similar is readable on screen.)"
 	}
-	if words != "" && (!look || private != "") {
+	if words != "" && (!look && !visual(app) || private != "") {
 		o.Settle = time.Since(t0)
 		o.Changed = words != d.note
 		d.note, d.seen, d.since, d.sight, d.resting = words, nil, 0, false, false
@@ -262,7 +285,11 @@ func (d *Desktop) Observe(ctx context.Context, acted, look bool) (*tool.Seen, er
 	}
 	var f *screen.Frame
 	var err error
-	if acted {
+	if acted && before != nil { // it has come to rest already
+		if f, err = d.eye.Grab(ctx); err == nil {
+			o.Changed = screen.Diff(cmp.Or(d.seen, before), f, d.eye.Ignore...) > 0 || words != "" && words != d.note
+		}
+	} else if acted {
 		// With one action since the last look, a difference from then is its effect. After
 		// several, it may be an earlier one's, so the last is given its full time to react.
 		base := d.seen
@@ -271,6 +298,9 @@ func (d *Desktop) Observe(ctx context.Context, acted, look bool) (*tool.Seen, er
 		}
 		if f, o.Changed, err = d.eye.WaitSettled(ctx, afterBatch, base); err == nil && d.seen != nil {
 			o.Changed = o.Changed || screen.Diff(d.seen, f, d.eye.Ignore...) > 0
+		}
+		if words != "" && words != d.note {
+			o.Changed = true
 		}
 	} else {
 		f, err = d.eye.Grab(ctx)
@@ -295,6 +325,10 @@ func (d *Desktop) finish(o *tool.Seen, words string, acted bool) {
 	o.Note = d.told.News(words, d.system(), d.windows())
 	said := d.Viewing(loop.View{JPEG: o.JPEG, Note: words + d.scene()}, acted, o.Changed)
 	o.Note, o.Told = said+o.Note, said != ""
+	if acted && o.Changed && d.did != "" && d.OnAction != nil { // it takes the model a second or more to say so
+		d.OnAction("✓ " + d.did)
+	}
+	d.did, d.amiss = "", false
 }
 
 // Focused is the window with focus, or nothing where the platform cannot say.
@@ -349,10 +383,15 @@ func (d *Desktop) awaitOpened(ctx context.Context) {
 	}
 }
 
+func visual(a plugin.Reader) bool {
+	v, ok := a.(plugin.Visual)
+	return ok && v.Visual()
+}
+
 // Look sees what there is to see now, without touching what Observe tracks.
 func (d *Desktop) Look(ctx context.Context) (loop.View, error) {
 	app, words := d.describe(ctx, d.at())
-	if words != "" {
+	if words != "" && (!visual(app) || app.Private()) {
 		return loop.View{Note: words + "\n\n" + d.scene()}, nil
 	}
 	if app != nil && app.Private() {
@@ -363,14 +402,80 @@ func (d *Desktop) Look(ctx context.Context) (loop.View, error) {
 		return loop.View{}, err
 	}
 	jpeg, err := screen.Encode(f, image.Rect(0, 0, f.W, f.H), d.w, d.h, d.cfg.Quality)
-	return loop.View{JPEG: jpeg, Note: d.scene()}, err
+	if words != "" {
+		words += "\n\n"
+	}
+	return loop.View{JPEG: jpeg, Note: words + d.scene()}, err
 }
 
 func (d *Desktop) Settle(ctx context.Context, after string) {
 	if t := tool.Find(d.tools, after); t != nil && tool.TraitsOf(t).Changes {
 		defer func() { d.touched = time.Now() }()
 		d.awaitOpened(ctx)
-		d.eye.WaitSettled(ctx, betweenActions, nil)
+		if after == "left_click" || d.before == nil {
+			d.eye.WaitSettled(ctx, betweenActions, nil)
+		} else {
+			d.arrive(ctx, d.before) // what comes next is meant for the new page
+		}
+	}
+}
+
+// arrive waits for the page that the last action may have asked for, and reports whether it
+// is there.
+func (d *Desktop) arrive(ctx context.Context, before *screen.Frame) bool {
+	w, h := d.in.Size()
+	bar := image.Rect(0, 0, w, h)
+	ws, _ := d.wins()
+	for _, m := range d.sys.Monitors() {
+		if len(ws) > 0 && ws[0].Focused && m.Name == d.in.Name() && ws[0].Monitor == m.Name && m.At.Dx() > 0 {
+			k := float64(w) / float64(m.At.Dx())
+			at := ws[0].At.Sub(m.At.Min)
+			bar = image.Rect(int(float64(at.Min.X)*k), int(float64(at.Min.Y)*k), int(float64(at.Max.X)*k), int(float64(at.Max.Y)*k)).Intersect(bar)
+		}
+	}
+	lw, _ := d.in.Units()
+	s := float64(w) / float64(max(lw, 1))
+	bar.Max.Y = min(bar.Max.Y, bar.Min.Y+int(browserBar*s))
+	bar = bar.Intersect(image.Rect(0, 0, w, h).Inset(int(glow * s)))
+	if panel := d.panel(); panel.Overlaps(bar) {
+		bar.Max.X = max(bar.Min.X, panel.Min.X)
+	}
+	there, err := d.eye.WaitArrived(ctx, screen.Arrival{Bar: bar, Start: 250 * time.Millisecond, Quiet: 120 * time.Millisecond, Late: 600 * time.Millisecond, Max: 3 * time.Second}, before)
+	return there && err == nil
+}
+
+// browserBar is how high the tabs and the address bar are together.
+const browserBar = 90
+
+// glow is how far the light around the screen reaches in.
+const glow = 20
+
+// asks reports whether an action can make a browser load another page.
+func asks(name string, raw json.RawMessage) bool {
+	if name == "left_click" {
+		return true
+	}
+	var a struct{ Text, Key string }
+	json.Unmarshal(raw, &a)
+	switch strings.ToLower(cmp.Or(a.Text, a.Key)) {
+	case "return", "enter", "kp_enter", "alt+left", "alt+right", "f5", "ctrl+r":
+		return name == "key"
+	}
+	return name == "type" && strings.HasSuffix(a.Text, "\n")
+}
+
+// mayLoad notes what the screen shows, if the action can bring a new page from afar.
+func (d *Desktop) mayLoad(ctx context.Context, name string, raw json.RawMessage) {
+	if d.before, d.landed = nil, false; !asks(name, raw) {
+		return
+	}
+	for _, r := range d.readers {
+		if l, ok := r.(plugin.Loader); ok && l.Loads(d.at()) {
+			if f, err := d.eye.Grab(ctx); err == nil {
+				d.before = f.Clone()
+			}
+			return
+		}
 	}
 }
 
@@ -390,6 +495,17 @@ func (d *Desktop) CheckTakeover() error { return d.Interrupted() }
 
 // Do runs one action.
 func (d *Desktop) Do(ctx context.Context, name string, raw json.RawMessage) (tool.Result, error) {
+	res, err := d.do(ctx, name, raw)
+	switch {
+	case err != nil || res.Text != tool.OK.Text: // there is more to say than that it was done
+		d.did, d.amiss = "", true
+	case name != "wait" && !d.amiss:
+		d.did = summary(name, raw)
+	}
+	return res, err
+}
+
+func (d *Desktop) do(ctx context.Context, name string, raw json.RawMessage) (tool.Result, error) {
 	t := tool.Find(d.tools, name)
 	if t == nil {
 		return tool.Result{}, fmt.Errorf("unsupported action %q", name)
@@ -431,10 +547,20 @@ func (d *Desktop) Do(ctx context.Context, name string, raw json.RawMessage) (too
 			return tool.Result{}, err
 		}
 	}
-	if is.Exact {
-		return t.Do(ctx, raw)
+	if name != "wait" { // which is for what came before it
+		d.mayLoad(ctx, name, raw)
 	}
-	return t.Do(ctx, d.expand(raw))
+	var res tool.Result
+	var err error
+	if is.Exact {
+		res, err = t.Do(ctx, raw)
+	} else {
+		res, err = t.Do(ctx, d.expand(raw))
+	}
+	if err == nil && (is.Hands || is.Changes || is.Page != nil) {
+		d.noteTarget()
+	}
+	return res, err
 }
 
 // kept stands for what an app has remembered for the model, which need not repeat it.
@@ -473,6 +599,18 @@ func (d *Desktop) asked(words ...string) bool {
 // ownCorners is how many of the areas that ignore marks are fixed: the panel and the edges.
 const ownCorners = 5
 
+// panel is where swoop's own is drawn, in the pixels of the screen.
+func (d *Desktop) panel() image.Rectangle {
+	w, h := d.in.Size()
+	lw, _ := d.in.Units()
+	s := float64(w) / float64(max(lw, 1))
+	r := image.Rect(w-int(ui.Width*s), 0, w, int(ui.Height*s))
+	if d.Low != nil && d.Low() {
+		r = r.Add(image.Pt(0, h-r.Dy()))
+	}
+	return r
+}
+
 // ignore marks where swoop's own panel and pointer are drawn, so that they do not pass
 // for the screen reacting: the corner of the panel, the glow at the edges, and the way
 // the pointer glides.
@@ -481,12 +619,8 @@ func (d *Desktop) ignore(x0, y0 int) {
 	k := float64(w) / float64(d.w)
 	lw, _ := d.in.Units()
 	s := float64(w) / float64(max(lw, 1))
-	g := int(20 * s)
-	panel := image.Rect(w-int(ui.Width*s), 0, w, int(ui.Height*s))
-	if d.Low != nil && d.Low() {
-		panel = panel.Add(image.Pt(0, h-panel.Dy()))
-	}
-	d.eye.Ignore = append(d.eye.Ignore[:0], panel,
+	g := int(glow * s)
+	d.eye.Ignore = append(d.eye.Ignore[:0], d.panel(),
 		image.Rect(0, 0, w, g), image.Rect(0, h-g, w, h), image.Rect(0, 0, g, h), image.Rect(w-g, 0, w, h))
 	if x0 == d.cx && y0 == d.cy {
 		return
@@ -504,6 +638,9 @@ func (d *Desktop) ignore(x0, y0 int) {
 // swoop is done, unless they moved it meanwhile or it would land on another window and
 // take the focus with it.
 func (d *Desktop) Home() func() {
+	d.mu.Lock()
+	d.targetID = ""
+	d.mu.Unlock()
 	if d.co.on != "" {
 		return func() {} // it does so after every turn
 	}
@@ -531,14 +668,14 @@ func clip(s string, n int) string {
 // summary is an action in a few words, for the user.
 func summary(name string, raw json.RawMessage) string {
 	var a struct {
-		Op, Text, Name, Path, Query, URL, Command, What, To string
-		Line                                                int
-		Fields                                              []any
+		Op, Tool, Text, Name, Path, Query, URL, Command, What, To string
+		Line                                                      int
+		Fields                                                    []any
 	}
 	json.Unmarshal(raw, &a)
 	what := strings.ReplaceAll(name, "_", " ")
-	if a.Op != "" {
-		what += " " + strings.ReplaceAll(a.Op, "_", " ")
+	if op := cmp.Or(a.Op, a.Tool); op != "" {
+		what += " " + strings.ReplaceAll(op, "_", " ")
 	}
 	if len(a.Fields) > 0 {
 		what += fmt.Sprintf(" %d fields", len(a.Fields))

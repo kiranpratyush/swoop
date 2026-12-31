@@ -20,7 +20,7 @@ var providers = map[string]struct{ url, key string }{
 // into the model's own name and a client for that provider. A plain name is Claude: ok is
 // false. The key comes from the environment and only ever goes to that provider.
 func Elsewhere(model string) (name string, client anthropic.Client, ok bool, err error) {
-	if _, copilot := Copilot(model); copilot {
+	if _, only := Program(model); only {
 		return model, client, false, nil // its CLI has the key
 	}
 	who, name, ok := strings.Cut(model, "/")

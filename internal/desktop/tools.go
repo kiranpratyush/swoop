@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"math"
 	"strings"
 	"time"
 
@@ -31,6 +32,7 @@ func (d *Desktop) makeTools() []tool.Tool {
 		drag struct {
 			Start []int `json:"start_coordinate"`
 			To    []int `json:"coordinate"`
+			Text  string
 		}
 		scroll struct {
 			Coordinate []int
@@ -76,13 +78,29 @@ func (d *Desktop) makeTools() []tool.Tool {
 	click("middle_click", keys.Middle, 1, paste("Middle click"))
 	click("double_click", keys.Left, 2, hands)
 	click("triple_click", keys.Left, 3, hands)
-	add(tool.New("left_click_drag", "Drag with the left button.", "", func(_ context.Context, a drag) (tool.Result, error) {
-		return tool.OK, d.drag(a.Start, a.To)
-	}, tool.Ints("start_coordinate", "[x, y] where a drag starts"), at), paste("Drag and drop"))
+	add(tool.New("left_click_drag", "Drag with the left button.", `
+- If something dragged lands a little beside where you dropped it, or does not move by a small distance, the program snaps it to a grid. Drag again with text "alt", which turns that off in office programs.`, func(ctx context.Context, a drag) (tool.Result, error) {
+		mods, err := keys.ParseMods(a.Text)
+		if err != nil {
+			return tool.Result{}, err
+		}
+		before, blind := d.eye.Grab(ctx)
+		if blind == nil {
+			before = before.Clone()
+		}
+		if err := d.drag(a.Start, a.To, mods); err != nil || blind != nil {
+			return tool.OK, err
+		}
+		if _, did, err := d.eye.WaitSettled(ctx, catchUp, before); err == nil && !did {
+			return tool.Result{Text: "Dragged, but nothing on the screen changed, so it may not have been grabbed. Look before you go on."}, nil
+		}
+		return tool.OK, ctx.Err()
+	}, tool.Ints("start_coordinate", "[x, y] where a drag starts"), at, tool.Str("text?", "modifiers held during the drag, such as alt")), paste("Drag and drop"))
 	add(tool.New("mouse_move", "Move the pointer.", "", func(_ context.Context, a point) (tool.Result, error) {
 		return tool.OK, d.point(a.Coordinate)
 	}, at), tool.Traits{Hands: true, Again: tool.Skip})
 	add(tool.New("left_mouse_down", "Press the left button and keep it down.", "", func(context.Context, none) (tool.Result, error) {
+		time.Sleep(grip)
 		return tool.OK, d.in.Button(keys.Left, true)
 	}), tool.Traits{Hands: true})
 	add(tool.New("left_mouse_up", "Let go of the left button.", "", func(context.Context, none) (tool.Result, error) {
@@ -135,7 +153,12 @@ func (d *Desktop) makeTools() []tool.Tool {
 	add(tool.New("wait", "Wait for something that is still loading.", "", func(ctx context.Context, a key) (tool.Result, error) {
 		// A wait is a guess at how long something takes. Watching the screen instead ends it
 		// as soon as things have settled; the guess only limits how long to watch.
-		if t := seconds(a.Duration); t <= 5*time.Second {
+		if t := seconds(a.Duration); d.before != nil && t <= 3*time.Second {
+			d.landed = d.arrive(ctx, d.before)
+		} else if d.since == 1 {
+			// It has seen the screen and wants another. Cut short, it takes what is slow for dead.
+			d.eye.WaitChanged(ctx, 250*time.Millisecond, t)
+		} else if t <= 5*time.Second {
 			d.eye.WaitSettled(ctx, screen.Settle{Quiet: 250 * time.Millisecond, NoReact: 700 * time.Millisecond, Max: t}, nil)
 		} else {
 			d.eye.WaitChanged(ctx, time.Second, t)
@@ -259,7 +282,14 @@ func (d *Desktop) point(p []int) error {
 	return d.in.Move(d.cx, d.cy, d.w, d.h)
 }
 
-func (d *Desktop) drag(from, to []int) error {
+// grip is how long the pointer rests on something before it is grabbed. Programs find out
+// what is under it as it moves, and LibreOffice misses half of the grabs that come at once.
+const grip = 80 * time.Millisecond
+
+// stride is about how far a drag moves at a time, in the pixels of the screenshot.
+const stride = 20
+
+func (d *Desktop) drag(from, to []int, mods uint32) error {
 	if len(from) != 2 || len(to) != 2 {
 		return errors.New("left_click_drag needs start_coordinate and coordinate")
 	}
@@ -267,17 +297,28 @@ func (d *Desktop) drag(from, to []int) error {
 		return err
 	}
 	x0, y0 := d.cx, d.cy
-	d.in.Button(keys.Left, true)
+	time.Sleep(grip)
+	if err := d.in.Button(keys.Left, true); err != nil {
+		return err
+	}
+	defer d.in.Hold(0)
 	defer d.in.Button(keys.Left, false)
-	// Toolkits only start a drag after seeing motion, so move in steps.
-	const steps = 12
+	if mods != 0 { // held before the grab, they would mean something else, such as to select more
+		time.Sleep(grip)
+		if err := d.in.Hold(mods); err != nil {
+			return err
+		}
+	}
+	// Toolkits only start a drag after seeing motion, so move in steps, and short ones: what
+	// is passed in a leap does not notice.
+	steps := min(max(12, int(math.Hypot(float64(to[0]-x0), float64(to[1]-y0)))/stride), 60)
 	for i := 1; i <= steps; i++ {
 		time.Sleep(8 * time.Millisecond)
 		if err := d.point([]int{x0 + (to[0]-x0)*i/steps, y0 + (to[1]-y0)*i/steps}); err != nil {
 			return err
 		}
 	}
-	time.Sleep(16 * time.Millisecond)
+	time.Sleep(grip) // the target, too, has to notice before it is dropped
 	return nil
 }
 

@@ -79,7 +79,7 @@ func tell(word string) error {
 }
 
 func listen(heard func(string)) (func(), error) {
-	words := []string{Stop, Mute, Type, Halt}
+	words := []string{Stop, Mute, Type, Halt, Trust}
 	var hs []windows.Handle
 	for _, w := range words {
 		h, err := windows.CreateEvent(nil, 0, 0, event(w))

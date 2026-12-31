@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +28,10 @@ public class UserService {
 `
 
 // editor opens a private VS Code with the extension on a small project.
-func editor(t *testing.T, with ...string) (*world, string) {
+func editor(t *testing.T, with ...string) (*world, string) { return editorIn(t, true, with...) }
+
+// editorIn does so with or without trust in the project.
+func editorIn(t *testing.T, trusted bool, with ...string) (*world, string) {
 	const bin = "/usr/share/code/code"
 	if _, err := os.Stat(bin); err != nil {
 		t.Skip("VS Code is not installed")
@@ -46,7 +50,7 @@ func editor(t *testing.T, with ...string) (*world, string) {
 	for _, e := range with { // the user's own copies, read only in effect: settings live in dir
 		os.Symlink(e, filepath.Join(dir, "ext", filepath.Base(e)))
 	}
-	os.WriteFile(dir+"/data/User/settings.json", []byte(`{"workbench.startupEditor":"none","security.workspace.trust.enabled":false,"telemetry.telemetryLevel":"off","update.mode":"none","chat.disableAIFeatures":true,"go.toolsManagement.checkForUpdates":"off","go.toolsManagement.autoUpdate":false,"go.survey.prompt":false,"go.showWelcome":false,"extensions.autoUpdate":false,"extensions.autoCheckUpdates":false,"editor.formatOnSave":false}`), 0o600)
+	os.WriteFile(dir+"/data/User/settings.json", []byte(`{"workbench.startupEditor":"none","security.workspace.trust.enabled":`+strconv.FormatBool(!trusted)+`,"security.workspace.trust.startupPrompt":"never","telemetry.telemetryLevel":"off","update.mode":"none","chat.disableAIFeatures":true,"go.toolsManagement.checkForUpdates":"off","go.toolsManagement.autoUpdate":false,"go.survey.prompt":false,"go.showWelcome":false,"extensions.autoUpdate":false,"extensions.autoCheckUpdates":false,"editor.formatOnSave":false}`), 0o600)
 	ext, _ := filepath.Abs("../../vscode")
 	w.start(bin, "--user-data-dir="+dir+"/data", "--extensions-dir="+dir+"/ext", "--extensionDevelopmentPath="+ext, "--ozone-platform=wayland",
 		"--disable-gpu", "--no-sandbox", "--skip-welcome", "--password-store=basic", proj)
@@ -113,6 +117,26 @@ func TestCodeBridge(t *testing.T) {
 	}
 	if _, err := do(map[string]any{"op": "terminal", "text": "touch ran.txt"}); err == nil || file("ran.txt") != "" {
 		t.Error("a model can run a command through the editor")
+	}
+}
+
+// In a new folder, which nobody has said they trust yet, files can be written and nothing run.
+func TestUntrustedFolder(t *testing.T) {
+	w, proj := editorIn(t, false)
+	c := code.New()
+	c.Dir = filepath.Join(filepath.Dir(w.log), "swoop-code")
+	defer c.Close()
+	do := func(in string) error { _, err := c.Do(context.Background(), json.RawMessage(in)); return err }
+	if err := do(`{"op":"create","path":"dance.go","text":"package main\n"}`); err != nil {
+		t.Error(err)
+	}
+	if b, _ := os.ReadFile(proj + "/dance.go"); string(b) != "package main\n" {
+		t.Errorf("wrote %q", b)
+	}
+	for _, name := range []string{"run", "debug", "run_tests"} {
+		if err := do(`{"op":"command","name":"` + name + `"}`); err == nil || !strings.Contains(err.Error(), "trust") {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 

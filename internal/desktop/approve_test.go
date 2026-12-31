@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -96,4 +97,41 @@ func TestApprovedGoesWhereItWasMeant(t *testing.T) {
 		t.Error("still asking")
 	}
 	time.Sleep(time.Millisecond)
+}
+
+// opens is a program that gets a terminal while it runs, as an editor does.
+type opens struct {
+	*pair
+	open bool
+}
+
+func (o *opens) Shell(platform.Window) bool { return o.open }
+
+func TestTerminalJustOpened(t *testing.T) {
+	o := &opens{pair: newPair()}
+	d, err := Open(Config{MaxLong: 640, Quality: 50}, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := platform.Window{ID: "editor", Class: "editor", PID: 7}
+	if d.shell(w) {
+		t.Fatal("there is no terminal yet")
+	}
+	if o.open = true; !d.shell(w) {
+		t.Error("typing into a terminal that was just opened would not be asked about")
+	}
+}
+
+func TestTrusted(t *testing.T) {
+	p, d, seen := asked(t, func(*pair, *Desktop, tool.Request) bool { return false })
+	d.Gate.Trust(true)
+	long := strings.Repeat("a long line of a program\n", 60)
+	in, _ := json.Marshal(map[string]string{"text": long})
+	if _, err := d.Do(context.Background(), "type", in); err != nil || p.typed["term"] != long || len(*seen) != 0 {
+		t.Error(err, len(p.typed["term"]), *seen)
+	}
+	d.Gate.Trust(false)
+	if _, err := d.Do(context.Background(), "type", json.RawMessage(`{"text":"ls"}`)); !errors.Is(err, gate.ErrNo) || len(*seen) != 1 {
+		t.Error("not asked again:", err)
+	}
 }

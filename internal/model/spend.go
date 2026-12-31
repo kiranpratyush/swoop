@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -94,32 +95,82 @@ func peak(t time.Time) bool {
 
 var waits struct {
 	sync.Mutex
-	Waits
+	steps []Step
+}
+
+// Step is one round trip of the hands: how long the model took, then what it did. It
+// holds the names of the actions only, never what was typed or where.
+type Step struct {
+	Model   float64  `json:"model"`             // seconds until the model had answered
+	Acting  float64  `json:"acting,omitempty"`  // actions, and waiting for the screen to settle
+	Waiting float64  `json:"waiting,omitempty"` // the part of acting that the wait action took
+	Asked   float64  `json:"asked,omitempty"`   // the part of acting in which the user was asked to allow it
+	Did     []string `json:"did,omitempty"`
+	Failed  string   `json:"failed,omitempty"` // the action that failed
+	Same    bool     `json:"same,omitempty"`   // nothing changed on the screen
+	Cut     bool     `json:"cut,omitempty"`    // the user broke in
+	In      int64    `json:"in,omitempty"`     // tokens in the conversation
 }
 
 // Waits says where the time of a request went, in seconds.
 type Waits struct {
-	Model  float64 `json:"model"`  // all turns of the hands together
-	Worst  float64 `json:"worst"`  // the slowest of them
-	Acting float64 `json:"acting"` // actions, and waiting for the screen to settle
+	Model   float64 `json:"model"`             // all turns of the hands together
+	Worst   float64 `json:"worst"`             // the slowest of them
+	Acting  float64 `json:"acting"`            // actions, and waiting for the screen to settle
+	Waiting float64 `json:"waiting,omitempty"` // the part of it that the wait action took
+	Asked   float64 `json:"asked,omitempty"`   // the part of it in which the user was asked to allow something
+	Planner float64 `json:"planner,omitempty"` // the reply was there, but the planner was still at it
+	Paused  float64 `json:"paused,omitempty"`  // between two looks of a job that goes on
+	Turns   int     `json:"turns,omitempty"`
+	Failed  int     `json:"failed,omitempty"`  // turns in which an action failed
+	Same    int     `json:"same,omitempty"`    // turns that changed nothing
+	Retried int     `json:"retried,omitempty"` // turns that repeat an action of such a turn before them
 }
 
-func waitedFor(model, acting time.Duration) {
+// maxSteps bounds what one request can leave in the history.
+const maxSteps = 200
+
+func note(s Step) {
 	waits.Lock()
 	defer waits.Unlock()
-	waits.Model += model.Seconds()
-	waits.Worst = max(waits.Worst, model.Seconds())
-	waits.Acting += acting.Seconds()
+	waits.steps = append(waits.steps, s)
 }
 
-// Waited returns the waits since the last call.
-func Waited() Waits {
+func tenth(f float64) float64 { return math.Round(f*10) / 10 }
+
+// Waited returns the steps since the last call, and what they come to. Of very many only
+// the last are returned, but all are counted.
+func Waited() (Waits, []Step) {
 	waits.Lock()
-	defer waits.Unlock()
-	w := waits.Waits
-	waits.Waits = Waits{}
-	for _, f := range []*float64{&w.Model, &w.Worst, &w.Acting} {
-		*f = math.Round(*f*10) / 10
+	steps := waits.steps
+	waits.steps = nil
+	waits.Unlock()
+	w := Waits{Turns: len(steps)}
+	for i := range steps {
+		s := &steps[i]
+		w.Model, w.Worst = w.Model+s.Model, max(w.Worst, s.Model)
+		w.Acting, w.Waiting = w.Acting+s.Acting, w.Waiting+s.Waiting
+		w.Asked += s.Asked
+		if s.Failed != "" {
+			w.Failed++
+		}
+		if s.Same {
+			w.Same++
+		}
+		if i > 0 && steps[i-1].vain(s.Did) {
+			w.Retried++
+		}
+		s.Model, s.Acting, s.Waiting, s.Asked = tenth(s.Model), tenth(s.Acting), tenth(s.Waiting), tenth(s.Asked)
 	}
-	return w
+	w.Model, w.Worst, w.Acting, w.Waiting = tenth(w.Model), tenth(w.Worst), tenth(w.Acting), tenth(w.Waiting)
+	w.Asked = tenth(w.Asked)
+	return w, steps[max(0, len(steps)-maxSteps):]
+}
+
+// vain reports whether did repeats something that came to nothing in s.
+func (s Step) vain(did []string) bool {
+	if s.Failed != "" {
+		return slices.Contains(did, s.Failed)
+	}
+	return s.Same && slices.ContainsFunc(did, func(d string) bool { return slices.Contains(s.Did, d) })
 }

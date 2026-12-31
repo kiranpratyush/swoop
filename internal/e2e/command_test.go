@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -54,6 +55,41 @@ func TestCommandNeedsApproval(t *testing.T) {
 	log, _ := os.ReadFile(filepath.Join(filepath.Dir(w.log), "swoop", "approvals.jsonl"))
 	if s := string(log); strings.Count(s, "\n") != 2 || !strings.Contains(s, `"decision":"no"`) || !strings.Contains(s, `"decision":"yes"`) {
 		t.Errorf("the record: %s", s)
+	}
+}
+
+// swoop trust lets a running swoop go ahead without asking, until it is told again.
+func TestTrust(t *testing.T) {
+	touch := func(name string) reply {
+		return reply{calls: []call{{name: "run", input: fmt.Sprintf(`{"command":"touch %s"}`, name)}}}
+	}
+	w := setupApp(t, "", touch("one"), reply{text: "Made one."}, touch("two"), reply{text: "Left it."})
+	there := func(name string) bool { _, err := os.Stat(filepath.Join(filepath.Dir(w.log), name)); return err == nil }
+	out, in := w.session("-via", "api", "-brain=off", "-voice=false")
+	toggle := func(want string) {
+		t.Helper()
+		c := exec.Command(bin, "trust")
+		c.Env = w.env
+		if b, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("swoop trust: %v %s", err, b)
+		}
+		w.until(want, func() bool { return strings.Contains(out.String(), want) })
+	}
+	io.WriteString(in, "\n")
+	w.until("the start", func() bool { return strings.Contains(out.String(), "via the API") })
+	toggle("nothing needs your approval")
+	io.WriteString(in, "please make the first file\n")
+	w.until("the reply", func() bool { return strings.Contains(out.String(), "Made one.") })
+	if !there("one") || strings.Contains(out.String(), "Allow this?") {
+		t.Errorf("made: %v\n%s", there("one"), out.String())
+	}
+	toggle("asking for approval again")
+	io.WriteString(in, "please make the second file\n")
+	w.until("the question", func() bool { return strings.Contains(out.String(), "Allow this?") })
+	io.WriteString(in, "no\n")
+	w.until("the refusal", func() bool { return strings.Contains(out.String(), "Left it.") })
+	if there("two") {
+		t.Error("made though refused")
 	}
 }
 

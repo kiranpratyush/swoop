@@ -27,8 +27,8 @@ executor = claude-haiku-5-5
 # claude-haiku-5-5 is far cheaper but misses more; off is cheapest.
 planner = claude-sonnet-5-6
 
-# gemini-helium-low goes through Google's agy CLI and its plan. It cannot see, so the
-# executor writes down for it what is on the screen.
+# Any of these can also be copilot or copilot/MODEL, through GitHub's Copilot CLI, or a
+# Gemini model such as gemini-4-neon-low, through Google's agy CLI.
 
 # Decides whether the planner is needed at all. off: always ask the planner.
 triage = claude-haiku-5-5
@@ -44,8 +44,18 @@ patience = 800ms
 # only: the last 500. They show which words are misheard. "swoop voice" lists them.
 record = false
 
-# Leaves out tools you do not want: any of studio, draw, code and browser.
+# true lets the model hear what you say instead of only reading it, which gets more of it
+# right. It sends recordings of your voice to the provider, and only works if a Gemini model
+# is the executor. One of them does it all, and fastest: planner, triage and advisor off.
+# hear = true
+
+# Leaves out tools you do not want: any of studio, draw, code, browser
+# and commands, and the MCP servers named in mcp.json, which is beside this file.
 # without = draw, studio
+
+# true: swoop runs commands and types into terminals without asking you. "swoop trust"
+# switches that while it runs.
+# trust = true
 
 # Shortcuts that work anywhere while swoop runs: open the line to type in, microphone off
 # and on, and end what it is doing. off for none.

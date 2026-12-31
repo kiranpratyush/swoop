@@ -10,24 +10,18 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
 	"swoop/internal/sim"
 )
 
-func TestMain(m *testing.M) {
-	if os.Getenv("SWOOP_FAKE_COPILOT") != "" {
-		fakeCopilot()
-		return
-	}
-	os.Exit(m.Run())
-}
-
 // fakeCopilot speaks the protocol as version 1.0.129 of the real one does. It sets the
 // alarm to the number of messages so far, and repeats what it was told.
 func fakeCopilot() {
+	if os.Getenv("SWOOP_FAKE_DIES") != "" {
+		return
+	}
 	var url, auth string
 	say := func(v any) { b, _ := json.Marshal(v); fmt.Printf("%s\n", b) }
 	update := func(u map[string]any) {
@@ -93,28 +87,10 @@ func fakeCopilot() {
 	}
 }
 
-func fake(t *testing.T) {
-	t.Helper()
-	dir := t.TempDir()
-	name := "copilot"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	self, err := os.ReadFile(os.Args[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, name), self, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir)
-	t.Setenv("SWOOP_FAKE_COPILOT", "1")
-}
-
 // A reply that comes with the actions ends the run, if they went well, and what the CLI
 // still says afterwards is not taken for the next reply.
 func TestFinish(t *testing.T) {
-	fake(t)
+	fake(t, "copilot")
 	o := sim.New()
 	c, err := NewCLI(Config{Model: "copilot/some-model", MaxTurns: 5, Log: io.Discard}, o)
 	if err != nil {
@@ -140,7 +116,7 @@ func TestFinish(t *testing.T) {
 }
 
 func TestLeastEffort(t *testing.T) {
-	var all []copilotOption
+	var all []acpOption
 	json.Unmarshal([]byte(`[{"id":"mode","category":"mode","options":[{"value":"low"}]},{"id":"e","category":"thought_level","options":[{"value":"none"},{"value":"low"},{"value":"medium"}]}]`), &all)
 	if _, v := leastEffort(all, true); v != "none" {
 		t.Error("acting:", v)
@@ -160,7 +136,7 @@ func TestForgetsItsOwnSession(t *testing.T) {
 		os.MkdirAll(filepath.Join(in, id), 0o700)
 	}
 	for _, id := range []string{"", "..", "s", mine} {
-		(&copilotProc{keeps: in, session: id}).forget()
+		forget(in, id)
 	}
 	left, _ := os.ReadDir(in)
 	if len(left) != 1 || left[0].Name() != other {
@@ -169,7 +145,7 @@ func TestForgetsItsOwnSession(t *testing.T) {
 }
 
 func TestCopilot(t *testing.T) {
-	fake(t)
+	fake(t, "copilot")
 	o := sim.New()
 	c, err := NewCLI(Config{Model: "copilot/some-model", MaxTurns: 5, Log: io.Discard}, o)
 	if err != nil {

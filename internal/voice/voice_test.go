@@ -329,3 +329,58 @@ func TestHesitation(t *testing.T) {
 		t.Errorf("%d sentences without patience: this test shows nothing", n)
 	}
 }
+
+// sure hears the same in everything, as the second model hears words in songs.
+type sure string
+
+func (s sure) Hear([]float32, func() bool) string { return string(s) }
+func (sure) Expect([]string)                      {}
+
+// What only the second model hears was not said to swoop.
+func TestOnlySecondHears(t *testing.T) {
+	rec, err := recogniser()
+	if err != nil {
+		t.Skip(err)
+	}
+	hear := func(audio []float32, second string) (finals []Event) {
+		l := &Listener{Rec: rec, EndSilence: 400 * time.Millisecond, Second: sure(second)}
+		l.Listen(bytes.NewReader(PCM(audio)), func(e Event) {
+			if e.Kind == Final {
+				finals = append(finals, e)
+			}
+		})
+		return finals
+	}
+	audio := make([]float32, 3*rate)
+	for i := rate; i < 2*rate; i++ {
+		audio[i] = float32(rand.NormFloat64() * 0.05)
+	}
+	if f := hear(audio, "Death of me."); len(f) != 0 {
+		t.Errorf("took a song for a request: %+v", f)
+	}
+	spk, err := speaker()
+	if err != nil {
+		t.Skip(err)
+	}
+	if f := hear(say(spk, "Scroll down a little."), "Scroll down a little."); len(f) != 1 {
+		t.Errorf("want what both hear: %+v", f)
+	}
+}
+
+func TestChoose(t *testing.T) {
+	for _, x := range []struct {
+		text, better string
+		command      bool
+		best, alt    string
+	}{
+		{"Which Avengers movie", "Which Windows movie?", false, "Which Avengers movie", "Which Windows movie?"},
+		{"Okay, scroll", "Okay, scroll up.", false, "Okay, scroll up.", "Okay, scroll"},
+		{"close it", "Close it.", false, "Close it.", ""},
+		{"if air is not nil", "If err is not nil.", true, "If err is not nil.", "if air is not nil"},
+		{"", "Undo.", true, "Undo.", ""},
+	} {
+		if best, alt := choose(x.text, x.better, x.command); best != x.best || alt != x.alt {
+			t.Errorf("choose(%q, %q, %v) = %q, %q", x.text, x.better, x.command, best, alt)
+		}
+	}
+}

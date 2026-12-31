@@ -25,6 +25,7 @@ type entry struct {
 
 	Cost   map[string]float64 `json:"cost,omitempty"`   // dollars at list prices, by model
 	Waits  *model.Waits       `json:"waits,omitempty"`  // where the time went
+	Steps  []model.Step       `json:"steps,omitempty"`  // the same, turn by turn
 	Limits *model.Limits      `json:"limits,omitempty"` // of the Claude subscription, afterwards
 }
 

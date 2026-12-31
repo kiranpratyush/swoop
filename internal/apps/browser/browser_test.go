@@ -74,6 +74,9 @@ func open(t *testing.T) (*Browser, string) {
 			fmt.Fprint(w, `<title>Bare</title><p>A card in plain sight.</p><img src=/dot.png width=300 height=200><input autocomplete="cc-number" value="4111 1111 1111 1111">`)
 		case "/last":
 			fmt.Fprint(w, "<title>Last</title><p>The last one that was opened.</p>")
+		case "/canvas":
+			fmt.Fprint(w, `<title>Canvas</title><p>Draw and guess here.</p><canvas width=500 height=360 style="width:500px;height:360px;display:block"></canvas>
+<form id=f onsubmit="event.preventDefault();out.textContent+=i.value+';';i.value=''"><input id=i placeholder="Type here"></form><p id=out></p>`)
 		default:
 			fmt.Fprint(w, form)
 		}
@@ -211,5 +214,42 @@ func TestForm(t *testing.T) {
 		if _, err := do(map[string]any{"op": "goto", "url": u}); err == nil {
 			t.Errorf("went to %s", u)
 		}
+	}
+}
+
+func TestPressAndCanvas(t *testing.T) {
+	b, base := open(t)
+	ctx := context.Background()
+	if b.Visual() {
+		t.Error("plain form page marked Visual")
+	}
+	do := func(in any) {
+		t.Helper()
+		raw, _ := json.Marshal(in)
+		if _, err := b.Do(ctx, raw); err != nil {
+			t.Fatalf("%s: %v", raw, err)
+		}
+	}
+	do(map[string]any{"op": "goto", "url": base + "/canvas"})
+	page := b.Describe(ctx, apps.Window{Class: "brave-browser", Title: "Canvas - Brave"})
+	if !b.Visual() {
+		t.Error("large visible canvas page not marked Visual")
+	}
+	m := regexp.MustCompile(`\[(\d+)\] textbox "Type here"`).FindStringSubmatch(page)
+	if m == nil {
+		t.Fatalf("missing input in outline:\n%s", page)
+	}
+	var ref int
+	fmt.Sscan(m[1], &ref)
+	for _, tc := range []struct{ word, key string }{{"apple", "Enter"}, {"banana", "Return"}} {
+		do(map[string]any{"op": "fill", "fields": []map[string]any{{"ref": ref, "value": tc.word}}})
+		do(map[string]any{"op": "press", "key": tc.key})
+	}
+	var got string
+	if err := b.eval(ctx, b.sessions[b.tab], "document.getElementById('out').textContent", &got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "apple;banana;" {
+		t.Errorf("submitted %q, want %q", got, "apple;banana;")
 	}
 }

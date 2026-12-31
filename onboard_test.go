@@ -20,9 +20,11 @@ func TestChoose(t *testing.T) {
 		{"the one that is signed in", "\n", []found{{claude, false}, {copilot, true}}, "copilot copilot"},
 		{"the user decides", "2\n", []found{{claude, true}, {copilot, true}}, "copilot copilot"},
 		{"nonsense", "9\n", []found{{claude, true}, {copilot, true}}, "claude-haiku-5-5 claude-sonnet-5-6"},
-		{"agy plans when asked to", "y\n", []found{{claude, true}, {agy, true}}, "claude-haiku-5-5 gemini-helium-low"},
+		{"agy plans when asked to", "1\ny\n", []found{{claude, true}, {agy, true}}, "claude-haiku-5-5 gemini-helium-low"},
 		{"agy does not by itself", "\n", []found{{claude, true}, {agy, true}}, "claude-haiku-5-5 claude-sonnet-5-6"},
-		{"agy cannot act", "", []found{{agy, true}}, " "},
+		{"agy alone", "", []found{{agy, true}}, "gemini-4-neon-low gemini-helium-low"},
+		{"agy acts when asked to", "2\n", []found{{claude, true}, {agy, true}}, "gemini-4-neon-low gemini-helium-low"},
+		{"nobody knows whether agy is signed in", "\n", []found{{claude, false}, {agy, true}}, "claude-haiku-5-5 claude-sonnet-5-6"},
 		{"nothing", "", nil, " "},
 	} {
 		var out strings.Builder

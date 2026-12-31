@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"swoop/internal/platform"
+	"swoop/internal/plugin"
 	"swoop/internal/tool"
 )
 
@@ -102,12 +103,19 @@ func (d *Desktop) system() string {
 	playing := make(chan string, 1)
 	go func() { playing <- d.sys.Playing() }()
 	parts := d.sys.Status()
+	var said []string
+	for _, p := range d.plugins {
+		if s, ok := p.(plugin.Stater); ok && s.State() != "" {
+			said = append(said, s.State())
+		}
+	}
 	if p := <-playing; p != "" {
 		parts = append(parts, p)
 	}
 	if s = ""; len(parts) > 0 {
 		s = "Background, which the user knows: " + strings.Join(append([]string{time.Now().Format("Monday 2 January 2006 15:04")}, parts...), "; ") + "."
 	}
+	s = strings.TrimSpace(strings.Join(append([]string{s}, said...), "\n"))
 	d.mu.Lock()
 	d.state, d.stateAt = s, time.Now()
 	d.mu.Unlock()

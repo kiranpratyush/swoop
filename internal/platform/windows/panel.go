@@ -383,7 +383,6 @@ func (*overlay) Clipboard() string {
 		return ""
 	}
 	defer closeClipboard.Call()
-	const unicodeText = 13
 	h, _, _ := clipboardData.Call(unicodeText)
 	if h == 0 {
 		return ""

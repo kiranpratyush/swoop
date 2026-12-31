@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 )
 
 type fakeMind struct {
@@ -65,5 +66,26 @@ func TestTriage(t *testing.T) {
 	}
 	if run("which train is best") != "did it" || len(cheap.heard) != 4 || len(good.heard) != 2 {
 		t.Error("whether a request is hard is for triage to say")
+	}
+}
+
+type slowMind struct{ fakeMind }
+
+func (m *slowMind) Ask(ctx context.Context, q string, jpeg []byte) (string, error) {
+	time.Sleep(60 * time.Millisecond)
+	return m.fakeMind.Ask(ctx, q, jpeg)
+}
+
+// What the user waits for the planner alone is told apart, and only once.
+func TestHeld(t *testing.T) {
+	p := NewPair(fakeHands{}, &slowMind{fakeMind{says: []string{"PLAN: do it well", "DONE: finished"}}}, fakeWorld{}, io.Discard)
+	if _, err := p.Run(context.Background(), "get the form over there ready", nil); err != nil {
+		t.Fatal(err)
+	}
+	if h := p.Held(); h < 110*time.Millisecond || h > time.Second {
+		t.Errorf("held for %v", h)
+	}
+	if h := p.Held(); h != 0 {
+		t.Errorf("%v more", h)
 	}
 }

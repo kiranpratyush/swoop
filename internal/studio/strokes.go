@@ -581,9 +581,10 @@ func Firm(l []Pt, near float64) []Pt {
 			if off <= near {
 				break
 			}
-			// A point just like the last one is none for most programs.
+			// A point just like the last one is none for most programs; 1.2px swing ensures
+			// at least a 1px delta even on 1x displays where screenshot pixels equal screen pixels.
 			q := p
-			q.X += 0.4 - 0.8*float64(k%2)
+			q.X += 0.6 - 1.2*float64(k%2)
 			out = append(out, q)
 			pen.X, pen.Y = pen.X+(p.X-pen.X)*trail, pen.Y+(p.Y-pen.Y)*trail
 		}

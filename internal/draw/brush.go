@@ -103,10 +103,8 @@ func (d *Draw) paint(ctx context.Context, p *studio.Picture, region []int, by pa
 		}
 		return tool.Result{Text: say + fmt.Sprintf(". Now choose a brush about %.0f pixels wide on the screenshot, find out where the program takes the code of a colour, and call draw again with hex, or with swatches if it takes none.", guess), Image: studio.Small(flat)}, nil
 	}
-	for _, at := range [][]int{by.dialog, by.hex[:min(len(by.hex), 6)], by.ok} {
-		if len(at) != 0 && len(at) != 2 && (len(at) != 6 || &at[0] != &by.hex[0]) {
-			return tool.Result{}, errors.New("dialog, hex and ok are places on the screenshot: [x, y]; hex may also be three, for red, green and blue")
-		}
+	if len(by.dialog) != 0 && len(by.dialog) != 2 || len(by.ok) != 0 && len(by.ok) != 2 || len(by.hex) != 0 && len(by.hex) != 2 && len(by.hex) != 6 {
+		return tool.Result{}, errors.New("dialog, hex and ok are places on the screenshot: [x, y]; hex may also be three, for red, green and blue")
 	}
 	if len(swatches)%2 != 0 {
 		return tool.Result{}, errors.New("swatches needs pairs: [x, y, x, y, ...]")
@@ -144,24 +142,55 @@ func (d *Draw) paint(ctx context.Context, p *studio.Picture, region []int, by pa
 	if len(lack) > 0 {
 		made = " Among the swatches there is no colour like " + strings.Join(lack, ", ") + ", so the nearest were used, as one does with few paints. Only if the program also takes codes of colours, and the user wants it closer, paint again with hex."
 	}
+	d.saved = by
+	d.thinOK = false // painting uses a broad brush; lines afterwards need a thin pen again
+	type group struct {
+		ks     []int
+		want   color.RGBA
+		swatch int
+		behind bool
+	}
+	var groups []group
+	for _, k := range coats {
+		want := shades[k].Colour()
+		if typed {
+			groups = append(groups, group{ks: []int{k}, want: want, behind: shades[k].Behind})
+			continue
+		}
+		at := best(want)
+		merged := false
+		for j := range groups {
+			if groups[j].behind == shades[k].Behind && groups[j].swatch == at {
+				groups[j].ks = append(groups[j].ks, k)
+				merged = true
+				break
+			}
+		}
+		if !merged {
+			groups = append(groups, group{ks: []int{k}, want: has[at], swatch: at, behind: shades[k].Behind})
+		}
+	}
 	began, wide := time.Now(), guess
-	if from > len(coats) {
-		return tool.Result{Text: fmt.Sprintf("It is done already: there are only %d coats.", len(coats))}, nil
+	if from > len(groups) {
+		return tool.Result{Text: fmt.Sprintf("It is done already: there are only %d coats.", len(groups))}, nil
 	}
 	from = max(from, 1)
 	measured := false
-	for i := from - 1; i < len(coats); i++ {
+	for i := from - 1; i < len(groups); i++ {
 		if time.Since(began) > perCall {
-			return tool.Result{Text: fmt.Sprintf("Not done: %d of %d coats are on. Call this again with from: %d.%s", i, len(coats), i+1, made)}, nil
+			return tool.Result{Text: fmt.Sprintf("Not done: %d of %d coats are on. Call this again with from: %d.%s", i, len(groups), i+1, made)}, nil
 		}
-		want := shades[coats[i]].Colour()
-		ls, _ := p.Paint(w, h, colours, coats[i], wide, painting)
+		g := groups[i]
+		want := g.want
+		ls, _ := p.PaintGroup(w, h, colours, g.ks, wide, painting)
 		if len(ls) == 0 {
 			continue
 		}
 		var m mark
 		codes := []string{hex(want), hex(want)[1:]} // some boxes want it without its #
-		if d.bare {
+		if len(by.hex) == 6 {
+			codes = codes[:1] // red, green and blue numbers have no #
+		} else if d.bare {
 			codes = codes[1:]
 		}
 		for n, code := range codes {
@@ -170,9 +199,8 @@ func (d *Draw) paint(ctx context.Context, p *studio.Picture, region []int, by pa
 					return tool.Result{}, err
 				}
 			} else {
-				at := best(want)
-				want = has[at]
-				if err := d.Click(swatches[2*at : 2*at+2]); err != nil {
+				want = has[g.swatch]
+				if err := d.Click(swatches[2*g.swatch : 2*g.swatch+2]); err != nil {
 					return tool.Result{}, err
 				}
 				d.Rest(ctx, plugin.Soon)
@@ -182,10 +210,10 @@ func (d *Draw) paint(ctx context.Context, p *studio.Picture, region []int, by pa
 			}
 			if !typed && m.ok && tint(m.got, want, m.was) { // its ink is not quite what the button shows
 				want = m.got
-				has[best(shades[coats[i]].Colour())] = m.got
+				has[g.swatch] = m.got
 			}
 			if !typed || m.ok && studio.Unlike(m.got, want) <= other || !m.ok && studio.Unlike(m.was, want) <= other {
-				if typed && m.ok && len(codes) == 2 {
+				if typed && len(by.hex) == 2 && m.ok && len(codes) == 2 {
 					d.bare = n == 1
 				}
 				break
@@ -211,13 +239,32 @@ func (d *Draw) paint(ctx context.Context, p *studio.Picture, region []int, by pa
 		}
 		if m.ok && !measured {
 			wide, measured = m.wide, true
-			ls, _ = p.Paint(w, h, colours, coats[i], wide, painting)
+			ls, _ = p.PaintGroup(w, h, colours, g.ks, wide, painting)
 		}
 		if n, err := d.stroke(ctx, ls, region[0], region[1], studio.Loose(wide)); err != nil {
 			return tool.Result{Text: fmt.Sprintf("Painted %d of %d strokes of coat %d.", n, len(ls), i+1)}, err
 		}
 	}
-	return tool.Result{Text: fmt.Sprintf("All %d coats are on. Now choose a dark colour and the thinnest pen, and draw the lines over it: draw with the same picture, region and crop, without paint, swatches and hex.%s", len(coats), made)}, nil
+	// Switch back to a dark colour automatically so lines drawn over the paint do not end up
+	// in the last coat's pale colour.
+	darkSet := ""
+	dark := color.RGBA{17, 17, 17, 255}
+	if typed {
+		code := hex(dark)
+		if d.bare && len(by.hex) == 2 {
+			code = code[1:]
+		}
+		if d.mix(ctx, by, code) == nil {
+			darkSet = ", and a dark colour is set"
+		}
+	} else if len(has) > 0 {
+		at := best(dark)
+		if d.Click(swatches[2*at:2*at+2]) == nil {
+			d.Rest(ctx, plugin.Soon)
+			darkSet = ", and a dark colour is set"
+		}
+	}
+	return tool.Result{Text: fmt.Sprintf("All %d coats are on%s. Now choose the thinnest pen, and draw the lines over it: draw with the same picture, region and crop, without paint, swatches and hex.%s", len(groups), darkSet, made)}, nil
 }
 
 // thinPen draws the first line of a picture, and says so if the pen is too wide for the rest.
@@ -254,6 +301,9 @@ func probe(ls [][]studio.Pt, enough float64) (best []studio.Pt) {
 			}
 		}
 	}
+	if len(best) == 0 && len(ls) > 0 {
+		return ls[0]
+	}
 	return best
 }
 
@@ -265,6 +315,9 @@ type mark struct {
 
 // try draws one line and looks what it left on the screen.
 func (d *Draw) try(ctx context.Context, l []studio.Pt, x0, y0 int) (m mark, err error) {
+	if len(l) == 0 {
+		return m, nil
+	}
 	before, err := d.Grab(ctx)
 	if err != nil {
 		return m, err

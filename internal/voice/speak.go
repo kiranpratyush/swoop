@@ -1,6 +1,7 @@
 package voice
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"os"
@@ -100,6 +101,18 @@ func (s *Speaker) Speaking() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return time.Now().Before(s.until)
+}
+
+// WAV is a sound file of what the microphone heard.
+func WAV(samples []float32) []byte {
+	pcm := PCM(samples)
+	var b bytes.Buffer
+	b.WriteString("RIFF")
+	for _, v := range []any{uint32(36 + len(pcm)), []byte("WAVEfmt "), uint32(16), uint16(1), uint16(1), uint32(rate), uint32(rate * 2), uint16(2), uint16(16), []byte("data"), uint32(len(pcm))} {
+		binary.Write(&b, binary.LittleEndian, v)
+	}
+	b.Write(pcm)
+	return b.Bytes()
 }
 
 // PCM converts samples to s16le.

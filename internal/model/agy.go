@@ -1,276 +1,68 @@
 package model
 
 import (
-	"bufio"
-	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
-	"sync"
-	"time"
-
-	"swoop/internal/dirs"
-	"swoop/internal/loop"
-	"swoop/internal/proc"
 )
 
-// agyMind asks a Gemini model through Google's agy CLI. That is an agent of its own, with
-// tools that cannot be removed, so every kind of action is denied to it and it lives in an
-// empty directory. It takes text only; see sighted.
-type agyMind struct {
-	model, prompt, dir string
-	turn               chan struct{} // held while a question is being answered
+// isGemini reports whether a model is a Gemini model, which Google's agy CLI runs. Its name
+// ends in how much it is to think, as in gemini-4-neon-low.
+func isGemini(model string) bool { return strings.HasPrefix(model, "gemini-") }
 
-	mu     sync.Mutex
-	proc   *agyProc
-	size   int64    // tokens in the conversation
-	recent []string // the last questions, in short, and answers
-	fresh  bool     // the process has not been told anything yet
-}
+const agyActs = `
+- Call ONLY the "swoop" MCP server's "act" tool (ServerName: "swoop", ToolName: "act", Arguments: {"actions": [...]}). Never use built-in file, shell, web, or other tools, and never read MCP schema files from disk: every valid action and parameter is described here.
+- When nothing is left to do after these actions, end the same list with finish: it saves the user the wait for another reply.
+The exact JSON schema of the swoop act tool:
+`
 
-type agyProc struct {
-	cmd   *exec.Cmd
-	stdin io.WriteCloser
-	out   chan agyResult // one for each question, closed when the process ends
-	errs  *tail
-}
+const agyThinks = `
 
-type agyResult struct {
-	Status, Response, Error string
-	size                    int64
-}
+Answer in text only, in the forms given above. Never use a tool: you have none.`
 
-const agyDenied = `{"permissions":{"allow":[],"ask":[],"deny":["command(*)","read_file(*)","write_file(*)","read_url(*)","execute_url(*)","mcp(*)","browser(*)"]}}`
+// agyAgent replaces agy's own instructions and tools, which are long and slow it down.
+const agyAgent = "---\nname: swoop\ndescription: Operates the desktop.\nmainAgent: true\nsubagent: false\nexcludeDefaultComponents: true\n---\n# Instructions\n"
 
-func NewAgyMind(model, prompt string) (loop.Mind, error) {
-	if _, err := exec.LookPath("agy"); err != nil {
-		return nil, fmt.Errorf("model %q needs Google's agy CLI", model)
+// startAgy runs the CLI sandboxed. Should it have a tool of its own after all, each use of
+// it is refused when it asks.
+func startAgy(dir, model, _ /* part of the name */, prompt string, act *actor) (process, error) {
+	if act != nil {
+		prompt += agyActs + string(act.schema)
+	} else {
+		prompt += agyThinks
 	}
-	dir, err := os.MkdirTemp(dirs.Private(), "swoop-")
-	if err != nil {
+	agents := filepath.Join(dir, ".agents", "agents")
+	if err := os.MkdirAll(agents, 0o700); err != nil {
 		return nil, err
 	}
-	return &agyMind{model: model, prompt: prompt, dir: dir, turn: make(chan struct{}, 1)}, nil
-}
-
-func (m *agyMind) start() (*agyProc, error) {
-	c := exec.Command("agy", "--model", m.model, "--sandbox", "--settings", agyDenied, "--disable-slash-commands",
-		"--input-format", "stream-json", "--output-format", "stream-json", "-p=")
-	c.Dir = m.dir
-	in, err := c.StdinPipe()
-	if err != nil {
+	if err := os.WriteFile(filepath.Join(agents, "swoop.md"), []byte(agyAgent+prompt), 0o600); err != nil {
 		return nil, err
 	}
-	out, err := c.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	p := &agyProc{cmd: c, stdin: in, out: make(chan agyResult, 16), errs: &tail{}}
-	c.Stderr = p.errs
-	if err := proc.Tether(c); err != nil {
-		return nil, err
-	}
-	go func() {
-		defer close(p.out)
-		lines := bufio.NewScanner(out)
-		lines.Buffer(nil, 1<<24)
-		size := int64(0)
-		for lines.Scan() {
-			var e struct {
-				Event  string
-				Result agyResult
-				Step   struct {
-					Usage struct {
-						In     int64 `json:"input_tokens"`
-						Cached int64 `json:"cache_read_tokens"`
-					}
-				} `json:"step_update"`
+	cmd := exec.Command("agy", "acp", "--sandbox", "--include-default-customizations=false", "--agent", "swoop")
+	return startACP(cmd, dir, model, "", act, dialect{
+		name:   "agy",
+		unseen: true,
+		tune: func(s acpSession) *acpCall {
+			if s.Models != nil {
+				return &acpCall{"session/set_model", map[string]any{"sessionId": s.SessionID, "modelId": model}, true}
 			}
-			if json.Unmarshal(lines.Bytes(), &e) != nil {
-				continue
+			if slices.ContainsFunc(s.ConfigOptions, func(o acpOption) bool { return o.ID == "model" }) {
+				return s.option("model", model, true)
 			}
-			if u := e.Step.Usage; u.In+u.Cached > 0 {
-				size = u.In + u.Cached
-			}
-			if e.Event == "result" {
-				e.Result.size = size
-				p.out <- e.Result
-			}
-		}
-	}()
-	return p, nil
+			return nil
+		},
+		allow: func(call json.RawMessage) bool { return act != nil && isAct(call) },
+	})
 }
 
-func (p *agyProc) kill() {
-	proc.Kill(p.cmd)
-	p.cmd.Wait()
-}
-
-func (m *agyMind) running() (*agyProc, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.proc == nil {
-		p, err := m.start()
-		if err != nil {
-			return nil, err
-		}
-		m.proc, m.fresh = p, true
+// isAct tells swoop's own tool from all others.
+func isAct(call json.RawMessage) bool {
+	var c struct {
+		Name string
+		Args struct{ ServerName, ToolName string }
 	}
-	return m.proc, nil
-}
-
-func (m *agyMind) drop(p *agyProc) {
-	m.mu.Lock()
-	mine := m.proc == p
-	if mine {
-		m.proc, m.size = nil, 0
-	}
-	m.mu.Unlock()
-	if mine {
-		p.kill()
-	}
-}
-
-func (m *agyMind) Warm(context.Context) error {
-	_, err := m.running()
-	return err
-}
-
-func (m *agyMind) Close() {
-	m.mu.Lock()
-	p := m.proc
-	m.mu.Unlock()
-	if p != nil {
-		m.drop(p)
-	}
-	os.RemoveAll(m.dir)
-}
-
-// Rest replaces a conversation that has grown long, between requests.
-func (m *agyMind) Rest() {
-	m.mu.Lock()
-	p, long := m.proc, m.size > tooLong
-	m.mu.Unlock()
-	if long && len(m.turn) == 0 {
-		m.drop(p)
-		go m.running()
-	}
-}
-
-func (m *agyMind) Ask(ctx context.Context, question string, _ []byte) (string, error) {
-	select {
-	case m.turn <- struct{}{}:
-	case <-ctx.Done():
-		return "", ctx.Err()
-	}
-	p, err := m.running()
-	if err != nil {
-		<-m.turn
-		return "", err
-	}
-	text := question
-	m.mu.Lock()
-	if m.fresh {
-		text = m.prompt + "\n\nAnswer in text only, in the forms given above. Never use a tool: you have none.\n\n"
-		if len(m.recent) > 0 {
-			text += "(Earlier, for reference:\n" + strings.Join(m.recent, "\n") + ")\n\n"
-		}
-		text += question
-		m.fresh = false
-	}
-	m.mu.Unlock()
-	b, _ := json.Marshal(map[string]any{"event": "user", "message": map[string]any{"role": "user", "content": text}})
-	if _, err := p.stdin.Write(append(b, '\n')); err != nil {
-		m.drop(p)
-		<-m.turn
-		return "", fmt.Errorf("the agy CLI exited: %s", p.errs)
-	}
-	type answer struct {
-		text string
-		err  error
-	}
-	got := make(chan answer, 1)
-	go func() { // reads to the end even if nobody is waiting, so answers never shift by one
-		defer func() { <-m.turn }()
-		select {
-		case r, ok := <-p.out:
-			switch {
-			case !ok:
-				m.drop(p)
-				got <- answer{err: fmt.Errorf("the agy CLI exited: %s", p.errs)}
-			case r.Error != "" || strings.TrimSpace(r.Response) == "":
-				m.drop(p)
-				got <- answer{err: fmt.Errorf("agy: %s %s", r.Status, clip(r.Error, 200))}
-			default:
-				m.mu.Lock()
-				m.size = r.size
-				m.recent = append(m.recent, clip(firstLine(question), 300)+" -> "+clip(strings.TrimSpace(r.Response), 300))
-				m.recent = m.recent[max(0, len(m.recent)-8):]
-				m.mu.Unlock()
-				got <- answer{text: strings.TrimSpace(r.Response)}
-			}
-		case <-time.After(30 * time.Second): // it cannot be interrupted, only replaced
-			m.drop(p)
-			got <- answer{err: errors.New("agy did not answer")}
-		}
-	}()
-	select {
-	case a := <-got:
-		return a.text, a.err
-	case <-ctx.Done():
-		return "", ctx.Err()
-	}
-}
-
-// sighted lets a mind that only reads text work from a screenshot, by having another
-// model write down what is on it. Pages and code come as text and need no such help.
-type sighted struct {
-	loop.Mind
-	eyes loop.Mind
-}
-
-const eyesPrompt = `You are the eyes of a planner that cannot see. You get a screenshot and what the planner was asked. Write down what is on the screen, so that the planner can judge as if it saw it: the program, all text and numbers that could matter word for word, whole tables row by row, buttons and links with their labels, what is selected, ticked, greyed out or typed in, dialogs and error messages. Say what is cut off or needs scrolling. Do not answer the question, advise or guess. Plain text, no headings, at most 120 words plus any table that matters.`
-
-// WithEyes gives a text-only mind another to look at screenshots for it.
-func WithEyes(blind loop.Mind, look func(prompt string) (loop.Mind, error)) (loop.Mind, error) {
-	eyes, err := look(eyesPrompt)
-	if err != nil {
-		blind.Close()
-		return nil, err
-	}
-	return &sighted{blind, eyes}, nil
-}
-
-func (r *sighted) Warm(ctx context.Context) error {
-	go r.eyes.Warm(ctx)
-	return r.Mind.Warm(ctx)
-}
-
-func (r *sighted) Close() { r.eyes.Close(); r.Mind.Close() }
-
-func (r *sighted) Rest() {
-	for _, m := range []loop.Mind{r.Mind, r.eyes} {
-		if x, ok := m.(loop.Rester); ok {
-			x.Rest()
-		}
-	}
-}
-
-func (r *sighted) Ask(ctx context.Context, question string, jpeg []byte) (string, error) {
-	if jpeg != nil {
-		t0 := time.Now()
-		seen, err := r.eyes.Ask(ctx, "The planner was asked: "+clip(question, 1500), jpeg)
-		if err != nil {
-			return "", fmt.Errorf("reading the screen for the planner: %w", err)
-		}
-		if os.Getenv("SWOOP_DEBUG") != "" { // how much of the wait is the reading
-			fmt.Fprintf(os.Stderr, "  eyes: %.1fs, %d characters\n", time.Since(t0).Seconds(), len(seen))
-		}
-		question += "\n\nWhat the screenshot shows, written down by another model since you cannot see it:\n" + seen
-	}
-	return r.Mind.Ask(ctx, question, nil)
+	return json.Unmarshal(call, &c) == nil && c.Name == "call_mcp_tool" && c.Args.ServerName == "swoop" && c.Args.ToolName == "act"
 }

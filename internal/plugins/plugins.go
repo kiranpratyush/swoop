@@ -13,13 +13,14 @@ import (
 	"swoop/internal/dirs"
 	"swoop/internal/draw"
 	"swoop/internal/plugin"
+	"swoop/internal/servers"
 	"swoop/internal/studio"
 	"swoop/internal/tool"
 )
 
-// Builtin is what swoop comes with, but for the plugins named in off. The editor and the
-// browser are the caller's, who also has other uses for them.
-func Builtin(editor *code.Code, web *browser.Browser, off string) ([]plugin.Plugin, error) {
+// All is what swoop comes with and the servers that are added to it, but for the plugins named
+// in off. The editor and the browser are the caller's, who also has other uses for them.
+func All(editor *code.Code, web *browser.Browser, added []*servers.Server, off string) ([]plugin.Plugin, error) {
 	state := filepath.Join(dirs.State(), "swoop")
 	s := &studio.Studio{Finder: studio.NewFinder(filepath.Join(state, "pictures")), State: filepath.Join(state, "made"), Folder: dirs.Documents(), Around: dirs.Around(), Later: true}
 	drawing := draw.New(s.Finder)
@@ -30,7 +31,11 @@ func Builtin(editor *code.Code, web *browser.Browser, off string) ([]plugin.Plug
 		}
 		return out, err
 	}
-	on, err := plugin.Without([]plugin.Plugin{making{s}, drawing, plugin.OfApp(editor), plugin.OfApp(web), command.New()}, off)
+	all := []plugin.Plugin{making{s}, drawing, plugin.OfApp(editor), plugin.OfApp(web), command.New()}
+	for _, v := range added {
+		all = append(all, v)
+	}
+	on, err := plugin.Without(all, off)
 	if !slices.ContainsFunc(on, func(p plugin.Plugin) bool { return p.Name() == web.Name() }) {
 		drawing.OnPage = nil
 	}

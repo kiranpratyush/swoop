@@ -76,7 +76,17 @@ type Pair struct {
 	Triage Mind
 	unseen map[Mind][]string // requests a mind was not asked about, so does not know of
 
+	held time.Duration // see Held
+
 	told string // an answer the hands did not give themselves, so do not know of
+}
+
+// Held is how long the user has waited for the planner since the last call, though the hands
+// were through.
+func (p *Pair) Held() time.Duration {
+	h := p.held
+	p.held = 0
+	return h
 }
 
 // Rester is a Mind that tidies up between requests.
@@ -191,8 +201,14 @@ func (p *Pair) Run(parent context.Context, task string, steer <-chan string) (st
 			r.Rest()
 		}
 	}
+	if r, ok := p.expert.(Rester); ok {
+		r.Rest()
+	}
 	if p.told = ""; err == nil && !own {
 		p.told = reply
+	}
+	if err == nil && !isOngoing(reply) {
+		reply = result(reply)
 	}
 	return reply, err
 }
@@ -208,7 +224,16 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 	done := make(chan outcome, 1)
 	working := false
 	letGo := func() {}
+	var through time.Time // when the hands were
+	judged := func() {
+		if !through.IsZero() {
+			p.held += time.Since(through)
+			through = time.Time{}
+		}
+	}
+	defer judged()
 	work := func(task string) {
+		judged()
 		if p.told != "" {
 			task += fmt.Sprintf("\n(After your last turn the user was told: %q)", clip(p.told, 300))
 			p.told = ""
@@ -288,6 +313,7 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 	// user said, without the second recogniser's version.
 	question := "NEW: " + task
 	again := strings.HasPrefix(task, Resumed)
+	passive := strings.Contains(task, passiveMark)
 	if first, _, _ := strings.Cut(task, "\n"); again {
 		question, job = "", planned // the thinking was done at the start; the result is still checked
 	} else if Plain(first) {
@@ -342,7 +368,7 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 				continue
 			}
 			forget()
-			job, answer, followUps, rescuedAt, rescues = unknown, "", 0, 0, 0
+			job, answer, followUps, rescuedAt, rescues, passive = unknown, "", 0, 0, 0, false
 			did := ""
 			if working && len(p.world.Deeds()) > 0 {
 				did = "\n(Of the work you were in the middle of, this has been carried out, so do not do it twice:\n" + p.world.Journal() + ")"
@@ -374,7 +400,7 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 			}
 
 		case o := <-done:
-			working = false
+			working, through = false, time.Now()
 			reply = o.reply
 			if answer != "" && errors.Is(o.err, context.Canceled) && ctx.Err() == nil {
 				return answer, false, nil // the planner got there first
@@ -388,7 +414,7 @@ func (p *Pair) run(parent context.Context, task string, steer <-chan string, ask
 				return "", true, o.err
 			case strings.TrimSpace(o.reply) == "-":
 				return o.reply, true, nil
-			case isOngoing(o.reply), again && asks(o.reply): // nothing to check yet
+			case isOngoing(o.reply) && !(passive && len(p.world.Deeds()) == 0), again && asks(o.reply): // nothing to check yet
 				return o.reply, true, nil
 			case question != "": // finished before we could even ask
 				think(question, p.world.LastView(), false)

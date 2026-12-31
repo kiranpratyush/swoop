@@ -319,11 +319,20 @@ func TestPaintsWhatIsOnTheScreen(t *testing.T) {
 		}
 	}
 	e.parts = [5]string{"", "9", "9", "9"}
+	in["hex"] = []int{50, 250, 150, 250, 250, 250, 1, 2}
+	says("hex may also be three")
 	in["hex"] = []int{50, 250, 150, 250, 250, 250}
 	says("All 3 coats are on")
 	if c := e.at(160, 200); studio.Unlike(c, spot) > other {
 		t.Errorf("three numbers make %v, not %v", c, spot)
 	}
+
+	// Saved palette is reused on continuation calls (`from` without resending `hex`).
+	delete(in, "hex")
+	delete(in, "dialog")
+	delete(in, "ok")
+	in["from"] = 4
+	says("done already")
 
 	in = map[string]any{"picture": file, "region": []int{40, 40, 280, 280}}
 	e.colour = color.RGBA{0, 200, 0, 255}

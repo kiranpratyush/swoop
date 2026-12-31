@@ -287,3 +287,70 @@ func (f during) Run(_ context.Context, _ string, steer <-chan string) (string, e
 	f(steer)
 	return "ok", nil
 }
+
+func TestBackoff(t *testing.T) {
+	for _, tc := range []struct {
+		wait                     time.Duration
+		quiet                    int
+		wantEarliest, wantLatest time.Duration
+	}{
+		{5 * time.Second, 0, time.Second, 5 * time.Second},
+		{5 * time.Second, 1, 2 * time.Second, 5 * time.Second},
+		{5 * time.Second, 2, 4 * time.Second, 5 * time.Second},
+		{5 * time.Second, 3, 8 * time.Second, 8 * time.Second},
+		{5 * time.Second, 4, 16 * time.Second, 16 * time.Second},
+		{5 * time.Second, 8, time.Minute, time.Minute},
+		{100 * time.Second, 0, time.Second, 100 * time.Second},
+		{100 * time.Second, 1, 2 * time.Second, 100 * time.Second},
+		{100 * time.Second, 2, 4 * time.Second, 100 * time.Second},
+		{100 * time.Second, 6, time.Minute, 100 * time.Second},
+	} {
+		e, l := backoff(tc.wait, tc.quiet)
+		if e != tc.wantEarliest || l != tc.wantLatest {
+			t.Errorf("backoff(%v, %d) = (%v, %v), want (%v, %v)", tc.wait, tc.quiet, e, l, tc.wantEarliest, tc.wantLatest)
+		}
+	}
+}
+
+type passiveWorld struct {
+	fakeWorld
+	watched
+	deeds []string
+}
+
+func (w *passiveWorld) Begin()               { w.deeds = nil }
+func (w *passiveWorld) Progress() (int, int) { return len(w.deeds), 0 }
+func (w *passiveWorld) Deeds() []string      { return w.deeds }
+func (w *passiveWorld) Journal() string      { return strings.Join(w.deeds, "\n") }
+func (w *passiveWorld) Overheard(s string)   { w.watched.Overheard(s) }
+func (w *passiveWorld) Unheard() []string    { return w.watched.Unheard() }
+func (w *passiveWorld) Watch(ctx context.Context, a, b time.Duration) (bool, error) {
+	return w.watched.Watch(ctx, a, b)
+}
+
+func TestPassiveOngoingEscalatesToPlanner(t *testing.T) {
+	// Hands reply ONGOING 5 four times without acting while Watch reports screen changes.
+	// On the 3rd consecutive passive changed wake, Pair must escalate to planner REVIEW,
+	// whose NEXT breaks the passive loop and finishes cleanly (stripping DONE:).
+	h := &script{says: []string{
+		"ONGOING 5: waiting",
+		"ONGOING 5: still waiting",
+		"ONGOING 5: still waiting",
+		"ONGOING 5: still waiting",
+		"DONE: acted and finished",
+	}}
+	planner := &fakeMind{says: []string{
+		"NEXT: the drawing is already there, take a screenshot and act",
+		"DONE: acted and finished",
+	}}
+	w := &passiveWorld{}
+	p := NewPair(h, planner, w, io.Discard)
+	l := keepAt(p, w)
+	got, err := l.Run(context.Background(), "play the game until it ends", nil)
+	if err != nil || got != "acted and finished" {
+		t.Fatalf("got (%q, %v), want (%q, nil)", got, err, "acted and finished")
+	}
+	if len(planner.heard) != 2 || !strings.Contains(planner.heard[0], "REVIEW:") {
+		t.Fatalf("expected planner REVIEW escalation, got %q", planner.heard)
+	}
+}

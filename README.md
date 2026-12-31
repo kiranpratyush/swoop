@@ -1,6 +1,6 @@
 # swoop
 
-Talk to your computer and it does the work: it clicks, types, fills in forms, codes and answers. Talk again to change its mind, or say "stop". A small, fast, voice-first computer-use agent for **Linux** (Hyprland) and **Windows**, in one Go binary, on the Claude or Copilot subscription you already have, with Gemini to plan through your Google plan if you like. Inspired by OpenAI's Skydive, and not affiliated with OpenAI, Anthropic or GitHub.
+Talk to your computer and it does the work: it clicks, types, fills in forms, codes and answers. Talk again to change its mind, or say "stop". A small, fast, voice-first computer-use agent for **Linux** (Hyprland) and **Windows**, in one Go binary, on the Claude, Copilot or Google plan you already have. Inspired by OpenAI's Skydive, and not affiliated with OpenAI, Anthropic or GitHub.
 
 > [!WARNING]
 > **Not production ready.** This is an experiment. It moves your real mouse and types on your real keyboard, with everything you are signed in to, and it makes mistakes. Watch it while it works, and do not leave it alone with anything you cannot undo. See [Safety and privacy](#safety-and-privacy) and [the trade-offs](TRADEOFFS.md).
@@ -20,7 +20,7 @@ This is the whole demo, without sound. [With sound](https://github.com/kiranprat
 
 ## Install
 
-First, an agent for swoop to run on, signed in: [Claude Code](https://claude.com/claude-code) or [GitHub Copilot CLI](https://github.com/github/copilot-cli). With Google's `agy` as well, Gemini can do the planning. Setup finds what you have. You also need about 2.5 GB of disk, and 2 GB of free memory while it runs.
+First, an agent for swoop to run on, signed in: [Claude Code](https://claude.com/claude-code), [GitHub Copilot CLI](https://github.com/github/copilot-cli) or Google's `agy`. Any of them can do all the work, or one can act while another plans. Setup finds what you have. You also need about 2.5 GB of disk, and 2 GB of free memory while it runs.
 
 **Linux** (Hyprland, at its best on [Omarchy](https://omarchy.org))
 
@@ -60,6 +60,7 @@ Switch on remote debugging once at `brave://inspect/#remote-debugging` (or `chro
 | `swoop "TASK"` | do one thing and exit |
 | `swoop type` | type to it in the panel; the Type button there does the same |
 | `swoop mute` | microphone off and on; the microphone button does the same |
+| `swoop trust` | do everything without asking for approval, or ask again |
 | `swoop halt` | end what it is doing; so do "stop", moving the mouse and the Stop button |
 | `swoop stop` | the same, and end swoop itself if it is doing nothing; so does Ctrl+C |
 | `swoop mics [NAME]` | show microphones and levels, or choose one |
@@ -93,7 +94,8 @@ Things to say:
 - **The agent decides, tools are plain.** Tools are small and know no site, language or job. To gather a long list, for example, the model picks one entry, `keep` collects all that look like it, with their links, and `{{kept}}` puts them where they belong, without the model copying a line.
 - **Jobs that go on.** "Tell me when the build is done", "keep playing until it ends". Between steps no model runs: swoop compares the screen and wakes the model when something changes. You can talk to it meanwhile. Moving the mouse only pauses such a job, "stop" ends it, and "continue" takes it up again. It ends by itself after two hours (`max-job = 5h`) or at 95% of your Claude plan's 5-hour limit.
 - **Work side by side.** With two screens, swoop asks at every start which one it may have; you keep the other. There is only one pointer and one keyboard focus, so you take turns: swoop acts when you have paused for a second, then puts both back where you had them. Moving the mouse makes it wait instead of stopping it; "stop" still ends it. Say "work on the other screen" or "stop co-working" to change that. `cowork = off` in the settings skips the question.
-- **Speech stays on your machine.** A streaming model shows words as you speak, and a second one hears each sentence again, primed with names from the open file or page.
+- **It waits for as long as things take.** After a click on a link swoop sees in the browser's bar whether a page is loading, and looks once it is there. A model that tries the same thing in vain is told to go another way.
+- **Speech stays on your machine.** A streaming model shows words as you speak, and a second one hears each sentence again, primed with names from the open file or page. If you want, Gemini [listens for itself](#gemini-for-everything-and-by-ear) instead.
 
 ## Slides, diagrams and drawings
 
@@ -130,7 +132,29 @@ Spoken code is turned into text inside VS Code, with names from the open file an
 
 A grey preview shows the code while you speak, and one "undo" takes a phrase back. If a member does not exist ("fmt dot format"), the list of those that do opens. Go, Python, Java, JavaScript and TypeScript are supported. What does not clearly read as code goes to Claude. "Start dictation" treats everything as code, new names included; begin with "Claude" for anything else, and end with "stop dictation". The parser is `vscode/dictate.js`.
 
-With VS Code focused you can dictate code ("public static void main"), navigate ("go to the greet method"), edit ("make max retries five"), create, find, search and rename, use the clipboard and suggestions, and debug. For anything on the command line, swoop runs the command itself and asks you first.
+With VS Code focused you can dictate code ("public static void main"), navigate ("go to the greet method"), edit ("make max retries five"), create, find, search and rename, use the clipboard and suggestions, and debug. For anything on the command line, swoop runs the command itself and asks you first. In a folder you have not told VS Code to trust, swoop can write files but not run, debug or test anything.
+
+## Tools from other programs
+
+swoop can use any program that speaks MCP. Name it in `~/.config/swoop/mcp.json`, in the form that other agents use too:
+
+```json
+{
+  "mcpServers": {
+    "calendar": {
+      "command": "some-calendar-mcp",
+      "env": { "CALENDAR_TOKEN": "${CALENDAR_TOKEN}" },
+      "about": "The user's calendar: list_events {day}, add_event {title, start}.",
+      "allow": ["list_events"]
+    },
+    "issues": { "url": "https://example.com/mcp", "headers": { "Authorization": "Bearer ${ISSUES_TOKEN}" } }
+  }
+}
+```
+
+swoop asks you before it uses a tool that is not in `allow`; `"*"` allows all. A server costs one line of the instructions, so `about` is worth writing well. The rest is explained to the model, and the program started, only when it is needed. [All settings](docs/ARCHITECTURE.md#other-programs-over-mcp). Servers that want you to sign in through a browser do not work yet.
+
+[Brain Ink](docs/ARCHITECTURE.md#other-programs-over-mcp) needs no settings: if `brain-ink` is installed, swoop can write in your notebooks, turn their pages and ask about them.
 
 ## Models and cost
 
@@ -149,7 +173,7 @@ Each can come from a different provider:
 | --- | --- | --- |
 | Claude Code | `claude-haiku-5-5`, `claude-sonnet-5-6`, … | the `claude` CLI, signed in |
 | GitHub Copilot | `copilot` or `copilot/MODEL` | the `copilot` CLI, signed in |
-| Google agy | `gemini-helium-low` as `planner` | the `agy` CLI, signed in |
+| Google agy | `gemini-4-neon-low`, `gemini-helium-low`, … (`agy models` lists them) | the `agy` CLI, signed in |
 | Claude API | `via = api` | `ANTHROPIC_API_KEY` |
 | DeepSeek | `deepseek/deepseek-flash` | `DEEPSEEK_API_KEY` |
 | OpenRouter | `openrouter/MODEL` | `OPENROUTER_API_KEY` |
@@ -161,13 +185,27 @@ For example, Haiku acting on your Claude plan with Gemini planning on your Googl
 
 What is on your screen goes to the providers you choose. Every other flag works in the settings file too, and flags on the command line win.
 
-`swoop usage` shows what your requests cost at list prices and how much of your Claude plan is used, and of `agy`'s if that is the planner.
+### Gemini for everything, and by ear
+
+Gemini can do all of the work, and it is the only model here that can listen to you, rather than read what a recogniser made of it:
+
+    executor = gemini-helium-low
+    planner = off
+    triage = off
+    advisor = off
+    hear = true
+
+On 77 recordings of one person, it got 7% of the words wrong this way, against 16 to 17% for the recognisers on the computer. With `hear = true`, **recordings of what you say go to Google**. Leave that line out to send text only. "Stop" and simple commands still work on your machine, without a model.
+
+### What it costs, and where the time goes
+
+`swoop usage` shows what your requests cost at list prices and how much of your Claude plan is used, and of `agy`'s if you use it. It also says where the time of the last week's requests went, for every model: thinking, acting or waiting, and how many turns failed or changed nothing. [How to read it](docs/ARCHITECTURE.md#finding-out-what-is-slow).
 
 To compare models: `SWOOP_LIVE=1 SWOOP_MINDS="claude-haiku-5-5 claude-sonnet-5-6" go test ./internal/model -run 'LiveMinds|LiveAim|LiveChoose' -v`. `opencode/MODEL` goes through the OpenCode CLI, `gemini…` through agy, and `jev` (LiveChoose only) needs `TYPESAFE_API_KEY`.
 
 ## Layers
 
-New to this? [How swoop works, and how to build it](docs/ARCHITECTURE.md) explains everything from the beginning, with a [tiny agent](docs/mini/main.go) to start from.
+New to this? [How swoop works, and how to build it](docs/ARCHITECTURE.md) explains everything from the beginning, with a [tiny agent](docs/mini/main.go) to start from. [What changed lately, and what it brought](docs/UPDATES-DRAW-LATENCY-RECHECK.md) has the details and the measurements. [The roadmap](docs/ROADMAP.md) lists what could come next.
 
 Each knows only the one below it through an interface, so the loop can be put on top of something else, and a new system needs nothing above `platform`.
 
@@ -176,7 +214,7 @@ Each knows only the one below it through an interface, so the loop can be put on
 | Agent loop | `internal/loop` | how models, tools and the user take turns; no model, app or system |
 | Models | `internal/model` | Claude CLI, Copilot CLI, API, agy |
 | Desktop | `internal/tool`, `internal/desktop` | mouse, keyboard, windows, and sharing them with the user |
-| Plugins | `internal/plugin`, `internal/plugins`; `internal/studio`, `draw`, `apps/{browser,code}`, `command` | everything else an agent can do; `without = draw, studio` in the settings leaves some out |
+| Plugins | `internal/plugin`, `internal/plugins`; `internal/studio`, `draw`, `apps/{browser,code}`, `command`, `servers` | everything else an agent can do; `without = draw, studio` in the settings leaves some out |
 | Platform | `internal/platform`, and under it `linux` and `windows` | screens, input, windows, panel, sound |
 | Hearing | `internal/voice`, `speech`, `grammar` | speech, and commands that need no model |
 | Panel | `internal/ui` | what the panel and pointer look like, on any system |
@@ -188,7 +226,8 @@ Each knows only the one below it through an interface, so the loop can be put on
 It drives your real desktop. "Stop", moving the mouse, Ctrl+C or `swoop stop` halts it and releases held buttons. A job that goes on resumes after the mouse has rested, so end those with "stop", Ctrl+C or `swoop stop`.
 
 Enforced in code:
-- **Commands need your approval, every one, every time.** The panel shows the exact command and its folder; click Allow, or type `yes`. A "no" may be spoken, a "yes" may not, because the voice could be a video's. While you are asked, swoop's own mouse and keyboard do nothing, so it cannot press the button. A command that is too long to show whole, or that holds invisible characters, is refused without asking. The same question comes before swoop types, presses keys, pastes or drops something in a terminal, or in a program with one, such as VS Code with its terminal open, and before it runs or debugs your project there. What you were asked and what you decided is in `~/.local/state/swoop/approvals.jsonl` (not with `-history=false`). `without = commands` in the settings takes the tool away.
+- **Commands need your approval, every one, every time**, unless you switch on trust (below). The panel shows the exact command and its folder; click Allow, or type `yes`. A "no" may be spoken, a "yes" may not, because the voice could be a video's. While you are asked, swoop's own mouse and keyboard do nothing, so it cannot press the button. A command that is too long to show whole, or that holds invisible characters, is refused without asking. The same question comes before swoop types, presses keys, pastes or drops something in a terminal, or in a program with one, such as VS Code with its terminal open, and before it runs or debugs your project there. What you were asked and what you decided is in `~/.local/state/swoop/approvals.jsonl` (not with `-history=false`). `without = commands` in the settings takes the tool away.
+- **To be asked nothing, switch on trust**: `swoop trust` turns it on and off while swoop runs, and `trust = true` in the settings starts with it. The panel then says "trusted". Commands, and typing into terminals, go ahead at once and at any length, so a page or file that talks the model into something can run commands as you. All of it is still recorded in `approvals.jsonl`, and "stop" or moving the mouse still ends it. It has no shortcut and does not listen to a voice, so that swoop cannot be led to switch it on.
 - An approved command can do whatever you can: there is no sandbox yet. Variables named like keys, tokens and passwords are not passed on to it, but it can read your files, and its output goes to the model.
 - Passwords, card numbers, codes and the like in web forms are never read out of the page or filled in, also after "show password", and no screenshot is taken while one is readable. This needs the browser connection above, and goes by each field's type and name, so an oddly named field can slip through.
 - In VS Code, the contents of `.env`, key and credential files are withheld, but a command you allow can still print them.
@@ -199,7 +238,7 @@ Not covered: on Wayland desktops other than Hyprland, swoop cannot tell which wi
 
 Asked of the model, but not enforced: asking before sending, buying or deleting. Actions run before a reply is complete, so one that is cut off may already have acted.
 
-What leaves the machine: your words as text, and what is on show, to Claude, and to any other provider you choose above. Pictures for slides are looked for at Wikimedia and Openverse, and photos to draw from in your browser, which send the search words there. What stays: audio, which is not kept unless you set `record = true` (then the last 500 recordings are in `~/.local/state/swoop/voice`, and `swoop voice` lists them), and a list of your requests and replies in `~/.local/state/swoop/history.jsonl`, of which the planner is shown the last 30 (`-history=false` turns this off). If a tool of swoop fails by a fault of its own, swoop goes on, and `crash.txt` in the same folder says where it happened, for a bug report.
+What leaves the machine: your words as text, and what is on show, to Claude, and to any other provider you choose above. Pictures for slides are looked for at Wikimedia and Openverse, and photos to draw from in your browser, which send the search words there. With `hear = true` and a Gemini model, recordings of what you say go to Google too. What stays otherwise: audio, which is not kept unless you set `record = true` (then the last 500 recordings are in `~/.local/state/swoop/voice`, and `swoop voice` lists them), and a list of your requests and replies, with the names of the actions and their times, in `~/.local/state/swoop/history.jsonl`, of which the planner is shown the last 30 (`-history=false` turns this off). If a tool of swoop fails by a fault of its own, swoop goes on, and `crash.txt` in the same folder says where it happened, for a bug report.
 
 ## Build it yourself
 
@@ -217,7 +256,7 @@ On Windows, with [MinGW-w64](https://www.mingw-w64.org) and Git Bash, `.github/p
 
 ## Tests
 
-`go test ./...` runs the real binary against a scripted model server in headless sway, VS Code and Brave in throwaway profiles, so it never touches your session. `SWOOP_LIVE=1` adds tests against your real Claude CLI, which use a little of your plan. [Linux](.github/workflows/linux.yml) and [Windows](.github/workflows/windows.yml) are tested on GitHub with every change, Windows on a real desktop. The demo is recorded by `TestFilm…` in `internal/e2e`.
+`go test ./...` runs the real binary against a scripted model server in headless sway, VS Code and Brave in throwaway profiles, so it never touches your session. `SWOOP_LIVE=1` adds tests against your real Claude CLI, which use a little of your plan. To see whether a change makes swoop faster or better, [run the 15 everyday tasks](docs/ARCHITECTURE.md#is-it-better-now) before and after it. [Linux](.github/workflows/linux.yml) and [Windows](.github/workflows/windows.yml) are tested on GitHub with every change, Windows on a real desktop. The demo is recorded by `TestFilm…` in `internal/e2e`.
 
 ## Licence
 
