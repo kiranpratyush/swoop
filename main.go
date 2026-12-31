@@ -240,9 +240,14 @@ func run() error {
 	if p, ok := hands.(*loop.Pair); ok {
 		held = p.Held
 	}
-	s := &session{held: held, backend: backend, desk: desk, editor: editor, past: past, habits: openHabits(past), partial: make(chan string, 1), in: make(chan event, 16), stop: make(chan struct{}, 4), mute: make(chan struct{}, 1), results: make(chan handover.Job, 16)}
-	if others != nil && task == "" { // for a single task swoop has to wait for the result
-		others.Done = func(j handover.Job) { s.results <- j }
+	s := &session{held: held, backend: backend, desk: desk, editor: editor, past: past, habits: openHabits(past), partial: make(chan string, 1), in: make(chan event, 16), stop: make(chan struct{}, 4), mute: make(chan struct{}, 1), results: make(chan handover.Job, 16), permits: make(chan *permission, 16), settled: make(chan error, 1), others: others}
+	if others != nil {
+		others.Permit = func(ctx context.Context, r tool.Request) error { return s.allow(ctx, desk.Gate.Ask, r) }
+		if task == "" { // for a single task swoop has to wait for the result
+			others.Done = func(j handover.Job) { s.results <- j }
+			others.Asked = others.Done
+			others.Permit = s.permit
+		}
 	}
 	if !uses(editor.Name()) {
 		s.editor = nil
@@ -428,7 +433,12 @@ type session struct {
 	model   string // that acts
 	stop    chan struct{}
 	mute    chan struct{}
-	results chan handover.Job // of work that other agents did
+	others  *handover.Plugin  // nil if it was left out
+	results chan handover.Job // of work that other agents did, and their questions
+	permits chan *permission  // that they want
+	settled chan error        // what became of the one the user is asked for
+	open    *permission       // that one; nil if there is none
+	later   []*permission     // put off while swoop does something else
 	spk     *voice.Speaker    // nil unless -speak
 	ui      *ui.UI            // nil with -panel=false
 	second  voice.Second      // nil if it is not installed
@@ -618,7 +628,13 @@ func errText(err error) string {
 }
 
 func (s *session) loop() error {
+	remind := time.NewTicker(3 * time.Minute)
+	defer remind.Stop()
 	for {
+		permits := s.permits
+		if s.reopen(); s.open != nil {
+			permits = nil // one at a time
+		}
 		if s.lis == nil {
 			fmt.Fprint(os.Stderr, "> ")
 		}
@@ -627,7 +643,16 @@ func (s *session) loop() error {
 			fmt.Fprintln(os.Stderr)
 			return nil
 		case j := <-s.results: // between requests, so that it interrupts nothing
+			s.postpone()
 			s.handed(j)
+		case q := <-permits:
+			s.put(q)
+		case err := <-s.settled:
+			s.settle(err)
+		case <-remind.C: // the panel shows a question only for a while
+			if open := s.waiting(); len(open) > 0 && s.open == nil {
+				s.question(open[0])
+			}
 		case e := <-s.in:
 			if e.eof && s.lis == nil {
 				if s.deaf { // started without a terminal, but there is the panel
@@ -635,10 +660,17 @@ func (s *session) loop() error {
 				}
 				return nil
 			}
-			if e.text == "" {
+			if e.stop && s.open != nil {
+				s.desk.Gate.Answer(false)
+			}
+			if e.text == "" || s.answers(e) {
 				continue
 			}
-			if speech.Filler(e.text, time.Since(s.asked) < 90*time.Second) {
+			s.postpone()
+			if s.others != nil {
+				e.with = s.others.Open()
+			}
+			if speech.Filler(e.text, e.with != "" || time.Since(s.asked) < 90*time.Second) {
 				s.ui.Idle("", false)
 				continue
 			}
@@ -663,6 +695,12 @@ func (s *session) loop() error {
 // handed takes back what another agent was given to do: it is shown to the user, and swoop
 // goes on with it if that was the plan.
 func (s *session) handed(j handover.Job) {
+	if j.Question != "" {
+		if slices.ContainsFunc(s.waiting(), func(o handover.Job) bool { return o.ID == j.ID && o.Question == j.Question }) {
+			s.question(j)
+		}
+		return
+	}
 	if j.Stopped() {
 		return
 	}
@@ -732,13 +770,14 @@ func mics(choice string) error {
 
 // full is what a model is given: both hearings, if they differ.
 func (e event) full() string {
+	s := e.text
+	if e.alt != "" {
+		s = fmt.Sprintf("%s\n(The other recogniser heard: %q)", e.text, e.alt)
+	}
 	if e.with != "" {
-		return e.text + "\n" + e.with
+		s += "\n" + e.with
 	}
-	if e.alt == "" {
-		return e.text
-	}
-	return fmt.Sprintf("%s\n(The other recogniser heard: %q)", e.text, e.alt)
+	return s
 }
 
 // learn passes on the names now on show, so that they are recognised when spoken.

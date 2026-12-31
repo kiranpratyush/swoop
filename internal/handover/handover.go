@@ -1,19 +1,22 @@
 // Package handover is the plugin that gives work to other agents: Claude Code, agy, OpenCode
-// or the chat in VS Code. They have harnesses made for coding, which swoop need not have. The
-// work goes on beside whatever swoop does, and what came of it is handed back.
+// or Copilot. They have harnesses made for coding, which swoop need not have. The work goes on
+// beside whatever swoop does. What they need the user for comes to swoop, and so does the
+// result.
 package handover
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"swoop/internal/command"
@@ -23,9 +26,8 @@ import (
 )
 
 const (
-	longest = 2 * time.Hour
-	most    = 12000    // letters of an answer that a model gets
-	room    = 32 << 20 // bytes of output that are kept
+	longest = 2 * time.Hour // of work, without waiting for the user
+	most    = 12000         // letters of an answer that a model gets
 )
 
 // Job is a piece of work that was handed over.
@@ -36,11 +38,15 @@ type Job struct {
 	Folder string
 	Then   string // what swoop is to do with the result; may be empty
 
-	Reply string
-	Err   error
+	Question string // that it waits to have answered; empty if none
+	Session  string // as the agent calls it
+	Reply    string
+	Err      error
 
 	agent   agent
-	session string
+	careful bool
+	waiting int         // for the user, with so many things
+	answer  chan string // to the open question
 	began   time.Time
 	took    time.Duration
 	stop    context.CancelCauseFunc
@@ -57,9 +63,27 @@ func (j Job) Summary() string {
 	return j.Agent + ": " + clip(strings.Join(strings.Fields(first), " "), 400)
 }
 
+// Open is the command with which the user can go on with it in the agent itself.
+func (j Job) Open() string {
+	if j.Session == "" {
+		return ""
+	}
+	return "cd " + quote(j.Folder) + " && " + j.agent.open + j.Session
+}
+
+func quote(s string) string {
+	if strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 // Result is all of it, for a model.
 func (j Job) Result() string {
 	head := fmt.Sprintf("Job %d, %s in %s: %s\n", j.ID, j.Agent, j.Folder, clip(j.Task, 300))
+	if o := j.Open(); o != "" {
+		head += "To see or go on with the session in the agent itself, the user runs: " + o + "\n"
+	}
 	if j.Err != nil {
 		return head + "It did not finish: " + clip(j.Err.Error(), 1500)
 	}
@@ -70,6 +94,11 @@ func (j Job) Result() string {
 type Plugin struct {
 	// Done is told when a job is through. Without it the tool itself waits for the result.
 	Done func(Job)
+	// Permit asks the user whether an agent may do something. An error says why not; a Refusal
+	// if they said no. Without it, agents can do only what needs no asking.
+	Permit func(context.Context, tool.Request) error
+	// Asked is told when an agent has a question. The answer comes with the tool.
+	Asked func(Job)
 
 	agents []agent
 	mu     sync.Mutex
@@ -83,12 +112,14 @@ func New() *Plugin { return &Plugin{agents: installed()} }
 func (*Plugin) Name() string { return "handover" }
 
 type input struct {
-	Op     string
-	Agent  string
-	Task   string
-	Folder string
-	Then   string
-	Job    int
+	Op      string
+	Agent   string
+	Task    string
+	Folder  string
+	Then    string
+	Job     int
+	Answer  string
+	Ask_All bool
 }
 
 func (p *Plugin) Tools(plugin.Host) []tool.Tool {
@@ -102,11 +133,14 @@ func (p *Plugin) Tools(plugin.Host) []tool.Tool {
 	return []tool.Tool{tool.With(tool.New("handover", "Give work to a coding agent, and get its result.", `
 - handover gives work to another agent, which does it by itself in a folder: `+strings.Join(about, ", ")+`. Use it when the user names one of them, and for real work on a project: writing or changing a feature, finding a bug, tests, refactoring, questions that take reading much code. Do small edits and whatever is on the screen yourself.
   op start (usual): task says it all, for the agent sees neither the screen nor this conversation: what is wanted, file names, errors word for word, limits the user gave. At most 500 letters. folder is the project, full path. agent is the one the user named, else leave it out. then is what you are to do once the result is there, if the user wants more than to be told: "draw it as a Mermaid diagram on the open page of Brain Ink". job goes on with an earlier job, with all that the agent knows from it: for "also add a test" or "no, not like that".
-  swoop asks the user for approval by itself. The work takes minutes and goes on beside you: reply at once that the agent is at it. Never wait for it, never answer ONGOING, and do not do the work yourself meanwhile. The result comes by itself.
-  op result: how job stands, or its full answer. op stop: ends job.`,
-		p.do, tool.OneOf("op?", "start if left out", "start", "result", "stop"), tool.OneOf("agent?", "who does it", names...),
+  ask_all has the agent ask the user before every change and command, not only what seems risky: only if they want that.
+  swoop asks the user for approval by itself, for the task and later for what the agent may not do unasked. The work takes minutes and goes on beside you: reply at once that the agent is at it. Never wait for it, never answer ONGOING, and do not do the work yourself meanwhile. The result comes by itself.
+  op answer: when an agent has asked the user something, gives it their answer, in their words. Never make one up.
+  op result: how job stands, or its full answer, and the command that opens its session in the agent's own program. op stop: ends job.`,
+		p.do, tool.OneOf("op?", "start if left out", "start", "answer", "result", "stop"), tool.OneOf("agent?", "who does it", names...),
 		tool.Str("task?", "for start: the whole task"), tool.Str("folder?", "for start: full path of the project"),
-		tool.Str("then?", "for start: what you do with the result"), tool.Int("job?", "number of an earlier job")),
+		tool.Str("then?", "for start: what you do with the result"), tool.Int("job?", "number of an earlier job"),
+		tool.Str("answer?", "for answer: what the user said"), tool.Bool("ask_all?", "for start: the user wants to allow each step")),
 		tool.Traits{Quiet: true, Exact: true, Ask: p.ask})}
 }
 
@@ -115,19 +149,19 @@ func (p *Plugin) plan(in input) (*Job, error) {
 	if strings.TrimSpace(in.Task) == "" {
 		return nil, errors.New("task is missing: say all that the agent has to know")
 	}
-	j := &Job{Task: strings.TrimSpace(in.Task), Then: strings.TrimSpace(in.Then), done: make(chan struct{})}
+	j := &Job{Task: strings.TrimSpace(in.Task), Then: strings.TrimSpace(in.Then), careful: in.Ask_All, done: make(chan struct{}), answer: make(chan string, 1)}
 	if in.Job != 0 {
 		old, err := p.find(in.Job)
 		if err != nil {
 			return nil, err
 		}
 		p.mu.Lock()
-		j.agent, j.session, j.Folder = old.agent, old.session, old.Folder
+		j.agent, j.Session, j.Folder = old.agent, old.Session, old.Folder
 		p.mu.Unlock()
 		if in.Agent != "" && in.Agent != j.agent.name {
 			return nil, fmt.Errorf("job %d was done by %s; leave job out to give this to %s, and say in the task what it has to know", in.Job, j.agent.name, in.Agent)
 		}
-		if j.session == "" {
+		if j.Session == "" {
 			return nil, fmt.Errorf("job %d cannot be gone on with; start a new one, and say in the task what the agent has to know", in.Job)
 		}
 	} else {
@@ -170,13 +204,15 @@ func (p *Plugin) ask(raw json.RawMessage) (*tool.Request, error) {
 	if err := (tool.Request{Text: j.Folder}).Check(); err != nil {
 		return nil, fmt.Errorf("the name of the folder: %w", err)
 	}
-	return &tool.Request{Title: "Let " + j.Agent + " change files and run commands", Text: j.Task, Place: j.Folder}, nil
+	return &tool.Request{Title: "Hand this to " + j.Agent, Text: j.Task, Place: j.Folder}, nil
 }
 
 func (p *Plugin) do(ctx context.Context, in input) (tool.Result, error) {
 	switch in.Op {
 	case "", "start":
 		return p.start(ctx, in)
+	case "answer":
+		return p.reply(in)
 	case "result", "stop":
 		j, err := p.find(in.Job)
 		if err != nil {
@@ -191,9 +227,18 @@ func (p *Plugin) do(ctx context.Context, in input) (tool.Result, error) {
 			j.stop(errStopped)
 			return tool.Result{Text: fmt.Sprintf("Job %d is stopped. What it changed so far stays.", j.ID)}, nil
 		}
+		p.mu.Lock()
+		now := *j
+		p.mu.Unlock()
+		if now.Question != "" {
+			return tool.Result{Text: fmt.Sprintf("Job %d: %s waits for the user's answer to: %s", j.ID, j.Agent, now.Question)}, nil
+		}
+		if now.waiting > 0 {
+			return tool.Result{Text: fmt.Sprintf("Job %d: %s waits for the user to allow something, which swoop asks them by itself.", j.ID, j.Agent)}, nil
+		}
 		return tool.Result{Text: fmt.Sprintf("Job %d: %s has been at it for %v. The result comes by itself; do not wait for it.", j.ID, j.Agent, time.Since(j.began).Round(time.Second))}, nil
 	}
-	return tool.Result{}, fmt.Errorf("op is start, result or stop, not %q", in.Op)
+	return tool.Result{}, fmt.Errorf("op is start, answer, result or stop, not %q", in.Op)
 }
 
 // errStopped is why a job ended that the user no longer wanted.
@@ -249,20 +294,19 @@ func (p *Plugin) start(ctx context.Context, in input) (tool.Result, error) {
 	go func() {
 		defer p.wg.Done()
 		defer stop(nil)
-		reply, session, err := j.run(work)
+		go p.limit(work, j, stop)
+		reply, err := p.run(work, j)
 		p.mu.Lock()
 		j.Reply, j.Err, j.took = reply, err, time.Since(j.began)
-		if session != "" {
-			j.session = session
-		}
 		tell := p.Done
 		if p.closed {
 			tell = nil
 		}
+		job := *j
 		p.mu.Unlock()
 		close(j.done)
 		if tell != nil {
-			tell(*j)
+			tell(job)
 		}
 	}()
 	if p.Done != nil {
@@ -278,6 +322,26 @@ func (p *Plugin) start(ctx context.Context, in input) (tool.Result, error) {
 	}
 }
 
+// limit ends a job that has worked for too long.
+func (p *Plugin) limit(ctx context.Context, j *Job, stop context.CancelCauseFunc) {
+	const step = time.Second
+	tick := time.NewTicker(step)
+	defer tick.Stop()
+	for worked := time.Duration(0); worked < longest; {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		p.mu.Lock()
+		if j.waiting == 0 {
+			worked += step
+		}
+		p.mu.Unlock()
+	}
+	stop(fmt.Errorf("it was ended after %v", longest))
+}
+
 // Close ends all that is still going on.
 func (p *Plugin) Close() {
 	p.mu.Lock()
@@ -289,95 +353,216 @@ func (p *Plugin) Close() {
 	p.wg.Wait()
 }
 
-const manner = "\n\nNobody can answer questions meanwhile: decide what is open yourself, and say what you decided. Begin your final answer with a summary of at most 40 words in one plain paragraph: what came of it, how you checked it, what is left. Details may follow after an empty line."
+const manner = "\n\n(The user reads your final answer in a small panel. Begin it with a summary of at most 40 words in one plain paragraph: what came of it, how you checked it, what is left. Details may follow after an empty line.)"
 
-func (j *Job) run(ctx context.Context) (reply, session string, err error) {
-	ctx, cancel := context.WithTimeoutCause(ctx, longest, fmt.Errorf("it was ended after %v", longest))
-	defer cancel()
-	task, file := j.Task+manner, ""
-	if j.agent.report {
-		f, err := os.CreateTemp(j.Folder, ".swoop-handover-*.md")
-		if err != nil {
-			return "", "", err
-		}
-		file = f.Name()
-		f.Close()
-		defer os.Remove(file)
-		task += " Write this final answer to the file " + filepath.Base(file) + " in this folder, which is there already, as the very last thing you do."
-	}
-	args, stdin := j.agent.start(task, j.session)
-	c := exec.Command(j.agent.command, args...)
+func (p *Plugin) run(ctx context.Context, j *Job) (string, error) {
+	o := order{task: j.Task + manner, folder: j.Folder, session: j.Session, careful: j.careful}
+	c := exec.Command(j.agent.command, j.agent.args(o)...)
 	c.Dir = j.Folder
-	c.Stdin = strings.NewReader(stdin)
 	c.WaitDelay = time.Second // something it started may hold on to the output
-	out, errs := &capped{max: room}, &capped{max: 1 << 20}
-	c.Stdout, c.Stderr = out, errs
-	if err := proc.Tether(c); err != nil {
-		return "", "", err
+	errs := &capped{max: 1 << 20}
+	c.Stderr = errs
+	in, err := c.StdinPipe()
+	if err != nil {
+		return "", err
 	}
-	defer proc.Kill(c)
-	ended := make(chan error, 1)
-	go func() { ended <- c.Wait() }()
-	select {
-	case err = <-ended:
-	case <-ctx.Done():
+	out, theirs, err := os.Pipe() // not c.StdoutPipe, which Wait would close too early
+	if err != nil {
+		return "", err
+	}
+	defer out.Close()
+	c.Stdout = theirs
+	err = proc.Tether(c)
+	theirs.Close()
+	if err != nil {
+		return "", err
+	}
+	// Nobody is to be asked on behalf of a program that has gone.
+	alive, gone := context.WithCancelCause(ctx)
+	ended := make(chan struct{})
+	go func() {
+		c.Wait()
+		gone(errors.New("it ended before it was through"))
+		close(ended)
+		time.AfterFunc(2*time.Second, func() { out.Close() }) // what it left running may hold on to it
+	}()
+	defer func() { // it may still be writing down its session
+		if ctx.Err() == nil {
+			in.Close()
+		}
+		select {
+		case <-ended:
+		case <-time.After(3 * time.Second):
+		}
 		proc.Kill(c)
 		<-ended
-		return "", "", context.Cause(ctx)
-	}
-	failed := err != nil && !errors.Is(err, exec.ErrWaitDelay)
-	said := strings.TrimSpace(errs.String())
-	if j.agent.report {
-		if failed {
-			return "", "", fmt.Errorf("%w %s", err, clip(said, 600))
+	}()
+	w := &wire{in: in, out: bufio.NewReaderSize(out, 1<<20)}
+	quit := context.AfterFunc(ctx, func() {
+		p.mu.Lock()
+		session := j.Session
+		p.mu.Unlock()
+		if j.agent.halt != nil && session != "" {
+			go w.send(j.agent.halt(session)) // it may not be listening
+			select {
+			case <-ended:
+			case <-time.After(500 * time.Millisecond):
+			}
 		}
-		reply, err = await(ctx, file)
-		return reply, "", err
+		proc.Kill(c)
+		out.Close()
+	})
+	defer quit()
+	reply, err := j.agent.talk(w, &desk{p, j, alive}, o)
+	if ctx.Err() != nil {
+		return "", context.Cause(ctx)
 	}
-	reply, session, bad := j.agent.read(out.Bytes())
-	if bad == nil {
-		return reply, session, nil // some end with an error after a good answer
+	if errors.Is(err, io.EOF) || errors.Is(err, syscall.EPIPE) || errors.Is(err, os.ErrClosed) {
+		<-ended
+		err = errors.New("it ended before it was through")
 	}
-	if failed && said != "" {
-		bad = fmt.Errorf("%w: %s", bad, clip(said, 600))
+	if said := strings.TrimSpace(errs.String()); err != nil && said != "" {
+		err = fmt.Errorf("%w: %s", err, clip(said, 600))
 	}
-	return "", session, bad
+	return reply, err
 }
 
-// await reads a report once it is written and no longer growing.
-func await(ctx context.Context, file string) (string, error) {
-	last := ""
-	for {
-		select {
-		case <-ctx.Done():
-			return "", context.Cause(ctx)
-		case <-time.After(look):
-		}
-		b, err := os.ReadFile(file)
-		if err != nil && !errors.Is(err, os.ErrNotExist) { // it may be replaced just now
-			return "", err
-		}
-		if s := strings.TrimSpace(string(b)); s != "" && s == last {
-			return s, nil
-		} else {
-			last = s
-		}
+// desk is where the agent of a job finds the user.
+type desk struct {
+	p   *Plugin
+	j   *Job
+	ctx context.Context // done once the agent has gone
+}
+
+func (d *desk) opened(session string) {
+	d.p.mu.Lock()
+	defer d.p.mu.Unlock()
+	d.j.Session = session
+}
+
+// waits counts for how long a job waits for the user, which is not held against it.
+func (d *desk) waits() (over func()) {
+	d.p.mu.Lock()
+	defer d.p.mu.Unlock()
+	d.j.waiting++
+	return func() {
+		d.p.mu.Lock()
+		defer d.p.mu.Unlock()
+		d.j.waiting--
 	}
 }
 
-var look = 2 * time.Second
+func (d *desk) permit(what, text string) error {
+	if d.p.Permit == nil {
+		return errors.New("the user cannot be asked for approval now, so this was not done")
+	}
+	defer d.waits()()
+	return d.p.Permit(d.ctx, tool.Request{Title: d.j.Agent + " wants to " + what, Text: text, Place: d.j.Folder})
+}
+
+func (d *desk) ask(question string) (string, error) {
+	if d.p.Asked == nil {
+		return "", errNobody
+	}
+	defer d.waits()()
+	d.p.mu.Lock()
+	d.j.Question = question
+	job := *d.j
+	d.p.mu.Unlock()
+	defer func() {
+		d.p.mu.Lock()
+		d.j.Question = ""
+		d.p.mu.Unlock()
+	}()
+	d.p.Asked(job)
+	select {
+	case s := <-d.j.answer:
+		return s, nil
+	case <-d.ctx.Done():
+		return "", context.Cause(d.ctx)
+	}
+}
+
+// Refusal is a no of the user's, perhaps with what they said to it.
+type Refusal struct{ Said string }
+
+func (r Refusal) Error() string {
+	s := "The user said no to this. Do not get the same done another way."
+	if r.Said != "" {
+		s += " They said: " + r.Said
+	}
+	return s
+}
+
+// Open is for a model that hears the user while an agent waits for an answer: what was asked.
+// It is empty if nothing was.
+func (p *Plugin) Open() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var all []string
+	for _, j := range p.jobs {
+		if j.Question != "" {
+			all = append(all, fmt.Sprintf("(%s, at job %d, waits for the user's answer to: %q. If the words above answer that, pass them on with handover, op answer, job %d, and do nothing else. If not, leave it open.)", j.Agent, j.ID, clip(j.Question, 600), j.ID))
+		}
+	}
+	return strings.Join(all, "\n")
+}
+
+// Questions are the jobs that wait for an answer.
+func (p *Plugin) Questions() (out []Job) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, j := range p.jobs {
+		if j.Question != "" {
+			out = append(out, *j)
+		}
+	}
+	return out
+}
+
+func (p *Plugin) reply(in input) (tool.Result, error) {
+	said := strings.TrimSpace(in.Answer)
+	if said == "" {
+		return tool.Result{}, errors.New("answer is missing: what the user said")
+	}
+	open := p.Questions()
+	if in.Job == 0 && len(open) == 1 {
+		in.Job = open[0].ID
+	}
+	j, err := p.find(in.Job)
+	if err != nil {
+		return tool.Result{}, err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if j.Question == "" {
+		return tool.Result{}, fmt.Errorf("job %d has asked nothing. To tell an agent more, wait until it is through, and start with job %d", j.ID, j.ID)
+	}
+	j.Question = ""
+	j.answer <- said // there is room: only an open question is answered, and once
+	return tool.Result{Text: fmt.Sprintf("%s has the answer and goes on. Tell the user so and end here.", j.Agent)}, nil
+}
 
 // capped keeps the end of what is written to it.
 type capped struct {
-	bytes.Buffer
+	mu  sync.Mutex
+	b   bytes.Buffer
 	max int
 }
 
 func (c *capped) Write(p []byte) (int, error) {
-	if over := c.Len() + len(p) - c.max; over > 0 {
-		c.Next(over)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if over := c.b.Len() + len(p) - c.max; over > 0 {
+		c.b.Next(over)
 	}
-	return c.Buffer.Write(p)
+	return c.b.Write(p)
+}
+
+func (c *capped) String() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.b.String()
 }
 
 func clip(s string, n int) string {

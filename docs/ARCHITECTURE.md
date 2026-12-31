@@ -162,7 +162,7 @@ Each box is a folder, or a few, under [`internal/`](../internal):
 | **Tools** | [`tool`](../internal/tool), [`desktop`](../internal/desktop) | What a model can do, what it sees, and sharing screens with you |
 | **Plugins** | [`plugin`](../internal/plugin), [`plugins`](../internal/plugins) | How tools are added, and the list of those that swoop comes with |
 | **Commands** | [`command`](../internal/command) | Runs shell commands directly, without a terminal, and caps their output |
-| **Handover** | [`handover`](../internal/handover) | Gives work to Claude Code, `agy`, OpenCode or VS Code's chat in the background, and takes back the result. A new agent is one entry in [`agents.go`](../internal/handover/agents.go) |
+| **Handover** | [`handover`](../internal/handover) | Gives work to Claude Code, `agy`, OpenCode or Copilot in the background, brings their questions and wishes for permission to the user, and takes back the result. A new agent is one entry in [`agents.go`](../internal/handover/agents.go) |
 | **Approval gate** | [`gate`](../internal/gate) | Pauses sensitive actions until you click Allow or type `yes` |
 | **Drawing** | [`draw`](../internal/draw) | A plugin that draws and paints with the mouse |
 | **Apps** | [`apps/browser`](../internal/apps/browser), [`apps/code`](../internal/apps/code) | Work with web pages and VS Code directly, without looking at pixels |
