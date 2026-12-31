@@ -1,6 +1,6 @@
 # Installs swoop for the current user, or updates it, and walks through its setup:
 #   irm https://raw.githubusercontent.com/kiranpratyush/swoop/main/install.ps1 | iex
-# Remove it by deleting %LOCALAPPDATA%\Programs\swoop and %LOCALAPPDATA%\swoop.
+# Remove it with uninstall.sh --windows from WSL, or as the README says.
 & {
   $ErrorActionPreference = 'Stop'
   $ProgressPreference = 'SilentlyContinue'

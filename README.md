@@ -42,7 +42,21 @@ To install from source on Linux, which also gives you what is newer than the las
 
     git clone https://github.com/kiranpratyush/swoop && swoop/install.sh
 
-It installs what is missing from the system (with `sudo`, on Arch and Debian), builds swoop, and adds the icon. After `git pull`, run it again to update. `swoop/install.sh --remove` takes swoop away, but leaves your settings and the speech models.
+It installs what is missing from the system (with `sudo`, on Arch and Debian), builds swoop, and adds the icon. After `git pull`, run it again to update.
+
+**Windows, from WSL.** swoop has to run on Windows itself to use its screen, but WSL can build and install it there:
+
+    swoop/install.sh --windows
+
+`install.sh --help` lists the other options: `--release`, `--no-packages` and `--no-setup`.
+
+### Uninstall
+
+    swoop/uninstall.sh             # the program, its icon, the VS Code extension and the packages it brought
+    swoop/uninstall.sh --all       # also settings, history, recordings and speech models: nothing is left
+    swoop/uninstall.sh --windows   # from WSL, the one on Windows; also with --all
+
+Add `--dry-run` to see first what would go. On Windows without WSL, delete the folders `%LOCALAPPDATA%\Programs\swoop`, `%LOCALAPPDATA%\swoop` and `%APPDATA%\swoop`, and run `code --uninstall-extension local.swoop-bridge`.
 
 ### Keys
 
@@ -110,7 +124,7 @@ Things to say:
 
 **Drawing by hand** works in any program with a canvas, such as Paint, a whiteboard or a drawing game. From a picture, swoop takes the part that matters, draws the contours first, and then looks closer at what makes it what it is, such as the eyes and mouth of a face or the dial of a watch; it can also paint the picture first, in a few colours taken from it; from memory, it draws the shapes that the model describes, and those in front hide what is behind them. To draw something real, swoop finds a photo with an ordinary image search in your browser and takes it from the page.
 
-**Presentations, diagrams, charts and posters** are made by [Studio](https://github.com/kiranpratyush/studio), a program of its own that also works with other agents. Install it, and copy the entry for your system from its `docs/swoop` into `mcp.json`, beside swoop's settings file.
+**Presentations, diagrams, charts and posters** are made by [Studio](https://github.com/kiranpratyush/studio), a program of its own that also works with other agents. Its `install.sh --swoop` installs it and connects it; from WSL, for swoop on Windows, add `--windows`.
 
 ## Coding by voice
 
