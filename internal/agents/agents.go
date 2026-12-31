@@ -8,6 +8,7 @@
 package agents
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -18,6 +19,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 )
 
 // Agent is a program, as the settings have it.
@@ -175,4 +178,38 @@ func Inside(folder string) (distro, there string) {
 		return "", slashes("mnt/" + strings.ToLower(m[1]) + m[2])
 	}
 	return "", folder
+}
+
+var homes sync.Map // of agents, by what starts them
+
+// Home is the user's home folder where the agent runs, by the name it has here.
+func (a Agent) Home() (string, error) {
+	if !a.WSL {
+		return os.UserHomeDir()
+	}
+	if h, ok := homes.Load("wsl"); ok {
+		return h.(string), nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "wsl.exe", "-e", "sh", "-c", `wslpath -w "$HOME"`).Output()
+	h := strings.TrimSpace(string(out))
+	if err != nil || !share.MatchString(h) {
+		return "", fmt.Errorf("WSL does not say where its home folder is (%q, %v)", h, err)
+	}
+	homes.Store("wsl", h)
+	return h, nil
+}
+
+// Outside is what Windows calls a folder that was given as WSL knows it: /home/me/x, or
+// /mnt/c/x. home is any folder in that WSL, by its name on Windows.
+func Outside(home, folder string) string {
+	if len(folder) >= 6 && strings.HasPrefix(folder, "/mnt/") && (len(folder) == 6 || folder[6] == '/') {
+		return strings.ToUpper(folder[5:6]) + ":" + strings.ReplaceAll(folder[6:], "/", `\`) + map[bool]string{true: `\`}[len(folder) == 6]
+	}
+	m := share.FindStringSubmatch(home)
+	if m == nil {
+		return folder
+	}
+	return `\\wsl.localhost\` + m[1] + strings.ReplaceAll(path.Clean(folder), "/", `\`)
 }

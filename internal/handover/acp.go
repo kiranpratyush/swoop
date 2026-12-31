@@ -52,9 +52,14 @@ func talkACP(l *acp.Lines, h host, o order, opt acpOptions) (string, error) {
 		}
 	}
 	say := o.task + "\n\n" + acpAsks
+	var more []any
+	if o.picture != nil && s.Sees {
+		more = []any{acp.Picture(o.picture)}
+	}
 	for {
 		c.Forget() // an earlier session is told again when it is loaded
-		r, err := c.Do("session/prompt", acp.Prompt(s.ID, acp.Text(say)))
+		r, err := c.Do("session/prompt", acp.Prompt(s.ID, append([]any{acp.Text(say)}, more...)...))
+		more = nil
 		if err != nil {
 			return "", err
 		}

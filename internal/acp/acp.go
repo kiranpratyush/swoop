@@ -5,6 +5,7 @@ package acp
 
 import (
 	"bufio"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -226,6 +227,7 @@ type Session struct {
 	Models  *struct{}
 	Options []Option `json:"configOptions"`
 	Listens bool     `json:"-"` // takes sound
+	Sees    bool     `json:"-"` // takes pictures
 }
 
 // Option is a setting that the agent offers.
@@ -247,7 +249,7 @@ func (c *Conn) Open(folder, earlier string, servers ...any) (Session, error) {
 		return s, err
 	}
 	var can struct {
-		AgentCapabilities struct{ PromptCapabilities struct{ Audio bool } }
+		AgentCapabilities struct{ PromptCapabilities struct{ Audio, Image bool } }
 	}
 	json.Unmarshal(r, &can)
 	method, params := "session/new", map[string]any{"cwd": folder, "mcpServers": append([]any{}, servers...)}
@@ -263,7 +265,7 @@ func (c *Conn) Open(folder, earlier string, servers ...any) (Session, error) {
 	if s.ID == "" {
 		s.ID = earlier
 	}
-	s.Listens = can.AgentCapabilities.PromptCapabilities.Audio
+	s.Listens, s.Sees = can.AgentCapabilities.PromptCapabilities.Audio, can.AgentCapabilities.PromptCapabilities.Image
 	return s, nil
 }
 
@@ -279,6 +281,11 @@ func Prompt(session string, content ...any) map[string]any {
 }
 
 func Text(s string) any { return map[string]any{"type": "text", "text": s} }
+
+// Picture is a JPEG as part of a prompt.
+func Picture(jpeg []byte) any {
+	return map[string]any{"type": "image", "mimeType": "image/jpeg", "data": base64.StdEncoding.EncodeToString(jpeg)}
+}
 
 // Cancel tells the agent to stop what it is doing in a session.
 func Cancel(session string) any {

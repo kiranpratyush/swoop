@@ -37,6 +37,7 @@ type order struct {
 	task    string
 	folder  string
 	session string // an earlier one to go on with; may be empty
+	picture []byte // a JPEG of the user's screen; may be nil
 	careful bool   // ask the user about everything, not only what seems risky
 }
 
@@ -100,6 +101,21 @@ func pick(all []agent, folder string) agent {
 		}
 	}
 	return all[0]
+}
+
+// roaming is the agent for a project that is somewhere: the one the user named, or the first.
+// If there is the same in WSL, that one, as it sees the disks of Windows too.
+func roaming(all []agent, name string) (agent, error) {
+	i := 0
+	if name != "" {
+		if i = slices.IndexFunc(all, func(a agent) bool { return a.name == name }); i < 0 {
+			return agent{}, fmt.Errorf("the settings have no agent called %s", name)
+		}
+	}
+	if k := slices.IndexFunc(all, func(a agent) bool { return a.at.WSL && a.kind.name == all[i].kind.name }); k >= 0 && !all[i].at.WSL {
+		i = k
+	}
+	return all[i], nil
 }
 
 // about words what an agent wants to do so that the user can judge it: a command as it is, for

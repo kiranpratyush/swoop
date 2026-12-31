@@ -1,6 +1,7 @@
 package handover
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -43,7 +44,12 @@ type claudeMessage struct {
 // talkClaude speaks the protocol of Claude Code's SDK. It asks for permission, and puts its
 // questions, with a control_request, and waits until that is answered.
 func talkClaude(l *acp.Lines, h host, o order) (string, error) {
-	err := l.Send(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": o.task + "\n\n" + claudeAsks}})
+	var say any = o.task + "\n\n" + claudeAsks
+	if o.picture != nil {
+		say = []any{acp.Text(o.task + "\n\n" + claudeAsks), map[string]any{"type": "image", "source": map[string]any{
+			"type": "base64", "media_type": "image/jpeg", "data": base64.StdEncoding.EncodeToString(o.picture)}}}
+	}
+	err := l.Send(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": say}})
 	if err != nil {
 		return "", err
 	}

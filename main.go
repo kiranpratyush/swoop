@@ -673,6 +673,9 @@ func (s *session) loop() error {
 				}
 				continue
 			}
+			if s.others != nil {
+				s.others.Heard(e.text)
+			}
 			if err := s.work(e); err != nil {
 				fmt.Fprintln(os.Stderr, "swoop:", err)
 				if errors.Is(err, errStopped) {
@@ -701,7 +704,7 @@ func (s *session) handed(j handover.Job) {
 	fmt.Fprintf(os.Stderr, "\r\033[K%s\n", j.Result())
 	s.past.add(entry{At: time.Now(), Said: "(job " + fmt.Sprint(j.ID) + " for " + j.Agent + ") " + j.Task, Reply: sum, Outcome: "done"})
 	if j.Err == nil && j.Then != "" {
-		err := s.work(event{text: j.Then, with: "(" + j.Agent + " has finished what you handed over for the user. This is what you were to do with the result then. Do not hand it over again.)\n" + j.Result()})
+		err := s.work(event{text: j.Then, with: "(" + j.Agent + " has finished what you handed over for the user. This is what you were to do with the result then. Do not hand it over again.)\n" + j.Handed()})
 		if err == nil {
 			return
 		}
@@ -1112,6 +1115,9 @@ func (s *session) work(first event) error {
 				case e.text != "":
 					said = append(said, e.text)
 					s.desk.Heard(e.text)
+					if s.others != nil {
+						s.others.Heard(e.text)
+					}
 					s.ui.Working(e.text)
 					s.ui.Doing("thinking…")
 					loop.AddSound(ctx, e.wav)

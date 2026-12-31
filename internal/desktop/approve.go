@@ -39,7 +39,10 @@ func own(ctx context.Context) bool { return ctx.Value(whoseKey{}) == theirs }
 // may have moved the focus.
 func (d *Desktop) approve(ctx context.Context, is tool.Traits, raw json.RawMessage) error {
 	if !is.Exact { // the user is shown what it will be
-		raw = d.expand(raw)
+		var err error
+		if raw, err = d.expand(raw); err != nil {
+			return err
+		}
 	}
 	r, err := is.Ask(raw)
 	if err != nil || r == nil {

@@ -4,6 +4,7 @@
 package desktop
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"fmt"
 	"image"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -548,7 +550,10 @@ func (d *Desktop) do(ctx context.Context, name string, raw json.RawMessage) (too
 	if is.Exact {
 		res, err = t.Do(ctx, raw)
 	} else {
-		res, err = t.Do(ctx, d.expand(raw))
+		if raw, err = d.expand(raw); err != nil {
+			return tool.Result{}, err
+		}
+		res, err = t.Do(ctx, raw)
 	}
 	if err == nil && (is.Hands || is.Changes || is.Page != nil) {
 		d.noteTarget()
@@ -556,22 +561,80 @@ func (d *Desktop) do(ctx context.Context, name string, raw json.RawMessage) (too
 	return res, err
 }
 
-// kept stands for what an app has remembered for the model, which need not repeat it.
-const kept = "{{kept}}"
+// named is what a model can write instead of a long text: {{kept}} for what an app has
+// remembered for it, and {{job 1 part 2}} for what another agent has answered.
+var named = regexp.MustCompile(`\{\{(kept|job \d+(?: part \d+(?: inside)?)?)\}\}`)
 
-func (d *Desktop) expand(raw json.RawMessage) json.RawMessage {
-	if !strings.Contains(string(raw), kept) {
-		return raw
+// expand puts the texts there. They are put into the strings of the input, never into its
+// JSON, so whatever they hold stays text.
+func (d *Desktop) expand(raw json.RawMessage) (json.RawMessage, error) {
+	if !named.Match(raw) {
+		return raw, nil
 	}
-	for _, a := range d.plugins {
-		if h, ok := a.(plugin.Keeper); ok {
-			if s := h.Kept(); s != "" {
-				b, _ := json.Marshal(s)
-				return json.RawMessage(strings.ReplaceAll(string(raw), kept, string(b[1:len(b)-1])))
+	return d.fill(raw)
+}
+
+func (d *Desktop) fill(raw json.RawMessage) (json.RawMessage, error) {
+	var in any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&in); err != nil {
+		return nil, err
+	}
+	var failed error
+	var walk func(any) any
+	walk = func(v any) any {
+		switch v := v.(type) {
+		case map[string]any:
+			for k := range v {
+				v[k] = walk(v[k])
 			}
+		case []any:
+			for i := range v {
+				v[i] = walk(v[i])
+			}
+		case string:
+			if !named.MatchString(v) {
+				return v
+			}
+			if t := strings.TrimSpace(v); strings.HasPrefix(t, "{") && !strings.HasPrefix(t, "{{") && json.Valid([]byte(t)) {
+				b, err := d.fill(json.RawMessage(t)) // some models write JSON in a string
+				if err != nil {
+					failed = err
+				}
+				return string(b)
+			}
+			return named.ReplaceAllStringFunc(v, func(ref string) string {
+				s, err := d.quote(strings.Trim(ref, "{}"))
+				if err != nil {
+					failed = err
+				}
+				if s == "" {
+					return ref
+				}
+				return s
+			})
+		}
+		return v
+	}
+	in = walk(in)
+	if failed != nil {
+		return nil, failed
+	}
+	return json.Marshal(in)
+}
+
+func (d *Desktop) quote(ref string) (string, error) {
+	for _, a := range d.plugins {
+		if ref == "kept" {
+			if h, ok := a.(plugin.Keeper); ok && h.Kept() != "" {
+				return h.Kept(), nil
+			}
+		} else if q, ok := a.(plugin.Quoter); ok {
+			return q.Quote(ref)
 		}
 	}
-	return raw
+	return "", nil
 }
 
 // Heard records the user's own words, for commands that need them.

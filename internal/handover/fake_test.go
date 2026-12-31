@@ -101,7 +101,13 @@ func common(task string) {
 
 func playClaude() {
 	in := reader()
-	task := at(in.next(), "message", "content").(string)
+	m := in.next()
+	b, _ := json.Marshal(m)
+	os.WriteFile("prompt", b, 0o600)
+	task, ok := at(m, "message", "content").(string)
+	if !ok { // with a picture
+		task = at(at(m, "message", "content").([]any)[0], "text").(string)
+	}
 	task, _, _ = strings.Cut(task, "\n") // without what is told to every agent
 	put(map[string]any{"type": "system", "subtype": "init", "session_id": "c-1"})
 	common(task)
@@ -145,7 +151,7 @@ func playACP(name string) {
 		id = m["id"]
 		log += fmt.Sprint(m["method"], " ", at(m, "params", "sessionId"), " ", at(m, "params", "value"), "\n")
 		os.WriteFile("log", []byte(log), 0o600)
-		result := map[string]any{}
+		result := map[string]any{"agentCapabilities": map[string]any{"promptCapabilities": map[string]any{"image": true}}}
 		switch m["method"] {
 		case "session/new", "session/load":
 			if m["method"] == "session/load" {
@@ -156,6 +162,8 @@ func playACP(name string) {
 			result["configOptions"] = []any{map[string]any{"id": "mode"}, map[string]any{"id": "allow_all"}}
 		case "session/prompt":
 			task := at(m["params"].(map[string]any)["prompt"].([]any)[0], "text").(string)
+			b, _ := json.Marshal(m)
+			os.WriteFile("prompt", b, 0o600)
 			common(task)
 			say("Let me look.")
 			note(map[string]any{"sessionUpdate": "tool_call", "title": "look", "kind": "read"})
