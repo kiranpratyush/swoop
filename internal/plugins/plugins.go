@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"swoop/internal/apps/brainink"
 	"swoop/internal/apps/browser"
 	"swoop/internal/apps/code"
 	"swoop/internal/command"
@@ -30,7 +31,7 @@ func Builtin(editor *code.Code, web *browser.Browser, off string) ([]plugin.Plug
 		}
 		return out, err
 	}
-	on, err := plugin.Without([]plugin.Plugin{making{s}, drawing, plugin.OfApp(editor), plugin.OfApp(web), command.New()}, off)
+	on, err := plugin.Without([]plugin.Plugin{making{s}, drawing, plugin.OfApp(editor), plugin.OfApp(web), plugin.OfApp(brainink.New()), command.New()}, off)
 	if !slices.ContainsFunc(on, func(p plugin.Plugin) bool { return p.Name() == web.Name() }) {
 		drawing.OnPage = nil
 	}
