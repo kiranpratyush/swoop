@@ -8,6 +8,7 @@ What swoop gives up for being small and fast, and what does not work yet.
 - The fast model starts at once and the planner thinks alongside, so a hint can come after the first click.
 - For a request whose outcome is plain, the model gives its reply along with the actions, and you see it as soon as they are through and the screen has changed. It has not looked at the result then. Whatever the planner is in on is still checked.
 - What you say over work in progress reaches the model with its next look, usually within a few seconds. Only words that may call it off ("no", "wait", "don't", "close") break it off at once, and those are known in English only.
+- A program connected over MCP is explained to the model only when it is needed. That keeps long conversations short, but the first use can take a turn more.
 - Asking before sending, buying or deleting is an instruction to the model, not a lock.
 - Simple commands are recognised without a model. That covers common English phrases only; anything else goes to a model and takes a second or more.
 

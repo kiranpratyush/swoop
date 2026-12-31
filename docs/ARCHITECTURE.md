@@ -451,9 +451,36 @@ Both `Desktop` and `sim.Office` embed [`tool.Diary`](../internal/tool/diary.go).
 
 ### Plugins and `Host`
 
-Everything beyond basic mouse, keyboard, and window actions is loaded as a **plugin** in [`internal/plugins/plugins.go`](../internal/plugins/plugins.go): `studio`, `draw`, `code`, `browser`, and `commands`. Any of them can be disabled with `-without`.
+Everything beyond basic mouse, keyboard, and window actions is loaded as a **plugin** in [`internal/plugins/plugins.go`](../internal/plugins/plugins.go): `studio`, `draw`, `code`, `browser`, `commands`, and one for each [MCP server](#other-programs-over-mcp). Any of them can be disabled with `-without`.
 
-A plugin implements [`plugin.Plugin`](../internal/plugin/plugin.go) (`Name()` and `Tools(Host)`). It never touches the operating system directly—everything goes through `plugin.Host` (`Grab`, `Rest`, `Click`, `Press`, `Type`, `Pen`, `Watch`, `Show`), which guarantees takeover detection and button release. Plugins can also opt into extra capabilities by implementing small optional interfaces: `Reader` (describe focused app in text), `Visual` (also attach a screenshot, e.g., `<canvas>` pages), `Loader` (watch the browser bar for page loads), `Stater` (report unavailability up front), `Keeper` (supply `{{kept}}`), and `Starter`/`Finisher` (per-request setup/cleanup).
+A plugin implements [`plugin.Plugin`](../internal/plugin/plugin.go) (`Name()` and `Tools(Host)`). It never touches the operating system directly—everything goes through `plugin.Host` (`Grab`, `Rest`, `Click`, `Press`, `Type`, `Pen`, `Watch`, `Show`), which guarantees takeover detection and button release. Plugins can also opt into extra capabilities by implementing small optional interfaces: `Reader` (describe focused app in text), `Visual` (also attach a screenshot, e.g., `<canvas>` pages), `Loader` (watch the browser bar for page loads), `Stater` (report unavailability up front), `Keeper` (supply `{{kept}}`), `Teacher` (explain its tools once they matter, instead of in every prompt), and `Starter`/`Finisher` (per-request setup/cleanup).
+
+### Other programs, over MCP
+
+[`internal/servers`](../internal/servers/servers.go) makes a plugin of any program that offers tools over the Model Context Protocol. Adding one takes a few lines in `~/.config/swoop/mcp.json` and no code. Beside the usual `command`, `args`, `env`, `url` and `headers`, an entry can have:
+
+| Setting | Meaning |
+| --- | --- |
+| `about` | the one line that is always in the instructions. Name the tools and their arguments, and the model mostly needs no more |
+| `guide` | how to use the tools, instead of the server's own descriptions |
+| `tools` | the ones to offer; all if it is missing |
+| `allow` | the ones to use without asking you; `"*"` for all |
+| `window`, `context` | parts of the class or title of its windows, and a resource that says what they show |
+| `timeout` | how long a tool may take, such as `30s`; 2 minutes if it is missing |
+| `off` | `true` leaves it out |
+
+A long conversation must not fill up with tools that it does not use, so:
+
+- **One tool per server**, `{tool, args}`, however many the server has. The instructions stay short, and the same from start to end, so they stay cached. It also keeps apart arguments that happen to have the same name: the CLI models get all tools folded into a single `act`, whose own word is `action`.
+- **Explained when needed**: when a window of the program comes to the front, when the model calls it without a tool, or with the first mistake. Then not again for a dozen requests.
+- **Started when needed**, and stopped after 10 minutes without use. What is slow to start or hangs holds up nothing but its own call.
+- **Cut to size**: 8,000 characters and one picture per answer.
+
+Fast models mix up such a nested form now and then, and put `tool` among the arguments or the arguments beside it. `sorted` puts that right. `TestLiveServer` in [`internal/sim`](../internal/sim/servers_test.go) measures whether a model gets it right; run it after you change the wording.
+
+A server is a stranger. What it returns can try to give the model orders, so you are asked before each tool that is not in `allow`, and variables ending in `_KEY`, `_TOKEN`, `_SECRET` or `_PASSWORD` are kept from it unless `env` passes them on.
+
+Brain Ink is built in as such a server, in `known` in [`settings.go`](../internal/servers/settings.go). An entry `brainink` in the file changes only what it names.
 
 ### What makes a good tool
 
@@ -1028,7 +1055,7 @@ Build it, put the cursor into VS Code, and say "store it". Run `go test ./intern
 
 ### Exercise 2: give it a new tool (15 minutes)
 
-Tools are added by **plugins**. A plugin has a name and brings tools. Make a folder `internal/clock` with a file `clock.go`:
+If a program speaks MCP already, [name it in `mcp.json`](#other-programs-over-mcp) and write nothing. Otherwise tools are added by **plugins**. A plugin has a name and brings tools. Make a folder `internal/clock` with a file `clock.go`:
 
 ```go
 package clock

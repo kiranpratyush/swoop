@@ -19,7 +19,7 @@ import (
 
 func withPlugins(t *testing.T, off string) *Desktop {
 	t.Helper()
-	with, err := plugins.Builtin(code.New(), browser.New(), off)
+	with, err := plugins.All(code.New(), browser.New(), nil, off)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestPlugins(t *testing.T) {
 	if d := withPlugins(t, "draw, browser"); tool.Find(d.Tools(), "draw") != nil || tool.Find(d.Tools(), "browser") != nil || tool.Find(d.Tools(), "make") == nil || tool.Find(d.Tools(), "code") == nil {
 		t.Error("the wrong ones are left out")
 	}
-	if _, err := plugins.Builtin(code.New(), browser.New(), "drow"); err == nil || !strings.Contains(err.Error(), "draw") {
+	if _, err := plugins.All(code.New(), browser.New(), nil, "drow"); err == nil || !strings.Contains(err.Error(), "draw") {
 		t.Errorf("a mistake in the settings: %v", err)
 	}
 	greet := func(name string) *extra {

@@ -37,6 +37,7 @@ import (
 	"swoop/internal/plugins"
 	"swoop/internal/proc"
 	"swoop/internal/screen"
+	"swoop/internal/servers"
 	"swoop/internal/speech"
 	"swoop/internal/tool"
 	"swoop/internal/ui"
@@ -96,7 +97,7 @@ func run() error {
 	room := flag.Int64("context", 0, "tokens after which the conversation starts afresh with a summary (0: the default)")
 	pause := flag.Duration("pause", 400*time.Millisecond, "silence that ends a command")
 	patience := flag.Duration("patience", 800*time.Millisecond, "silence that ends any other sentence; more if you are cut off while thinking, less for quicker answers")
-	without := flag.String("without", "", "plugins to leave out, such as draw,studio; have studio, draw, code, browser and commands")
+	without := flag.String("without", "", "plugins to leave out, such as draw,studio; have studio, draw, code, browser, commands and the servers in mcp.json")
 	shortcuts := map[string]*string{
 		proc.Type: flag.String("key-type", "ctrl+alt+enter", "shortcut that opens the line to type in, from anywhere; off for none"),
 		proc.Mute: flag.String("key-mute", "ctrl+alt+m", "shortcut that turns the microphone off and on; off for none"),
@@ -164,9 +165,16 @@ func run() error {
 	}
 
 	editor, web := code.New(), browser.New()
-	with, err := plugins.Builtin(editor, web, *without)
+	added, err := servers.Load(servers.Path())
 	if err != nil {
 		return err
+	}
+	with, err := plugins.All(editor, web, added, *without)
+	if err != nil {
+		return err
+	}
+	for _, s := range added {
+		defer s.Close()
 	}
 	uses := func(name string) bool {
 		return slices.ContainsFunc(with, func(p plugin.Plugin) bool { return p.Name() == name })

@@ -108,15 +108,9 @@ In the order I would take them. Size: S is a few days, M one to three weeks, L m
 
 ### 7. Tools from other MCP servers
 
-**Now.** `swoop mcp` offers swoop's `make` to other agents. swoop cannot use the tools of others.
+**Now.** Done: [`internal/servers`](../internal/servers/servers.go), [explained here](ARCHITECTURE.md#other-programs-over-mcp).
 
-**Idea.** Name a server in the settings, and its tools are there like swoop's own: calendar, mail, issues, music. That is quicker than doing it by mouse, and exact.
-
-**Begin at** a new plugin in [`plugins.go`](../internal/plugins/plugins.go). It speaks the client's side of what [`serve.go`](../internal/tool/serve.go) speaks as a server, and turns each foreign tool into a `tool.Tool`.
-
-**Mind.** The description of a foreign tool is text by a stranger that goes into the prompt. What it returns can also try to give the model orders. So nothing is allowed by default: a tool asks (`Traits.Ask`) until you have said in the settings that it need not. And every tool costs tokens in every turn: twenty new ones make each request slower. Let the user pick the tools by name.
-
-**Done when** a test server's tool can be called, one that hangs or dies does not hold up swoop, and a tool that was not allowed asks first.
+**Left to do.** Signing in through a browser (OAuth), which many servers on the internet want. The MCP library has the parts for it; missing are a place to keep the tokens and a way to ask you, such as `swoop setup NAME`.
 
 ### 8. Helpers that work in parallel
 

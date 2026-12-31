@@ -265,6 +265,11 @@ func (d *Desktop) Observe(ctx context.Context, acted, look bool) (*tool.Seen, er
 	}
 	d.landed = false
 	app, words := d.describe(ctx, d.at())
+	if t, ok := app.(plugin.Teacher); ok {
+		if how := t.Teach(); how != "" {
+			defer func() { o.Note = how + "\n\n" + o.Note }()
+		}
+	}
 	if app != nil && app.Private() {
 		private = "\n(No screenshot: a password or similar is readable on screen.)"
 	}
@@ -663,14 +668,14 @@ func clip(s string, n int) string {
 // summary is an action in a few words, for the user.
 func summary(name string, raw json.RawMessage) string {
 	var a struct {
-		Op, Text, Name, Path, Query, URL, Command, What, To string
-		Line                                                int
-		Fields                                              []any
+		Op, Tool, Text, Name, Path, Query, URL, Command, What, To string
+		Line                                                      int
+		Fields                                                    []any
 	}
 	json.Unmarshal(raw, &a)
 	what := strings.ReplaceAll(name, "_", " ")
-	if a.Op != "" {
-		what += " " + strings.ReplaceAll(a.Op, "_", " ")
+	if op := cmp.Or(a.Op, a.Tool); op != "" {
+		what += " " + strings.ReplaceAll(op, "_", " ")
 	}
 	if len(a.Fields) > 0 {
 		what += fmt.Sprintf(" %d fields", len(a.Fields))

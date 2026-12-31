@@ -134,6 +134,28 @@ A grey preview shows the code while you speak, and one "undo" takes a phrase bac
 
 With VS Code focused you can dictate code ("public static void main"), navigate ("go to the greet method"), edit ("make max retries five"), create, find, search and rename, use the clipboard and suggestions, and debug. For anything on the command line, swoop runs the command itself and asks you first. In a folder you have not told VS Code to trust, swoop can write files but not run, debug or test anything.
 
+## Tools from other programs
+
+swoop can use any program that speaks MCP. Name it in `~/.config/swoop/mcp.json`, in the form that other agents use too:
+
+```json
+{
+  "mcpServers": {
+    "calendar": {
+      "command": "some-calendar-mcp",
+      "env": { "CALENDAR_TOKEN": "${CALENDAR_TOKEN}" },
+      "about": "The user's calendar: list_events {day}, add_event {title, start}.",
+      "allow": ["list_events"]
+    },
+    "issues": { "url": "https://example.com/mcp", "headers": { "Authorization": "Bearer ${ISSUES_TOKEN}" } }
+  }
+}
+```
+
+swoop asks you before it uses a tool that is not in `allow`; `"*"` allows all. A server costs one line of the instructions, so `about` is worth writing well. The rest is explained to the model, and the program started, only when it is needed. [All settings](docs/ARCHITECTURE.md#other-programs-over-mcp). Servers that want you to sign in through a browser do not work yet.
+
+[Brain Ink](docs/ARCHITECTURE.md#other-programs-over-mcp) needs no settings: if `brain-ink` is installed, swoop can write in your notebooks, turn their pages and ask about them.
+
 ## Models and cost
 
 `swoop config` creates the settings file (`~/.config/swoop/config`, on Windows `%APPDATA%\swoop\config`) and shows it:
@@ -192,7 +214,7 @@ Each knows only the one below it through an interface, so the loop can be put on
 | Agent loop | `internal/loop` | how models, tools and the user take turns; no model, app or system |
 | Models | `internal/model` | Claude CLI, Copilot CLI, API, agy |
 | Desktop | `internal/tool`, `internal/desktop` | mouse, keyboard, windows, and sharing them with the user |
-| Plugins | `internal/plugin`, `internal/plugins`; `internal/studio`, `draw`, `apps/{browser,code}`, `command` | everything else an agent can do; `without = draw, studio` in the settings leaves some out |
+| Plugins | `internal/plugin`, `internal/plugins`; `internal/studio`, `draw`, `apps/{browser,code}`, `command`, `servers` | everything else an agent can do; `without = draw, studio` in the settings leaves some out |
 | Platform | `internal/platform`, and under it `linux` and `windows` | screens, input, windows, panel, sound |
 | Hearing | `internal/voice`, `speech`, `grammar` | speech, and commands that need no model |
 | Panel | `internal/ui` | what the panel and pointer look like, on any system |

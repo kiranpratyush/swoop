@@ -49,7 +49,8 @@ record = false
 # is the executor. One of them does it all, and fastest: planner, triage and advisor off.
 # hear = true
 
-# Leaves out tools you do not want: any of studio, draw, code and browser.
+# Leaves out tools you do not want: any of studio, draw, code, browser
+# and commands, and the MCP servers named in mcp.json, which is beside this file.
 # without = draw, studio
 
 # true: swoop runs commands and types into terminals without asking you. "swoop trust"

@@ -10,6 +10,7 @@ swoop's own source is under the [MIT licence](LICENSE). It builds on the work of
 | | [ONNX Runtime](https://github.com/microsoft/onnxruntime), inside it | MIT |
 | | [espeak-ng](https://github.com/espeak-ng/espeak-ng), inside it | **GPL 3.0 or later** |
 | Claude API | [anthropic-sdk-go](https://github.com/anthropics/anthropic-sdk-go) | MIT and Apache 2.0, see its files |
+| Tools of other programs | [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk) | MIT and Apache 2.0, see its files |
 | Browser | [coder/websocket](https://github.com/coder/websocket) | ISC |
 | Windows pipes | [go-winio](https://github.com/microsoft/go-winio) | MIT |
 | Icons on slides and diagrams | [Lucide](https://lucide.dev), some from [Feather](https://feathericons.com), repacked in `internal/studio/icons` with their licence | ISC and MIT |

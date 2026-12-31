@@ -42,6 +42,10 @@ type Visual interface{ Visual() bool }
 // Loader is a Reader that knows in which windows a click or a key can bring another page.
 type Loader interface{ Loads(apps.Window) bool }
 
+// Teacher is a Reader with instructions too long to be given before they are needed. Teach
+// is called when its program is in front, and is empty if a model had them lately.
+type Teacher interface{ Teach() string }
+
 // Stater is a plugin that has something to say about itself, such as that it cannot work now.
 type Stater interface{ State() string }
 
