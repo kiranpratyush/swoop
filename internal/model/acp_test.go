@@ -3,7 +3,6 @@ package model
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"swoop/internal/acp"
 	"swoop/internal/sim"
 )
 
@@ -95,10 +95,10 @@ func TestNoSession(t *testing.T) {
 func TestShow(t *testing.T) {
 	said, stdin := io.Pipe()
 	stdout, answers := io.Pipe()
-	p := &acpProc{child: child{stdin: stdin, errs: &tail{}, events: make(chan cliEvent, 8)}, dialect: dialect{name: "agy", unseen: true},
-		ready: make(chan struct{}), waiting: map[int]func(json.RawMessage, error){}, session: "s"}
-	p.opened(nil)
-	go p.read(stdout)
+	c := child{stdin: stdin, errs: &tail{}, events: make(chan cliEvent, 8)}
+	p := newACP(c, acp.NewLines(stdin, stdout), "", dialect{name: "agy", unseen: true})
+	p.opened(acp.Session{ID: "s"}, nil)
+	go p.follow()
 	defer answers.Close()
 	lines := make(chan string, 8)
 	go func() {

@@ -142,11 +142,15 @@ func run() error {
 		return openClips().report(os.Stdout)
 	case "usage":
 		err := usageReport(os.Stdout, openHistory().recent(1<<30), time.Now())
-		if slices.ContainsFunc([]string{*executor, *brain, *triage, *expert}, func(m string) bool { c, _ := model.Program(m); return c == "agy" }) {
-			fmt.Println("\nLeft of the plan that agy uses:")
-			c := exec.Command("agy", "usage")
-			c.Stdout, c.Stderr = os.Stdout, os.Stderr
-			c.Run()
+		shown := map[string]bool{}
+		for _, m := range []string{*executor, *brain, *triage, *expert} {
+			if u := model.Usage(m); u != nil && !shown[u[0]] {
+				shown[u[0]] = true
+				fmt.Printf("\nLeft of the plan that %s uses:\n", u[0])
+				c := exec.Command(u[0], u[1:]...)
+				c.Stdout, c.Stderr = os.Stdout, os.Stderr
+				c.Run()
+			}
 		}
 		return err
 	case "config":

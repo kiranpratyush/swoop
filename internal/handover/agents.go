@@ -1,14 +1,13 @@
 package handover
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os/exec"
 	"strings"
-	"sync"
+
+	"swoop/internal/acp"
 )
 
 // agent is a program with a harness of its own for coding and other long work. It uses the
@@ -19,7 +18,7 @@ type agent struct {
 	title   string // as the user knows it
 	command string
 	args    func(o order) []string
-	talk    func(w *wire, h host, o order) (reply string, err error)
+	talk    func(l *acp.Lines, h host, o order) (reply string, err error)
 	// halt is what to send so that it stops, if ending the program may not be enough: OpenCode
 	// can leave the work to a server that goes on.
 	halt func(session string) any
@@ -46,8 +45,8 @@ type host interface {
 
 var errNobody = errors.New("nobody can answer now: decide it yourself, and say what you decided")
 
-func speaksACP(o acpOptions, args ...string) (func(order) []string, func(*wire, host, order) (string, error)) {
-	return func(order) []string { return args }, func(w *wire, h host, j order) (string, error) { return talkACP(w, h, j, o) }
+func speaksACP(o acpOptions, args ...string) (func(order) []string, func(*acp.Lines, host, order) (string, error)) {
+	return func(order) []string { return args }, func(l *acp.Lines, h host, j order) (string, error) { return talkACP(l, h, j, o) }
 }
 
 var known = func() []agent {
@@ -61,9 +60,7 @@ var known = func() []agent {
 	all[2].args, all[2].talk = speaksACP(acpOptions{}, "acp")
 	all[3].args, all[3].talk = speaksACP(acpOptions{setting: "allow_all", usual: "auto", careful: "off", notices: true}, "--acp", "--no-auto-update")
 	for i := range all[1:] {
-		all[i+1].halt = func(session string) any {
-			return map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]any{"sessionId": session}}
-		}
+		all[i+1].halt = acp.Cancel
 	}
 	return all
 }()
@@ -75,37 +72,6 @@ func installed() (out []agent) {
 		}
 	}
 	return out
-}
-
-// wire carries JSON, one message to a line, to a program and back.
-type wire struct {
-	mu  sync.Mutex
-	in  io.Writer
-	out *bufio.Reader
-}
-
-func (w *wire) send(v any) error {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	_, err = w.in.Write(append(b, '\n'))
-	return err
-}
-
-// next reads a message into v, passing over lines that are none.
-func (w *wire) next(v any) error {
-	for {
-		b, err := w.out.ReadBytes('\n')
-		if json.Unmarshal(b, v) == nil {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-	}
 }
 
 // about words what an agent wants to do so that the user can judge it: a command as it is, for

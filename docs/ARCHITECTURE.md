@@ -582,7 +582,7 @@ When you have two monitors and the system reports when you are idle, [`cowork.go
 | The **agy** program | [`agy.go`](../internal/model/agy.go) | You have a Google plan, for Gemini |
 | The **API**, straight over the internet | [`api.go`](../internal/model/api.go) | You pay per use, with a key. DeepSeek and OpenRouter work this way too ([`provider.go`](../internal/model/provider.go)) |
 
-Copilot and `agy` speak the same language, the *Agent Client Protocol*, so [`acp.go`](../internal/model/acp.go) does the talking for both, and their own files hold only what differs. All programs are listed in one table in `cli.go`; the rest of swoop does not know which one it uses.
+Copilot and `agy` speak the same language, the *Agent Client Protocol*, so the package [`acp`](../internal/acp) does the talking for both, as it does for work that is handed over. [`acp.go`](../internal/model/acp.go) makes a model of it, and their own files hold only what differs. All programs are listed in one table in `cli.go`, with all that the rest has to know of them; to take one out, delete its file and its place there, in `onboard.go` and in `handover/agents.go`; the rest of swoop does not know which one it uses.
 
 ### Using Claude Code as an engine
 

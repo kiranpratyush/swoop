@@ -41,18 +41,25 @@ type actor struct {
 	schema     []byte // of the tool, for a CLI that does not show it to the model
 }
 
-// program is a CLI that swoop can run models through, on the user's own subscription.
+// program is a CLI that swoop can run models through, on the user's own subscription. All
+// that the rest of swoop has to know of it is here, so that one can be taken out by deleting
+// its file and its place in programs.
 type program struct {
 	command, get string // what it is called, and how to come by it
 	runs         func(model string) bool
 	start        func(dir, model, effort, prompt string, act *actor) (process, error)
+	room         int64    // tokens after which a conversation is worth restarting
+	grid         bool     // its models see places on a grid, not in pixels
+	listens      bool     // its models may take sound
+	usage        []string // arguments with which it shows what is left of the plan
 }
 
 // programs are asked in this order; Claude Code takes what is left.
-var programs = []program{
-	{"copilot", "npm install -g @github/copilot, then copilot login", isCopilot, startCopilot},
-	{"agy", "https://antigravity.google", isGemini, startAgy},
-	{"claude", "https://claude.com/claude-code", func(string) bool { return true }, startClaude},
+var programs = []program{copilot, agy, claudeCode}
+
+var claudeCode = program{
+	command: "claude", get: "https://claude.com/claude-code",
+	runs: func(string) bool { return true }, start: startClaude, room: tooLong,
 }
 
 func programFor(model string) program {
@@ -67,7 +74,16 @@ func Program(model string) (command string, only bool) {
 }
 
 // Listens reports whether a model may take sound. Its CLI has the last word.
-func Listens(model string) bool { return isGemini(model) }
+func Listens(model string) bool { return programFor(model).listens }
+
+// Usage is the command that shows what is left of the plan a model runs on, if there is one.
+func Usage(model string) []string {
+	p := programFor(model)
+	if p.usage == nil {
+		return nil
+	}
+	return append([]string{p.command}, p.usage...)
+}
 
 // startCLI starts the CLI that a model needs.
 func startCLI(dir, model, effort, prompt string, act *actor) (process, error) {

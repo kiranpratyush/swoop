@@ -2,12 +2,25 @@ package model
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"swoop/internal/acp"
 )
+
+var agy = program{
+	command: "agy", get: "https://antigravity.google",
+	runs: isGemini, start: startAgy, room: tooSeen,
+	grid: true, listens: true, usage: []string{"usage"},
+}
+
+// tooSeen is tooLong for Gemini. Old pictures slow it down far more: 30 of them take it
+// from 3 seconds a turn to 5.
+const tooSeen = 25_000
 
 // isGemini reports whether a model is a Gemini model, which Google's agy CLI runs. Its name
 // ends in how much it is to think, as in gemini-4-neon-low.
@@ -45,12 +58,14 @@ func startAgy(dir, model, _ /* part of the name */, prompt string, act *actor) (
 	return startACP(cmd, dir, model, "", act, dialect{
 		name:   "agy",
 		unseen: true,
-		tune: func(s acpSession) *acpCall {
+		tune: func(c *acp.Conn, s acp.Session) (err error) {
 			if s.Models != nil {
-				return &acpCall{"session/set_model", map[string]any{"sessionId": s.SessionID, "modelId": model}, true}
+				_, err = c.Do("session/set_model", map[string]any{"sessionId": s.ID, "modelId": model})
+			} else if slices.ContainsFunc(s.Options, func(o acp.Option) bool { return o.ID == "model" }) {
+				err = c.Set(s.ID, "model", model)
 			}
-			if slices.ContainsFunc(s.ConfigOptions, func(o acpOption) bool { return o.ID == "model" }) {
-				return s.option("model", model, true)
+			if err != nil {
+				return fmt.Errorf("model %q: %w", model, err)
 			}
 			return nil
 		},

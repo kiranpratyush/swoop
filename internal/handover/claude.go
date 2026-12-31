@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+
+	"swoop/internal/acp"
 )
 
 func claudeArgs(o order) []string {
@@ -40,14 +42,14 @@ type claudeMessage struct {
 
 // talkClaude speaks the protocol of Claude Code's SDK. It asks for permission, and puts its
 // questions, with a control_request, and waits until that is answered.
-func talkClaude(w *wire, h host, o order) (string, error) {
-	err := w.send(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": o.task + "\n\n" + claudeAsks}})
+func talkClaude(l *acp.Lines, h host, o order) (string, error) {
+	err := l.Send(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": o.task + "\n\n" + claudeAsks}})
 	if err != nil {
 		return "", err
 	}
 	for {
 		var m claudeMessage
-		if err := w.next(&m); err != nil {
+		if err := l.Next(&m); err != nil {
 			return "", err
 		}
 		if m.Session != "" {
@@ -59,7 +61,7 @@ func talkClaude(w *wire, h host, o order) (string, error) {
 			if m.Request.Subtype == "can_use_tool" {
 				answer = map[string]any{"subtype": "success", "request_id": m.RequestID, "response": decide(h, o, m.Request.Tool, m.Request.Input)}
 			}
-			if err := w.send(map[string]any{"type": "control_response", "response": answer}); err != nil {
+			if err := l.Send(map[string]any{"type": "control_response", "response": answer}); err != nil {
 				return "", err
 			}
 		case "result":

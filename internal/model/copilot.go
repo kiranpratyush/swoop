@@ -6,7 +6,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"swoop/internal/acp"
 )
+
+var copilot = program{
+	command: "copilot", get: "npm install -g @github/copilot, then copilot login",
+	runs: isCopilot, start: startCopilot, room: tooLong,
+}
 
 // isCopilot reports whether a model is one that GitHub's Copilot CLI is to run, written as
 // copilot, for its own choice, or copilot/model.
@@ -30,9 +37,9 @@ func startCopilot(dir, model, effort, prompt string, act *actor) (process, error
 	return startACP(cmd, dir, model, prompt, act, dialect{
 		name:    "copilot",
 		notices: true,
-		tune: func(s acpSession) *acpCall {
-			if id, least := leastEffort(s.ConfigOptions, act != nil); effort == "" && id != "" {
-				return s.option(id, least, false) // if it will not, it is only slower
+		tune: func(c *acp.Conn, s acp.Session) error {
+			if id, least := leastEffort(s.Options, act != nil); effort == "" && id != "" {
+				c.Set(s.ID, id, least) // if it will not, it is only slower
 			}
 			return nil
 		},
@@ -44,7 +51,7 @@ func startCopilot(dir, model, effort, prompt string, act *actor) (process, error
 // left to itself Copilot takes medium, which costs a second or more at every turn. A model
 // that plans should think a little. Which levels there are differs by model, and some have
 // none to choose from.
-func leastEffort(all []acpOption, acts bool) (id, value string) {
+func leastEffort(all []acp.Option, acts bool) (id, value string) {
 	levels := []string{"low"}
 	if acts {
 		levels = []string{"none", "minimal", "low"}

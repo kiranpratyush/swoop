@@ -5,7 +5,6 @@
 package handover
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -19,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"swoop/internal/acp"
 	"swoop/internal/command"
 	"swoop/internal/plugin"
 	"swoop/internal/proc"
@@ -397,13 +397,13 @@ func (p *Plugin) run(ctx context.Context, j *Job) (string, error) {
 		proc.Kill(c)
 		<-ended
 	}()
-	w := &wire{in: in, out: bufio.NewReaderSize(out, 1<<20)}
+	l := acp.NewLines(in, out)
 	quit := context.AfterFunc(ctx, func() {
 		p.mu.Lock()
 		session := j.Session
 		p.mu.Unlock()
 		if j.agent.halt != nil && session != "" {
-			go w.send(j.agent.halt(session)) // it may not be listening
+			go l.Send(j.agent.halt(session)) // it may not be listening
 			select {
 			case <-ended:
 			case <-time.After(500 * time.Millisecond):
@@ -413,7 +413,7 @@ func (p *Plugin) run(ctx context.Context, j *Job) (string, error) {
 		out.Close()
 	})
 	defer quit()
-	reply, err := j.agent.talk(w, &desk{p, j, alive}, o)
+	reply, err := j.agent.talk(l, &desk{p, j, alive}, o)
 	if ctx.Err() != nil {
 		return "", context.Cause(ctx)
 	}

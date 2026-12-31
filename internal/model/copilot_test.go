@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"swoop/internal/acp"
 	"swoop/internal/sim"
 )
 
@@ -116,7 +117,7 @@ func TestFinish(t *testing.T) {
 }
 
 func TestLeastEffort(t *testing.T) {
-	var all []acpOption
+	var all []acp.Option
 	json.Unmarshal([]byte(`[{"id":"mode","category":"mode","options":[{"value":"low"}]},{"id":"e","category":"thought_level","options":[{"value":"none"},{"value":"low"},{"value":"medium"}]}]`), &all)
 	if _, v := leastEffort(all, true); v != "none" {
 		t.Error("acting:", v)
