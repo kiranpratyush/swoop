@@ -51,8 +51,6 @@ type Platform interface {
 	Programs() []Program
 	Launch(id string) error
 	OpenURL(url string) error
-	// Show opens a file in the program the user has for it.
-	Show(file string) error
 	// Browser is the name of the program that OpenURL uses, as the system has it; empty if
 	// unknown.
 	Browser() string

@@ -108,20 +108,6 @@ func (h host) Shown() {
 	}
 }
 
-func (h host) Show(ctx context.Context, file string) error {
-	d := h.d
-	if d.apart() { // it may come up in front of what the user is doing
-		if err := d.take(ctx, false); err != nil {
-			return err
-		}
-		defer d.acted()
-		defer d.awaitOpened(ctx)
-	}
-	d.opening = d.windows()
-	d.expect()
-	return d.sys.Show(file)
-}
-
 // add takes in a plugin's tools. Two of the same name would leave the model with one that
 // it did not mean.
 func (d *Desktop) add(p plugin.Plugin) error {

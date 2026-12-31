@@ -106,25 +106,11 @@ Things to say:
 - **It waits for as long as things take.** After a click on a link swoop sees in the browser's bar whether a page is loading, and looks once it is there. A model that tries the same thing in vain is told to go another way.
 - **Speech stays on your machine.** A streaming model shows words as you speak, and a second one hears each sentence again, primed with names from the open file or page. If you want, Gemini [listens for itself](#gemini-for-everything-and-by-ear) instead.
 
-## Slides, diagrams and drawings
+## Drawings, slides and diagrams
 
-New since v0.2.0, so not in a release yet.
+**Drawing by hand** works in any program with a canvas, such as Paint, a whiteboard or a drawing game. From a picture, swoop takes the part that matters, draws the contours first, and then looks closer at what makes it what it is, such as the eyes and mouth of a face or the dial of a watch; it can also paint the picture first, in a few colours taken from it; from memory, it draws the shapes that the model describes, and those in front hide what is behind them. To draw something real, swoop finds a photo with an ordinary image search in your browser and takes it from the page.
 
-- **Made in one step.** The model writes a short text; swoop does the design: layout, colours, fonts, icons, charts, diagrams, pictures and animations. A login diagram took Haiku 5 to 6 seconds from request to file, a six-slide deck with pictures 10 to 17, and longer when a picture site is slow. The model sees the result and corrects single slides.
-- **Seven designs**: clean, editorial, bold, technical, playful, minimal and glow, each in any colour, light or dark. 2,200 icons are built in, and the one point, bar or box that matters most can be made to stand out.
-- **The text decides the layout**: cards, steps, timelines, comparisons, tables, one huge number, quotes. Diagrams can be flowcharts, sequences, states, mind maps, quadrants, cycles, funnels, pyramids, layers and Venn diagrams.
-- **Ordinary files.** Presentations are `.pptx`, with real text, shapes and speaker notes that you can edit in PowerPoint, LibreOffice or Google Slides. Pictures are `.png`, `.jpg` or `.svg`. They go to your Documents folder. No office program is needed to make them, and swoop never overwrites a file you have changed.
-- **Pictures** on slides come from Wikimedia Commons, Openverse and Wikipedia, with author and licence in the notes, or from a file. To draw something real by hand, swoop finds a photo with an ordinary image search in your browser and takes it from the page.
-- **Your company's template.** "Put the quarterly review into our company template": swoop finds both files by name in Documents, Downloads or on the desktop, and fills the template's own layouts in one step. The original stays as it is. In a test with Haiku this took 6 seconds.
-- **Drawn by hand** in any program with a canvas, such as Paint, a whiteboard or a drawing game. From a picture, swoop takes the part that matters, draws the contours first, and then looks closer at what makes it what it is, such as the eyes and mouth of a face or the dial of a watch; it can also paint the picture first, in a few colours taken from it; from memory, it draws the shapes that the model describes, and those in front hide what is behind them.
-
-The same tools work without the rest of swoop, for any program or agent:
-
-```sh
-swoop make plan.pptx -look "editorial #8c2f39" < plan.md   # no model needed; "swoop make" alone explains the text
-swoop make plan.pptx -template company.potx < plan.md      # in the design of a template
-claude mcp add studio -- swoop mcp                         # make for any agent that speaks MCP
-```
+**Presentations, diagrams, charts and posters** are made by [Studio](https://github.com/kiranpratyush/studio), a program of its own that also works with other agents. Install it, and copy the entry for your system from its `docs/swoop` into `mcp.json`, beside swoop's settings file.
 
 ## Coding by voice
 
@@ -235,7 +221,7 @@ Each knows only the one below it through an interface, so the loop can be put on
 | Agent loop | `internal/loop` | how models, tools and the user take turns; no model, app or system |
 | Models | `internal/model` | Claude CLI, Copilot CLI, API, agy |
 | Desktop | `internal/tool`, `internal/desktop` | mouse, keyboard, windows, and sharing them with the user |
-| Plugins | `internal/plugin`, `internal/plugins`; `internal/studio`, `draw`, `apps/{browser,code}`, `command`, `servers` | everything else an agent can do; `without = draw, studio` in the settings leaves some out |
+| Plugins | `internal/plugin`, `internal/plugins`; `internal/draw`, `sketch`, `apps/{browser,code}`, `command`, `servers` | everything else an agent can do; `without = draw, handover` in the settings leaves some out |
 | Platform | `internal/platform`, and under it `linux` and `windows` | screens, input, windows, panel, sound |
 | Hearing | `internal/voice`, `speech`, `grammar` | speech, and commands that need no model |
 | Panel | `internal/ui` | what the panel and pointer look like, on any system |

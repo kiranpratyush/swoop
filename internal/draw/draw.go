@@ -11,27 +11,27 @@ import (
 	"time"
 
 	"swoop/internal/plugin"
-	"swoop/internal/studio"
+	"swoop/internal/sketch"
 	"swoop/internal/tool"
 )
 
 // Draw is the plugin that draws by hand.
 type Draw struct {
 	plugin.Host
-	pictures *studio.Finder
+	pictures *sketch.Album
 	// OnPage gives the pictures of the web page in front, the largest first. It may be nil.
-	OnPage func(ctx context.Context) ([]studio.Shot, error)
+	OnPage func(ctx context.Context) ([]sketch.Shot, error)
 
 	bare     bool // boxes for colours take the code without its #
 	toldWide bool // and that the pen is too wide for lines
 	thinOK   bool // the pen was already checked to be thin for lines
 	saved    palette
 	traceKey string
-	traced   [][]studio.Pt
+	traced   [][]sketch.Pt
 }
 
 // New draws from pictures that f keeps.
-func New(f *studio.Finder) *Draw { return &Draw{pictures: f} }
+func New(f *sketch.Album) *Draw { return &Draw{pictures: f} }
 
 func (*Draw) Name() string { return "draw" }
 
@@ -42,7 +42,7 @@ func (d *Draw) Start() {
 
 func (d *Draw) Tools(h plugin.Host) []tool.Tool {
 	d.Host = h
-	type sketch struct {
+	type order struct {
 		Region, Part, Crop []int
 		SVG, Picture       string
 		Paint, Background  bool
@@ -57,7 +57,7 @@ func (d *Draw) Tools(h plugin.Host) []tool.Tool {
   In colour: 1. Call draw with paint, picture, region and crop. It draws nothing and lists the few colours the picture needs. 2. Choose a round brush in the program, about a fortieth of region wide, full opacity, no fill. 3. Find where the program takes the code of a colour: often a text box marked hex or #, in a dialog behind a button such as edit colours, or beside the colours; or else three boxes for red, green and blue. Open it once to see where things are, and close it again. 4. Call draw again with the same and hex: the place of that text box, or the three places of red, green and blue in one list, [x, y, x, y, x, y]. If a button has to be clicked first to open it, give it as dialog, and if one has to be clicked to confirm, as ok. It then sets each colour and paints all coats by itself, looks whether the colour and the width are right, and says what is wrong if something is. Never type the codes yourself. Only if there is no such box, give swatches instead: the places of all the colour buttons, [x, y, x, y, ...]. If it says that it is not done, call it again with from. 5. Only then the lines: a dark colour and the thinnest pen, and draw with picture, and then with part, as above. Paint covers lines, so to colour what has only lines, paint over it and draw the lines again. This is far better than your own coloured shapes, or a fill tool, which runs out through gaps in the lines. background: paint that too, which takes longer.
   svg: from memory, for what is simple, imagined or no picture was found of: path, line, polyline, polygon, rect, circle and ellipse, with a viewBox, fitted into region. Think of what makes the thing recognisable and of its true proportions, draw contours as few long smooth paths with curves rather than out of circles and boxes, then many small details. Shapes go from back to front, and one with a fill hides what is behind it. So put the far parts first, such as body, then head, then face, and give each closed shape fill="white"; any other fill is also hatched, which is for small dark parts. To correct it, add lines with the same region and viewBox, or choose the program's eraser and draw a filled shape over what is wrong.
   Choose the pen or brush first, thin for a picture, and a colour in the program before each draw: one call for each colour, with the same region and viewBox. Texts are typed, not drawn. If a drawing has to be done again, undo or clear it in the same window; the program need not be started again for that.`,
-		func(ctx context.Context, a sketch) (tool.Result, error) {
+		func(ctx context.Context, a order) (tool.Result, error) {
 			if a.Picture == "page" {
 				return d.take(ctx)
 			}
@@ -71,7 +71,7 @@ func (d *Draw) Tools(h plugin.Host) []tool.Tool {
 				}
 			}
 			w, h := float64(a.Region[2]-a.Region[0]-1), float64(a.Region[3]-a.Region[1]-1)
-			var lines [][]studio.Pt
+			var lines [][]sketch.Pt
 			from := ""
 			var like []byte
 			if a.Picture != "" {
@@ -102,18 +102,18 @@ func (d *Draw) Tools(h plugin.Host) []tool.Tool {
 					return d.paint(ctx, p, a.Region, pal, a.From, a.Background)
 				}
 				key := fmt.Sprintf("%s:%v:%v", a.Picture, a.Region, a.Crop)
-				like = studio.Small(p.All())
+				like = sketch.Small(p.All())
 				from = " They are from the picture " + strconv.Quote(p.Title) + ", which is shown here."
 				if len(a.Part) > 0 {
 					if len(a.Part)%4 != 0 || len(a.Part) > 24 {
 						return tool.Result{}, errors.New("part needs [x0, y0, x1, y1], or up to six of them in one list")
 					}
-					var parts []studio.Box
+					var parts []sketch.Box
 					for q := a.Part; len(q) > 0; q = q[4:] {
 						if q[2]-q[0] < 8 || q[3]-q[1] < 8 {
 							return tool.Result{}, fmt.Errorf("part %v is empty or too small", q[:4])
 						}
-						parts = append(parts, studio.Box{X: float64(q[0] - a.Region[0]), Y: float64(q[1] - a.Region[1]), W: float64(q[2] - q[0]), H: float64(q[3] - q[1])})
+						parts = append(parts, sketch.Box{X: float64(q[0] - a.Region[0]), Y: float64(q[1] - a.Region[1]), W: float64(q[2] - q[0]), H: float64(q[3] - q[1])})
 					}
 					done := d.traced
 					if d.traceKey != key {
@@ -125,7 +125,7 @@ func (d *Draw) Tools(h plugin.Host) []tool.Tool {
 						return tool.Result{}, errors.New("there is nothing more to draw in this part: region and crop have to be those of the whole drawing, and part lie on the picture in it")
 					}
 					d.traced = append(d.traced, more...)
-					lines, like = more, studio.Small(seen)
+					lines, like = more, sketch.Small(seen)
 				} else {
 					lines = p.Trace(w, h, tracing)
 					d.traceKey, d.traced = key, slices.Clone(lines)
@@ -133,7 +133,7 @@ func (d *Draw) Tools(h plugin.Host) []tool.Tool {
 				}
 			} else {
 				var err error
-				if lines, err = studio.Strokes(a.SVG, w, h); err != nil {
+				if lines, err = sketch.Strokes(a.SVG, w, h); err != nil {
 					return tool.Result{}, err
 				}
 			}
@@ -146,10 +146,10 @@ func (d *Draw) Tools(h plugin.Host) []tool.Tool {
 						d.thinOK = true
 					}
 				}
-				n, err := d.stroke(ctx, lines, a.Region[0], a.Region[1], studio.Near)
+				n, err := d.stroke(ctx, lines, a.Region[0], a.Region[1], sketch.Near)
 				return tool.Result{Text: fmt.Sprintf("Drew %d of %d lines.", n, len(lines)) + from, Image: like}, err
 			}
-			n, err := d.stroke(ctx, lines, a.Region[0], a.Region[1], studio.Near)
+			n, err := d.stroke(ctx, lines, a.Region[0], a.Region[1], sketch.Near)
 			return tool.Result{Text: fmt.Sprintf("Drew %d of %d lines.", n, len(lines)) + from, Image: like}, err
 		}, tool.Ints("region?", "[x0, y0, x1, y1] in the latest full screenshot"), tool.Str("svg?", "what to draw"), tool.Str("picture?", "file or id of a photo, or page to take the one on the web page in front; instead of svg"), tool.Ints("crop?", "[left, top, right, bottom] in percent of the picture: draw only this part of it"), tool.Bool("paint?", "in colour: list the colours that are needed, or paint with swatches"), tool.Ints("swatches?", "[x, y, x, y, ...] the colour buttons of the program on the screenshot"), tool.Ints("hex?", "[x, y] the text box that takes the code of a colour, or [x, y, x, y, x, y] those for red, green and blue"), tool.Ints("dialog?", "[x, y] what opens the dialog with that box, if it is not always there"), tool.Ints("ok?", "[x, y] what confirms that dialog, if Return does not"), tool.Int("from?", "the coat to go on with"), tool.Bool("background?", "paint the background too"), tool.Ints("part?", "[x0, y0, x1, y1] on the screenshot, or several of these in one list: add detail only there")), tool.Traits{Changes: true, Hands: true})}
 }
@@ -165,7 +165,7 @@ func (d *Draw) take(ctx context.Context) (tool.Result, error) {
 		return tool.Result{}, fmt.Errorf("%w%s", err, how)
 	}
 	for _, s := range shots {
-		var p *studio.Picture
+		var p *sketch.Picture
 		var err error
 		if len(s.Data) > 0 {
 			p, err = d.pictures.Take(s.Data, s.Title, s.From)
@@ -184,7 +184,7 @@ func (d *Draw) take(ctx context.Context) (tool.Result, error) {
 		if min(w, h) < least {
 			say += " It is too small for details: click a picture on the page so that it is shown large, wait for it, and take that one."
 		}
-		return tool.Result{Text: say, Image: studio.Small(p.All())}, nil
+		return tool.Result{Text: say, Image: sketch.Small(p.All())}, nil
 	}
 	return tool.Result{}, errors.New("this page shows no picture that could be taken" + how)
 }
@@ -201,9 +201,9 @@ const (
 var Pause = time.Sleep
 
 // stroke draws lines and says how many were finished. It stops when the user takes the mouse.
-func (d *Draw) stroke(ctx context.Context, lines [][]studio.Pt, x0, y0 int, near float64) (int, error) {
+func (d *Draw) stroke(ctx context.Context, lines [][]sketch.Pt, x0, y0 int, near float64) (int, error) {
 	pen := d.Pen()
-	to := func(p studio.Pt) error { return pen.To(float64(x0)+p.X, float64(y0)+p.Y) }
+	to := func(p sketch.Pt) error { return pen.To(float64(x0)+p.X, float64(y0)+p.Y) }
 	defer pen.Down(false)
 	looked := time.Now()
 	shown := looked
@@ -221,26 +221,26 @@ func (d *Draw) stroke(ctx context.Context, lines [][]studio.Pt, x0, y0 int, near
 			pen.Shown()
 			shown = time.Now()
 		}
-		Pause(studio.Frame / 2)
+		Pause(sketch.Frame / 2)
 		if err := pen.Down(true); err != nil {
 			return i, err
 		}
-		Pause(studio.Frame)
+		Pause(sketch.Frame)
 		at := l[0]
 		if len(l) == 1 { // a dot
-			l = append(l, studio.Pt{X: at.X + 1, Y: at.Y})
+			l = append(l, sketch.Pt{X: at.X + 1, Y: at.Y})
 		}
-		for _, p := range studio.Firm(l, near)[1:] {
-			n := 1 + int(max(p.X-at.X, at.X-p.X, p.Y-at.Y, at.Y-p.Y)/studio.Stride)
+		for _, p := range sketch.Firm(l, near)[1:] {
+			n := 1 + int(max(p.X-at.X, at.X-p.X, p.Y-at.Y, at.Y-p.Y)/sketch.Stride)
 			for k := 1; k <= n; k++ {
 				t := float64(k) / float64(n)
-				if err := to(studio.Pt{X: at.X + (p.X-at.X)*t, Y: at.Y + (p.Y-at.Y)*t}); err != nil {
+				if err := to(sketch.Pt{X: at.X + (p.X-at.X)*t, Y: at.Y + (p.Y-at.Y)*t}); err != nil {
 					return i, err
 				}
 				if k == n {
-					Pause(studio.Pace)
+					Pause(sketch.Pace)
 				} else {
-					Pause(studio.Pace / 4)
+					Pause(sketch.Pace / 4)
 				}
 			}
 			at = p

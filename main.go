@@ -26,7 +26,6 @@ import (
 	"swoop/internal/apps/browser"
 	"swoop/internal/apps/code"
 	"swoop/internal/desktop"
-	"swoop/internal/dirs"
 	"swoop/internal/grammar"
 	"swoop/internal/handover"
 	"swoop/internal/keys"
@@ -60,9 +59,6 @@ const usage = `swoop: a low-latency computer-use agent
   swoop usage              what your requests cost, and how much of your plan is used
   swoop voice              list the recordings made with -record, and where they are
   swoop config             show the settings file, creating it if needed
-  swoop make FILE          turn Markdown on standard input into slides, a diagram, a
-                           chart or a poster; without FILE, how to write it
-  swoop mcp                offer make to any other agent, over MCP
   swoop bench              measure capture, encode and input on this machine
   swoop shot FILE.jpg      save exactly what the model would see
 
@@ -98,7 +94,7 @@ func run() error {
 	room := flag.Int64("context", 0, "tokens after which the conversation starts afresh with a summary (0: the default)")
 	pause := flag.Duration("pause", 400*time.Millisecond, "silence that ends a command")
 	patience := flag.Duration("patience", 800*time.Millisecond, "silence that ends any other sentence; more if you are cut off while thinking, less for quicker answers")
-	without := flag.String("without", "", "plugins to leave out, such as draw,studio; have studio, draw, code, browser, commands, handover and the servers in mcp.json")
+	without := flag.String("without", "", "plugins to leave out, such as draw,handover; have draw, code, browser, commands, handover and the servers in mcp.json")
 	shortcuts := map[string]*string{
 		proc.Type: flag.String("key-type", "ctrl+alt+enter", "shortcut that opens the line to type in, from anywhere; off for none"),
 		proc.Mute: flag.String("key-mute", "ctrl+alt+m", "shortcut that turns the microphone off and on; off for none"),
@@ -152,10 +148,6 @@ func run() error {
 		return err
 	case "config":
 		return showConfig(os.Stdout, configPath())
-	case "make":
-		return makeFile(flag.Args()[1:], os.Stdin, os.Stdout)
-	case "mcp":
-		return tool.Serve(context.Background(), os.Stdin, os.Stdout, "swoop", workshop(dirs.Documents()).Tools())
 	case "bench":
 		return bench(dcfg)
 	case "shot":

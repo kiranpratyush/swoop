@@ -1,4 +1,4 @@
-package studio
+package sketch
 
 import (
 	"encoding/xml"

@@ -167,7 +167,7 @@ Each box is a folder, or a few, under [`internal/`](../internal):
 | **Approval gate** | [`gate`](../internal/gate) | Pauses sensitive actions until you click Allow or type `yes` |
 | **Drawing** | [`draw`](../internal/draw) | A plugin that draws and paints with the mouse |
 | **Apps** | [`apps/browser`](../internal/apps/browser), [`apps/code`](../internal/apps/code) | Work with web pages and VS Code directly, without looking at pixels |
-| **Studio** | [`studio`](../internal/studio) | Makes slides, diagrams and charts, finds pictures |
+| **Sketch** | [`sketch`](../internal/sketch) | Works out the lines and colours to draw a picture with |
 | **Screen** | [`screen`](../internal/screen) | Compares pictures of the screen and makes them small |
 | **Platform** | [`platform`](../internal/platform), and in it `linux` and `windows` | The only code that knows which operating system this is |
 | **Panel** | [`ui`](../internal/ui) | Draws what you see of swoop |
@@ -189,7 +189,6 @@ Beside [`main.go`](../main.go), ten small files in the root folder each own one 
 | [`history.go`](../history.go) | Appends every request, reply, cost and turn timing to `history.jsonl`, and feeds the last 30 to the planner |
 | [`usage.go`](../usage.go) | Prints the cost and latency breakdown for `swoop usage` |
 | [`clips.go`](../clips.go) | Saves speech recordings when `-record` is on, and lists them for `swoop voice` |
-| [`studio.go`](../studio.go) | Wires the standalone `swoop make` and `swoop mcp` commands |
 
 ### The rule that keeps it tidy: interfaces
 
@@ -215,7 +214,7 @@ There are five such sockets, and they are the skeleton of the program:
 | --- | --- | --- |
 | `Hands` and `Mind` | [`loop/loop.go`](../internal/loop/loop.go) | the loop and the models |
 | `Tool` and `Env` | [`tool/tool.go`](../internal/tool/tool.go) | the models and the world they work in |
-| `Plugin` and `Host` | [`plugin/plugin.go`](../internal/plugin/plugin.go) | the desktop and pluggable toolsets (studio, draw, commands, apps) |
+| `Plugin` and `Host` | [`plugin/plugin.go`](../internal/plugin/plugin.go) | the desktop and pluggable toolsets (draw, commands, apps) |
 | `App` | [`apps/apps.go`](../internal/apps/apps.go) | the desktop and programs that can describe themselves |
 | `Platform` | [`platform/platform.go`](../internal/platform/platform.go) | everything and the operating system |
 
@@ -453,9 +452,9 @@ Both `Desktop` and `sim.Office` embed [`tool.Diary`](../internal/tool/diary.go).
 
 ### Plugins and `Host`
 
-Everything beyond basic mouse, keyboard, and window actions is loaded as a **plugin** in [`internal/plugins/plugins.go`](../internal/plugins/plugins.go): `studio`, `draw`, `code`, `browser`, `commands`, `handover`, and one for each [MCP server](#other-programs-over-mcp). Any of them can be disabled with `-without`.
+Everything beyond basic mouse, keyboard, and window actions is loaded as a **plugin** in [`internal/plugins/plugins.go`](../internal/plugins/plugins.go): `draw`, `code`, `browser`, `commands`, `handover`, and one for each [MCP server](#other-programs-over-mcp). Any of them can be disabled with `-without`.
 
-A plugin implements [`plugin.Plugin`](../internal/plugin/plugin.go) (`Name()` and `Tools(Host)`). It never touches the operating system directly—everything goes through `plugin.Host` (`Grab`, `Rest`, `Click`, `Press`, `Type`, `Pen`, `Watch`, `Show`), which guarantees takeover detection and button release. Plugins can also opt into extra capabilities by implementing small optional interfaces: `Reader` (describe focused app in text), `Visual` (also attach a screenshot, e.g., `<canvas>` pages), `Loader` (watch the browser bar for page loads), `Stater` (report unavailability up front), `Keeper` (supply `{{kept}}`), `Teacher` (explain its tools once they matter, instead of in every prompt), and `Starter`/`Finisher` (per-request setup/cleanup).
+A plugin implements [`plugin.Plugin`](../internal/plugin/plugin.go) (`Name()` and `Tools(Host)`). It never touches the operating system directly—everything goes through `plugin.Host` (`Grab`, `Rest`, `Click`, `Press`, `Type`, `Pen`, `Watch`), which guarantees takeover detection and button release. Plugins can also opt into extra capabilities by implementing small optional interfaces: `Reader` (describe focused app in text), `Visual` (also attach a screenshot, e.g., `<canvas>` pages), `Loader` (watch the browser bar for page loads), `Stater` (report unavailability up front), `Keeper` (supply `{{kept}}`), `Teacher` (explain its tools once they matter, instead of in every prompt), and `Starter` (per-request setup).
 
 ### Other programs, over MCP
 
@@ -851,45 +850,9 @@ Both mean: *only include this file when building for Windows*. So a Linux build 
 
 [`internal/ui`](../internal/ui) draws the panel, the coloured pointer and the glow around the screen into ordinary images, pixel by pixel, in Go. The platform only has to put images on the screen. That is why it looks the same on both systems. The code that draws runs by itself, so nothing ever waits for the panel.
 
-### The studio
+### Drawing by hand
 
-"Make a presentation about black holes." A model *could* click that together in PowerPoint. It would take dozens of turns and look poor.
-
-Instead, the model does what it is good at, which is writing. It sends one short text to the tool `make`:
-
-    # Black Holes
-    What they are, how they form, and why they matter
-
-    ---
-    ## How do black holes form?
-    1. **Massive star**: a star many times heavier than the Sun runs out of fuel
-    2. **Collapse**: its core can no longer support its own weight
-    3. **Black hole**: if enough mass is left, a black hole is born
-
-[`internal/studio`](../internal/studio) does what programs are good at:
-
-```mermaid
-flowchart LR
-  A[Text] --> B["Read it<br/>markup.go"]
-  B --> C["Find pictures<br/>pictures.go"]
-  C --> D["Arrange it<br/>pages.go, lists.go, diagram.go, chart.go"]
-  D --> E[(List of shapes)]
-  E --> F[".pptx"]
-  E --> G[".png, .jpg"]
-  E --> H[".svg"]
-```
-
-- **Arrange**: numbered points become steps, a list of figures becomes tiles, dates become a timeline, a photo fills one side. Colours are worked out from a single one, so that they match and text can be read.
-- **Design** ([`style.go`](../internal/studio/style.go)): a design is a small table entry: which fonts, what stands behind text, where the title goes, what the cover is made of. The layouts ask the design for these, so one more design is mostly one more entry.
-- **Marks in the text**: `:rocket:` sets an icon and `! ` marks the one thing that matters most. The model decides *what* matters, the tool decides *how* that looks.
-- **List of shapes** ([`scene.go`](../internal/studio/scene.go)): boxes, lines, texts and pictures with their places. It is the middle of everything. Each kind of file has its own small writer, and all of them read the same list. This idea, *one description in the middle, several outputs*, is useful in many programs.
-- **`.pptx`** is nothing mysterious: it is a ZIP file full of XML text files. Rename one to `.zip` and look inside.
-
-**Whose design?** PowerPoint keeps a design on three levels: the *theme* has colours and fonts, the *master* what all slides share, and a *layout* the places for title and text. A slide should hold only what it says, because whatever it says itself wins over the levels above. swoop writes its decks that way ([`scheme.go`](../internal/studio/scheme.go) turns each colour into a reference to the theme), so you can apply another template later. And `make` can be given a `template`: [`template.go`](../internal/studio/template.go) picks the fitting layout for each slide and fills its places. [This postmortem](COMPANY-TEMPLATES.md) tells how we learned that.
-
-The studio knows nothing of models or desktops, so it also works alone: `swoop make` for people and scripts, and `swoop mcp` ([`serve.go`](../internal/tool/serve.go)) for other agents. MCP is a common way for agents to use tools of other programs: lines of JSON, in and out.
-
-**Drawing by hand** is the tool `draw`. The model describes lines as SVG, a text format for drawings, or picks a picture, and [`trace.go`](../internal/studio/trace.go) finds the lines: it looks for places where brightness or colour changes suddenly, first in a blurred copy, which gives whole contours, then in the sharp one, for the details. Long, clear lines near the middle come first, until the time is used up. What is small on the canvas cannot have detail, so the model may name a part of the picture to draw (`crop`), which then fills the canvas. After that it names the places to look closer at (`part`): a face and each eye in it, or the dial of a watch. Each is looked at larger and gets a share of the time of its own, or the long outlines would use it all up. There swoop fills what is dark *between* light, such as pupils, but not the dark background; it follows narrow dark lines along their middle, such as lids and lips; and it shades in grey what is half dark. All sizes go by that of the place, and nothing in it knows what a face is. In colour, [`shades.go`](../internal/studio/shades.go) first sorts the picture into a few flat colours, as on a poster, and tells the background from what is in front. Each colour is painted with a broad pen going to and fro, from back to front like coats of paint, so that no paper shows between them, and the lines go on top. The model only says where the program takes a colour: the text box for its code, or the buttons. The rest is not left to it, as it got that wrong in practice: [`brush.go`](../internal/draw/brush.go) sets each colour, makes one stroke, and compares the screen before and after. That shows how wide the brush really is and whether the colour was taken. If not, it stops and says what is wrong, rather than to paint a picture in stripes or in the wrong colours. The mouse then moves along the lines with the button pressed. As it is just mouse movement, it works in Paint, on a whiteboard, or in a drawing game.
+This is the tool `draw`. The model describes lines as SVG, a text format for drawings, or picks a picture, and [`trace.go`](../internal/sketch/trace.go) finds the lines: it looks for places where brightness or colour changes suddenly, first in a blurred copy, which gives whole contours, then in the sharp one, for the details. Long, clear lines near the middle come first, until the time is used up. What is small on the canvas cannot have detail, so the model may name a part of the picture to draw (`crop`), which then fills the canvas. After that it names the places to look closer at (`part`): a face and each eye in it, or the dial of a watch. Each is looked at larger and gets a share of the time of its own, or the long outlines would use it all up. There swoop fills what is dark *between* light, such as pupils, but not the dark background; it follows narrow dark lines along their middle, such as lids and lips; and it shades in grey what is half dark. All sizes go by that of the place, and nothing in it knows what a face is. In colour, [`shades.go`](../internal/sketch/shades.go) first sorts the picture into a few flat colours, as on a poster, and tells the background from what is in front. Each colour is painted with a broad pen going to and fro, from back to front like coats of paint, so that no paper shows between them, and the lines go on top. The model only says where the program takes a colour: the text box for its code, or the buttons. The rest is not left to it, as it got that wrong in practice: [`brush.go`](../internal/draw/brush.go) sets each colour, makes one stroke, and compares the screen before and after. That shows how wide the brush really is and whether the colour was taken. If not, it stops and says what is wrong, rather than to paint a picture in stripes or in the wrong colours. The mouse then moves along the lines with the button pressed. As it is just mouse movement, it works in Paint, on a whiteboard, or in a drawing game.
 
 ## 14. Being fast, cheap and safe
 
@@ -1007,7 +970,7 @@ w.swoop("fill the form")
 
 **Run the tests**
 
-    go test ./docs/mini ./internal/studio ./internal/loop   # seconds
+    go test ./docs/mini ./internal/sketch ./internal/loop   # seconds
     go test ./...                                           # everything; takes a few minutes
 
 Tests whose tools are not installed are skipped. `SWOOP_LIVE=1` adds tests with real models, which use a little of your plan.
@@ -1174,7 +1137,7 @@ The big folders, file by file. Start reading at the first one in each.
 | [`apps/browser`](../internal/apps/browser) | [`browser.go`](../internal/apps/browser/browser.go): the actions | `cdp.go` the connection, `page.js` the script in the page, `keep.go` collecting entries, `pictures.go` |
 | [`apps/code`](../internal/apps/code) | [`code.go`](../internal/apps/code/code.go): swoop's side | [`vscode/extension.js`](../vscode/extension.js) the editor's side, `dictate.js` spoken code, `brainink.js` the way to Brain Ink |
 | [`draw`](../internal/draw) | [`draw.go`](../internal/draw/draw.go): the tool and the lines | `brush.go` colours |
-| [`studio`](../internal/studio) | [`tools.go`](../internal/studio/tools.go): the tool `make` | `make.go` from text to file, `markup.go` reading, `pages.go` and `lists.go` arranging, `pptx.go`, `paint.go` and `svg.go` writing, `trace.go`, `shades.go` and `strokes.go` for drawing |
+| [`sketch`](../internal/sketch) | [`trace.go`](../internal/sketch/trace.go): from a picture to lines | `strokes.go` from SVG to lines, `shades.go` flat colours for painting, `pictures.go` opening and keeping pictures |
 | [`platform/linux`](../internal/platform/linux) | [`linux.go`](../internal/platform/linux/linux.go) | One file for each job: `capture.go`, `input.go`, `panel.go`, …; `hypr` and `wl` talk to Hyprland and Wayland |
 | [`platform/windows`](../internal/platform/windows) | [`windows.go`](../internal/platform/windows/windows.go) | The same jobs; `api.go` has the calls into the system |
 
@@ -1263,7 +1226,7 @@ While you work, one test is enough: `go test ./internal/loop -run TestHeld -v`.
 - **The speech tests** play a computer voice to the real recognisers, and these mishear it now and then. `TestHints`, `TestSpeechRoundTrip`, `TestNoisyMicrophone` and `TestSpokenDictation` can fail although nothing is wrong. If one does, run it alone, on `main` as well. GitHub has no speech models, so there most of them are skipped.
 - **Windows code, on Linux**: this at least finds what does not compile. The program as a whole cannot be built this way, as the speech library needs a Windows compiler:
 
-      GOOS=windows go vet ./internal/platform/... ./internal/desktop ./internal/loop ./internal/model ./internal/studio
+      GOOS=windows go vet ./internal/platform/... ./internal/desktop ./internal/loop ./internal/model ./internal/sketch
 
 **Which kind of test for what you changed?**
 
