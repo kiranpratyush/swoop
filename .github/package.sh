@@ -13,6 +13,7 @@ else
   cp "$(module github.com/k2-fsa/sherpa-onnx-go-linux)"/lib/x86_64-unknown-linux-gnu/*.so "$out/"
   chmod u+w "$out"/*.so
   patchelf --set-rpath '$ORIGIN' "$out/swoop" "$out"/*.so
+  cp desktop/swoop* "$out/" # the icon, and what it starts
 fi
 cp LICENSE THIRD_PARTY.md "$out/licences/"
 cp .github/licences/GPL-3.0.txt "$out/licences/espeak-ng-GPL-3.0.txt"

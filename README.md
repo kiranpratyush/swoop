@@ -34,7 +34,15 @@ Both fetch the [latest release](https://github.com/kiranpratyush/swoop/releases/
 
     swoop
 
+or, on Linux, click swoop among your apps. It then runs without a terminal: the panel appears, and a second click opens the line to type in. What it logs is in `~/.local/state/swoop/app.log`.
+
 Run the same line again to update, and `swoop setup` to go through setup again.
+
+To install from source on Linux, which also gives you what is newer than the last release:
+
+    git clone https://github.com/kiranpratyush/swoop && swoop/install.sh
+
+It installs what is missing from the system (with `sudo`, on Arch and Debian), builds swoop, and adds the icon. After `git pull`, run it again to update. `swoop/install.sh --remove` takes swoop away, but leaves your settings and the speech models.
 
 ### Keys
 
