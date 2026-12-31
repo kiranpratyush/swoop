@@ -162,6 +162,7 @@ Each box is a folder, or a few, under [`internal/`](../internal):
 | **Tools** | [`tool`](../internal/tool), [`desktop`](../internal/desktop) | What a model can do, what it sees, and sharing screens with you |
 | **Plugins** | [`plugin`](../internal/plugin), [`plugins`](../internal/plugins) | How tools are added, and the list of those that swoop comes with |
 | **Commands** | [`command`](../internal/command) | Runs shell commands directly, without a terminal, and caps their output |
+| **Handover** | [`handover`](../internal/handover) | Gives work to Claude Code, `agy`, OpenCode or VS Code's chat in the background, and takes back the result. A new agent is one entry in [`agents.go`](../internal/handover/agents.go) |
 | **Approval gate** | [`gate`](../internal/gate) | Pauses sensitive actions until you click Allow or type `yes` |
 | **Drawing** | [`draw`](../internal/draw) | A plugin that draws and paints with the mouse |
 | **Apps** | [`apps/browser`](../internal/apps/browser), [`apps/code`](../internal/apps/code) | Work with web pages and VS Code directly, without looking at pixels |
@@ -451,7 +452,7 @@ Both `Desktop` and `sim.Office` embed [`tool.Diary`](../internal/tool/diary.go).
 
 ### Plugins and `Host`
 
-Everything beyond basic mouse, keyboard, and window actions is loaded as a **plugin** in [`internal/plugins/plugins.go`](../internal/plugins/plugins.go): `studio`, `draw`, `code`, `browser`, `commands`, and one for each [MCP server](#other-programs-over-mcp). Any of them can be disabled with `-without`.
+Everything beyond basic mouse, keyboard, and window actions is loaded as a **plugin** in [`internal/plugins/plugins.go`](../internal/plugins/plugins.go): `studio`, `draw`, `code`, `browser`, `commands`, `handover`, and one for each [MCP server](#other-programs-over-mcp). Any of them can be disabled with `-without`.
 
 A plugin implements [`plugin.Plugin`](../internal/plugin/plugin.go) (`Name()` and `Tools(Host)`). It never touches the operating system directly—everything goes through `plugin.Host` (`Grab`, `Rest`, `Click`, `Press`, `Type`, `Pen`, `Watch`, `Show`), which guarantees takeover detection and button release. Plugins can also opt into extra capabilities by implementing small optional interfaces: `Reader` (describe focused app in text), `Visual` (also attach a screenshot, e.g., `<canvas>` pages), `Loader` (watch the browser bar for page loads), `Stater` (report unavailability up front), `Keeper` (supply `{{kept}}`), `Teacher` (explain its tools once they matter, instead of in every prompt), and `Starter`/`Finisher` (per-request setup/cleanup).
 

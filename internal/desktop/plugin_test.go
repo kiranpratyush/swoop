@@ -33,7 +33,7 @@ func withPlugins(t *testing.T, off string) *Desktop {
 // What a tool says of itself decides whether swoop takes the mouse from the user for it, so
 // a trait that goes missing would be noticed only at work.
 func TestTraits(t *testing.T) {
-	d := withPlugins(t, "")
+	d := withPlugins(t, "handover") // which is only there with an agent installed
 	having := func(is func(tool.Traits) bool) string {
 		var out []string
 		for _, x := range d.Tools() {

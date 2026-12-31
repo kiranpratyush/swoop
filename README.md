@@ -84,6 +84,7 @@ Things to say:
 - "Fill in this form with the details from the other window."
 - "Go through all pages of this list and save name, price and link to a file."
 - "Tell me when the build is done."
+- "Have Claude fix the failing test in brain-ink, then draw what was wrong on my page." Real work on a project goes to Claude Code, `agy`, OpenCode or the chat in VS Code, whichever you name. You can use swoop meanwhile; the result comes back by itself. "Also add a test" goes on in the same session.
 - "Make a short presentation about black holes, with pictures." "Turn slide four into a diagram."
 - "Draw the Eiffel Tower in Paint."
 - "Move Spotify to the laptop screen", "volume to forty", "workspace three".
@@ -237,6 +238,7 @@ It drives your real desktop. "Stop", moving the mouse, Ctrl+C or `swoop stop` ha
 
 Enforced in code:
 - **Commands need your approval, every one, every time**, unless you switch on trust (below). The panel shows the exact command and its folder; click Allow, or type `yes`. A "no" may be spoken, a "yes" may not, because the voice could be a video's. While you are asked, swoop's own mouse and keyboard do nothing, so it cannot press the button. A command that is too long to show whole, or that holds invisible characters, is refused without asking. The same question comes before swoop types, presses keys, pastes or drops something in a terminal, or in a program with one, such as VS Code with its terminal open, and before it runs or debugs your project there. What you were asked and what you decided is in `~/.local/state/swoop/approvals.jsonl` (not with `-history=false`). `without = commands` in the settings takes the tool away.
+- **Work for other agents needs your approval too.** The panel shows the agent, the task and the folder. After that the agent works by its own rules and with your own settings for it: swoop starts Claude Code and agy in their `auto` mode and OpenCode as you have set it up, and never tells one to skip its permissions. `without = handover` takes the tool away.
 - **To be asked nothing, switch on trust**: `swoop trust` turns it on and off while swoop runs, and `trust = true` in the settings starts with it. The panel then says "trusted". Commands, and typing into terminals, go ahead at once and at any length, so a page or file that talks the model into something can run commands as you. All of it is still recorded in `approvals.jsonl`, and "stop" or moving the mouse still ends it. It has no shortcut and does not listen to a voice, so that swoop cannot be led to switch it on.
 - An approved command can do whatever you can: there is no sandbox yet. Variables named like keys, tokens and passwords are not passed on to it, but it can read your files, and its output goes to the model.
 - Passwords, card numbers, codes and the like in web forms are never read out of the page or filled in, also after "show password", and no screenshot is taken while one is readable. This needs the browser connection above, and goes by each field's type and name, so an oddly named field can slip through.

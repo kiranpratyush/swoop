@@ -52,7 +52,7 @@ func ask(raw json.RawMessage) (*tool.Request, error) {
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return nil, err
 	}
-	dir, err := folder(a.Folder)
+	dir, err := Folder(a.Folder)
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +62,8 @@ func ask(raw json.RawMessage) (*tool.Request, error) {
 	return &tool.Request{Title: "Run a command", Text: a.Command, Place: dir}, nil
 }
 
-func folder(s string) (string, error) {
+// Folder is where a path the model gave really is; the home folder if it gave none.
+func Folder(s string) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
@@ -85,7 +86,7 @@ func folder(s string) (string, error) {
 }
 
 func run(ctx context.Context, a input) (tool.Result, error) {
-	dir, err := folder(a.Folder)
+	dir, err := Folder(a.Folder)
 	if err != nil {
 		return tool.Result{}, err
 	}

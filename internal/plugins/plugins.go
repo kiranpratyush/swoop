@@ -12,6 +12,7 @@ import (
 	"swoop/internal/command"
 	"swoop/internal/dirs"
 	"swoop/internal/draw"
+	"swoop/internal/handover"
 	"swoop/internal/plugin"
 	"swoop/internal/servers"
 	"swoop/internal/studio"
@@ -31,7 +32,7 @@ func All(editor *code.Code, web *browser.Browser, added []*servers.Server, off s
 		}
 		return out, err
 	}
-	all := []plugin.Plugin{making{s}, drawing, plugin.OfApp(editor), plugin.OfApp(web), command.New()}
+	all := []plugin.Plugin{making{s}, drawing, plugin.OfApp(editor), plugin.OfApp(web), command.New(), handover.New()}
 	for _, v := range added {
 		all = append(all, v)
 	}
