@@ -142,6 +142,8 @@ A grey preview shows the code while you speak, and one "undo" takes a phrase bac
 
 With VS Code focused you can dictate code ("public static void main"), navigate ("go to the greet method"), edit ("make max retries five"), create, find, search and rename, use the clipboard and suggestions, and debug. For anything on the command line, swoop runs the command itself and asks you first. In a folder you have not told VS Code to trust, swoop can write files but not run, debug or test anything.
 
+If you read code in the Brain Ink desktop app, `Ctrl+Alt+J` (or "Open in Brain Ink" in the editor's menu) shows the selected lines there, and `V` in Brain Ink shows its lines in VS Code. This needs only the extension, not a running swoop.
+
 ## Tools from other programs
 
 swoop can use any program that speaks MCP. Name it in `~/.config/swoop/mcp.json`, in the form that other agents use too:

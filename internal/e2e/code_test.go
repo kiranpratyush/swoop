@@ -50,7 +50,7 @@ func editorIn(t *testing.T, trusted bool, with ...string) (*world, string) {
 	for _, e := range with { // the user's own copies, read only in effect: settings live in dir
 		os.Symlink(e, filepath.Join(dir, "ext", filepath.Base(e)))
 	}
-	os.WriteFile(dir+"/data/User/settings.json", []byte(`{"workbench.startupEditor":"none","security.workspace.trust.enabled":`+strconv.FormatBool(!trusted)+`,"security.workspace.trust.startupPrompt":"never","telemetry.telemetryLevel":"off","update.mode":"none","chat.disableAIFeatures":true,"go.toolsManagement.checkForUpdates":"off","go.toolsManagement.autoUpdate":false,"go.survey.prompt":false,"go.showWelcome":false,"extensions.autoUpdate":false,"extensions.autoCheckUpdates":false,"editor.formatOnSave":false}`), 0o600)
+	os.WriteFile(dir+"/data/User/settings.json", []byte(`{"workbench.startupEditor":"none","security.workspace.trust.enabled":`+strconv.FormatBool(!trusted)+`,"security.workspace.trust.startupPrompt":"never","telemetry.telemetryLevel":"off","update.mode":"none","chat.disableAIFeatures":true,"go.toolsManagement.checkForUpdates":"off","go.toolsManagement.autoUpdate":false,"go.survey.prompt":false,"go.showWelcome":false,"extensions.autoUpdate":false,"extensions.autoCheckUpdates":false,"editor.formatOnSave":false,"keyboard.dispatch":"keyCode"}`), 0o600)
 	ext, _ := filepath.Abs("../../vscode")
 	w.start(bin, "--user-data-dir="+dir+"/data", "--extensions-dir="+dir+"/ext", "--extensionDevelopmentPath="+ext, "--ozone-platform=wayland",
 		"--disable-gpu", "--no-sandbox", "--skip-welcome", "--password-store=basic", proj)

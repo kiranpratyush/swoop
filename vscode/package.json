@@ -2,13 +2,17 @@
   "name": "swoop-bridge",
   "displayName": "swoop bridge",
   "description": "Lets swoop read and edit the open project directly instead of through the screen.",
-  "version": "0.2.5",
+  "version": "0.3.0",
   "publisher": "local",
   "license": "MIT",
   "engines": { "vscode": "^1.90.0" },
   "main": "./extension.js",
   "activationEvents": ["onStartupFinished"],
   "extensionKind": ["workspace"],
-  "contributes": {},
+  "contributes": {
+    "commands": [{ "command": "swoop.openInBrainInk", "title": "Open in Brain Ink", "enablement": "resourceScheme == file" }],
+    "keybindings": [{ "command": "swoop.openInBrainInk", "key": "ctrl+alt+j", "when": "editorTextFocus && resourceScheme == file" }],
+    "menus": { "editor/context": [{ "command": "swoop.openInBrainInk", "group": "navigation@9", "when": "resourceScheme == file" }] }
+  },
   "capabilities": { "untrustedWorkspaces": { "supported": "limited", "description": "In a folder you do not trust, swoop can read and edit files, but not run, debug or test anything." } }
 }

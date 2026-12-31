@@ -551,7 +551,7 @@ Pictures are the last resort. They cost more, and a model may misread them. Some
 
 The model answers `fill` with values for 1, 2 and 3. No picture, no aiming, no misses.
 
-**VS Code.** A small extension ([`vscode/extension.js`](../vscode/extension.js)) runs inside the editor. It tells swoop which file is open, with line numbers, and takes commands such as "replace lines 10 to 12". The two talk through a private connection on your computer, one line of JSON at a time.
+**VS Code.** A small extension ([`vscode/extension.js`](../vscode/extension.js)) runs inside the editor. It tells swoop which file is open, with line numbers, and takes commands such as "replace lines 10 to 12". The two talk through a private connection on your computer, one line of JSON at a time. The notebook Brain Ink uses the same connection to show lines in the editor (`windows` and `reveal`), and [`brainink.js`](../vscode/brainink.js) shows the editor's lines there. Those two ops leave alone what swoop has seen of a file.
 
 `Desktop.Observe` puts it together: *if the program in front can describe itself, send the words; if not, take a picture.*
 
@@ -1170,7 +1170,7 @@ The big folders, file by file. Start reading at the first one in each.
 | [`voice`](../internal/voice) | [`listen.go`](../internal/voice/listen.go): from sound to a finished sentence | `refine.go` the second recogniser, `mics.go` choosing a microphone, `speak.go` replies aloud, `sound_….go` each system's sound |
 | [`ui`](../internal/ui) | [`ui.go`](../internal/ui/ui.go): what the panel shows | `paint.go` how it looks, `field.go` the line you type in |
 | [`apps/browser`](../internal/apps/browser) | [`browser.go`](../internal/apps/browser/browser.go): the actions | `cdp.go` the connection, `page.js` the script in the page, `keep.go` collecting entries, `pictures.go` |
-| [`apps/code`](../internal/apps/code) | [`code.go`](../internal/apps/code/code.go): swoop's side | [`vscode/extension.js`](../vscode/extension.js) the editor's side, `dictate.js` spoken code |
+| [`apps/code`](../internal/apps/code) | [`code.go`](../internal/apps/code/code.go): swoop's side | [`vscode/extension.js`](../vscode/extension.js) the editor's side, `dictate.js` spoken code, `brainink.js` the way to Brain Ink |
 | [`draw`](../internal/draw) | [`draw.go`](../internal/draw/draw.go): the tool and the lines | `brush.go` colours |
 | [`studio`](../internal/studio) | [`tools.go`](../internal/studio/tools.go): the tool `make` | `make.go` from text to file, `markup.go` reading, `pages.go` and `lists.go` arranging, `pptx.go`, `paint.go` and `svg.go` writing, `trace.go`, `shades.go` and `strokes.go` for drawing |
 | [`platform/linux`](../internal/platform/linux) | [`linux.go`](../internal/platform/linux/linux.go) | One file for each job: `capture.go`, `input.go`, `panel.go`, …; `hypr` and `wl` talk to Hyprland and Wayland |
