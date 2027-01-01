@@ -53,6 +53,12 @@ type Stater interface{ State() string }
 // {{kept}} in the input of any tool.
 type Keeper interface{ Kept() string }
 
+// Quoter is a plugin with texts that a model can name instead of copying them: {{job 1 part 2}}
+// in the input of any tool stands for what Quote returns for "job 1 part 2".
+type Quoter interface {
+	Quote(ref string) (string, error)
+}
+
 // Starter is told when a model gets something to work on.
 type Starter interface{ Start() }
 
@@ -63,6 +69,8 @@ type Host interface {
 	Size() (w, h int)
 	// Grab is what the screen shows now. The next one may use the same memory.
 	Grab(ctx context.Context) (*screen.Frame, error)
+	// Windows are the titles of those that can be seen, the one with the focus first.
+	Windows() []string
 	// Rest waits until the screen has come to rest.
 	Rest(ctx context.Context, how screen.Settle) error
 	// Bare counts changes right under the pointer too, which else pass for swoop's own.

@@ -1,3 +1,4 @@
 /swoop
 *.jsonl
 1.claude-*
+/out/

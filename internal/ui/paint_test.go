@@ -36,14 +36,14 @@ func TestLooks(t *testing.T) {
 	for i, s := range []state{
 		{mode: Listening}, {mode: Listening, taught: true, trusted: true}, {mode: Hearing, heard: "Move this to my other monitor and make it", taught: true}, {muted: true}, {deaf: true, reply: "The microphone does not answer. You can type instead.", failed: true},
 		{mode: Working, trusted: true, heard: "Search for flight tickets from Bangalore to Bhubaneswar on the twenty second of February", doing: "opening google.com/travel/flights"},
-		{mode: Listening, heard: "What song is playing?", reply: "\u201cAjib Dastan Hai Yeh\u201d by Lata Mangeshkar, on Spotify. Want it on your main monitor?", taught: true},
+		{mode: Listening, heard: "What song is playing?", reply: "\u201cAjib Dastan Hai Yeh\u201d by Lata Mangeshkar, on Spotify. Want it on your main monitor?", taught: true, beside: "Copilot (wsl) \u00b7 40 s \u00b7 Viewing StepFunctionDefinition.json"},
 		{typing: true}, {typing: true, field: field{"Look for backend jobs in Bangalore, keep the ones that use Go, and wri", 70}},
 	} {
 		s.mic, s.keys, s.stops, s.press = !s.deaf, true, true, press
 		panel := p.panel(s)
 		x, y := 40, 30+[]int{0, 66, 132, 236, 302, 0, 0, 0, 0}[i]
 		if i > 4 {
-			x, y = 600, 24+[]int{0, 178, 340, 482}[i-5]
+			x, y = 600, 24+[]int{0, 178, 366, 508}[i-5]
 		}
 		put(panel, x, y)
 		for _, b := range p.buttons(s) {

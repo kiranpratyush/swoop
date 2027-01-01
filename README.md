@@ -42,7 +42,29 @@ To install from source on Linux, which also gives you what is newer than the las
 
     git clone https://github.com/kiranpratyush/swoop && swoop/install.sh
 
-It installs what is missing from the system (with `sudo`, on Arch and Debian), builds swoop, and adds the icon. After `git pull`, run it again to update. `swoop/install.sh --remove` takes swoop away, but leaves your settings and the speech models.
+It installs what is missing from the system (with `sudo`, on Arch and Debian), builds swoop, and adds the icon. After `git pull`, run it again to update.
+
+**Windows, from WSL.** swoop has to run on Windows itself to use its screen, but WSL can build and install it there:
+
+    swoop/install.sh --windows
+
+`install.sh --help` lists the other options: `--release`, `--no-packages` and `--no-setup`.
+
+### Run it without installing
+
+    swoop/run.sh
+
+It builds swoop and starts it, on Linux or, from WSL, on Windows. That needs Go, and in WSL `sudo apt install gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64`. The first time, it goes through the setup.
+
+Settings, history and speech models are kept where an installed swoop has them; `uninstall.sh --all` removes them, in WSL with `--windows`.
+
+### Uninstall
+
+    swoop/uninstall.sh             # the program, its icon, the VS Code extension and the packages it brought
+    swoop/uninstall.sh --all       # also settings, history, recordings and speech models: nothing is left
+    swoop/uninstall.sh --windows   # from WSL, the one on Windows; also with --all
+
+Add `--dry-run` to see first what would go. On Windows without WSL, delete the folders `%LOCALAPPDATA%\Programs\swoop`, `%LOCALAPPDATA%\swoop` and `%APPDATA%\swoop`, and run `code --uninstall-extension local.swoop-bridge`.
 
 ### Keys
 
@@ -110,7 +132,7 @@ Things to say:
 
 **Drawing by hand** works in any program with a canvas, such as Paint, a whiteboard or a drawing game. From a picture, swoop takes the part that matters, draws the contours first, and then looks closer at what makes it what it is, such as the eyes and mouth of a face or the dial of a watch; it can also paint the picture first, in a few colours taken from it; from memory, it draws the shapes that the model describes, and those in front hide what is behind them. To draw something real, swoop finds a photo with an ordinary image search in your browser and takes it from the page.
 
-**Presentations, diagrams, charts and posters** are made by [Studio](https://github.com/kiranpratyush/studio), a program of its own that also works with other agents. Install it, and copy the entry for your system from its `docs/swoop` into `mcp.json`, beside swoop's settings file.
+**Presentations, diagrams, charts and posters** are made by [Studio](https://github.com/kiranpratyush/studio), a program of its own that also works with other agents. Its `install.sh --swoop` installs it and connects it; from WSL, for swoop on Windows, add `--windows`.
 
 ## Coding by voice
 
@@ -230,11 +252,11 @@ Each knows only the one below it through an interface, so the loop can be put on
 
 ## Safety and privacy
 
-It drives your real desktop. "Stop", moving the mouse, Ctrl+C or `swoop stop` halts it and releases held buttons. A job that goes on resumes after the mouse has rested, so end those with "stop", Ctrl+C or `swoop stop`.
+It drives your real desktop. "Stop", moving the mouse, Ctrl+C or `swoop stop` halts it and releases held buttons. Moving the mouse does not halt what needs neither screen nor mouse, such as writing in a program over MCP; "stop" does. A job that goes on resumes after the mouse has rested, so end those with "stop", Ctrl+C or `swoop stop`.
 
 Enforced in code:
 - **Commands need your approval, every one, every time**, unless you switch on trust (below). The panel shows the exact command and its folder; click Allow, or type `yes`. A "no" may be spoken, a "yes" may not, because the voice could be a video's. While you are asked, swoop's own mouse and keyboard do nothing, so it cannot press the button. A command that is too long to show whole, or that holds invisible characters, is refused without asking. The same question comes before swoop types, presses keys, pastes or drops something in a terminal, or in a program with one, such as VS Code with its terminal open, and before it runs or debugs your project there. What you were asked and what you decided is in `~/.local/state/swoop/approvals.jsonl` (not with `-history=false`). `without = commands` in the settings takes the tool away.
-- **Work for other agents needs your approval too.** The panel shows the agent, the task and the folder. After that the agent works by its own rules and with your own settings for it: swoop starts Claude Code, agy and Copilot in the mode in which they judge by themselves what is safe, and OpenCode as you have set it up, and never tells one to skip its permissions. What they want to ask you about comes up in swoop's panel, to allow or refuse like any command; "no, use make test" tells the agent that too. Say "have Claude ask me before every step" to be asked about everything. With trust switched on, that is all allowed without asking. `without = handover` takes the tool away.
+- **Work for other agents needs your approval too.** The panel shows the agent, the task and the folder. The agent also gets the last things you said, and a picture of your screen if the task is about something there; the question then says so. You need not know where a project is: without a folder the agent starts in your home folder and looks for it. What it answers is put where you want it word for word, not retold. While it works, the panel shows what it is doing, and "tell Copilot to skip the tests" passes your words on to it. After that the agent works by its own rules and with your own settings for it: swoop starts Claude Code, agy and Copilot in the mode in which they judge by themselves what is safe, and OpenCode as you have set it up, and never tells one to skip its permissions. What they want to ask you about comes up in swoop's panel, to allow or refuse like any command; "no, use make test" tells the agent that too. Say "have Claude ask me before every step" to be asked about everything. With trust switched on, that is all allowed without asking. `without = handover` takes the tool away.
 - **To be asked nothing, switch on trust**: `swoop trust` turns it on and off while swoop runs, and `trust = true` in the settings starts with it. The panel then says "trusted". Commands, and typing into terminals, go ahead at once and at any length, so a page or file that talks the model into something can run commands as you. All of it is still recorded in `approvals.jsonl`, and "stop" or moving the mouse still ends it. It has no shortcut and does not listen to a voice, so that swoop cannot be led to switch it on.
 - An approved command can do whatever you can: there is no sandbox yet. Variables named like keys, tokens and passwords are not passed on to it, but it can read your files, and its output goes to the model.
 - Passwords, card numbers, codes and the like in web forms are never read out of the page or filled in, also after "show password", and no screenshot is taken while one is readable. This needs the browser connection above, and goes by each field's type and name, so an oddly named field can slip through.

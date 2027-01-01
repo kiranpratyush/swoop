@@ -65,3 +65,15 @@ func TestInside(t *testing.T) {
 		t.Error(s, there)
 	}
 }
+
+func TestOutside(t *testing.T) {
+	home := `\\wsl.localhost\Ubuntu\home\me`
+	for in, want := range map[string]string{"/home/me/shop": `\\wsl.localhost\Ubuntu\home\me\shop`, "/srv/": `\\wsl.localhost\Ubuntu\srv`, "/mnt/c/Users/me": `C:\Users\me`, "/mnt/d": `D:\`, "/mnt/d/": `D:\`} {
+		if got := Outside(home, in); got != want {
+			t.Errorf("%s: %s", in, got)
+		}
+		if _, there := Inside(want); there != strings.TrimSuffix(in, "/") {
+			t.Errorf("and back: %s", there)
+		}
+	}
+}

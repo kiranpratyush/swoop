@@ -5,6 +5,7 @@ package acp
 
 import (
 	"bufio"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -58,6 +59,8 @@ type Conn struct {
 	Permit func(call json.RawMessage) bool
 	// Began is told when the model begins to say something, and when it uses a tool.
 	Began func()
+	// Step is told what the agent calls each thing that it does.
+	Step func(title string)
 	// Usage is told what the conversation has come to.
 	Usage func(Usage)
 
@@ -176,6 +179,7 @@ func (c *Conn) update(params json.RawMessage) {
 	var q struct {
 		Update struct {
 			SessionUpdate, MessageID string
+			Title                    string
 			Content                  json.RawMessage // a list in some updates, which do not matter here
 			Usage
 		}
@@ -197,6 +201,9 @@ func (c *Conn) update(params json.RawMessage) {
 	case "tool_call":
 		c.Forget() // what it said before acting is not the reply
 		began = true
+		if c.Step != nil && q.Update.Title != "" {
+			c.Step(q.Update.Title)
+		}
 	case "usage_update":
 		if c.Usage != nil {
 			c.Usage(u.Usage)
@@ -226,6 +233,7 @@ type Session struct {
 	Models  *struct{}
 	Options []Option `json:"configOptions"`
 	Listens bool     `json:"-"` // takes sound
+	Sees    bool     `json:"-"` // takes pictures
 }
 
 // Option is a setting that the agent offers.
@@ -247,7 +255,7 @@ func (c *Conn) Open(folder, earlier string, servers ...any) (Session, error) {
 		return s, err
 	}
 	var can struct {
-		AgentCapabilities struct{ PromptCapabilities struct{ Audio bool } }
+		AgentCapabilities struct{ PromptCapabilities struct{ Audio, Image bool } }
 	}
 	json.Unmarshal(r, &can)
 	method, params := "session/new", map[string]any{"cwd": folder, "mcpServers": append([]any{}, servers...)}
@@ -263,7 +271,7 @@ func (c *Conn) Open(folder, earlier string, servers ...any) (Session, error) {
 	if s.ID == "" {
 		s.ID = earlier
 	}
-	s.Listens = can.AgentCapabilities.PromptCapabilities.Audio
+	s.Listens, s.Sees = can.AgentCapabilities.PromptCapabilities.Audio, can.AgentCapabilities.PromptCapabilities.Image
 	return s, nil
 }
 
@@ -279,6 +287,11 @@ func Prompt(session string, content ...any) map[string]any {
 }
 
 func Text(s string) any { return map[string]any{"type": "text", "text": s} }
+
+// Picture is a JPEG as part of a prompt.
+func Picture(jpeg []byte) any {
+	return map[string]any{"type": "image", "mimeType": "image/jpeg", "data": base64.StdEncoding.EncodeToString(jpeg)}
+}
 
 // Cancel tells the agent to stop what it is doing in a session.
 func Cancel(session string) any {

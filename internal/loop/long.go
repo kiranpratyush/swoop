@@ -118,6 +118,7 @@ type Long struct {
 	paused    time.Duration
 	last      *job // the one before, if it went on
 	asking    atomic.Bool
+	waits     atomic.Bool
 
 	mu     sync.Mutex
 	asides []string
@@ -131,6 +132,9 @@ func (l *Long) Paused() time.Duration { return l.paused }
 
 // Asking reports that the hands have put a question to the user in the middle of a job.
 func (l *Long) Asking() bool { return l.asking.Load() }
+
+// Waits reports that the hands do nothing now but wait for something to happen.
+func (l *Long) Waits() bool { return l.waits.Load() }
 
 // Aside tells of something that was done for the user without any model. They all learn of
 // it with the next request, so that "undo that" and "open it again" mean something.
@@ -381,6 +385,8 @@ func (l *Long) stretch(ctx context.Context, task string, steer <-chan string, go
 
 // pause waits for the screen or the user, whichever comes first.
 func (l *Long) pause(parent context.Context, earliest, latest time.Duration, steer <-chan string) (changed bool, said string, err error) {
+	l.waits.Store(true)
+	defer l.waits.Store(false)
 	ctx, cancel := context.WithCancel(parent)
 	type outcome struct {
 		changed bool

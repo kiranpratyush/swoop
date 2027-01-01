@@ -101,6 +101,7 @@ type state struct {
 	heard   string // the user's words
 	doing   string // the latest action or thought
 	reply   string
+	beside  string   // what other agents are doing, a line for each
 	ask     Question // for the user to decide; zero if there is none
 	failed  bool
 	until   time.Time // when the reply goes away
@@ -348,6 +349,9 @@ func (u *UI) Working(request string) {
 }
 
 func (u *UI) Doing(text string) { u.change(func(s *state) { s.doing = text }) }
+
+// Beside shows what goes on beside the work here, until it is empty.
+func (u *UI) Beside(text string) { u.change(func(s *state) { s.beside = text }) }
 
 // Idle ends a request, leaving its reply up long enough to read.
 func (u *UI) Idle(reply string, failed bool) {

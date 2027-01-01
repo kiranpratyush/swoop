@@ -74,6 +74,49 @@ type faulty struct {
 	did error
 }
 
+func (*faulty) Tools() []tool.Tool { return nil }
+
+// The mouse stops only what uses the screen, and only before swoop itself has moved it.
+func TestMouseMoved(t *testing.T) {
+	for _, x := range []struct {
+		names []string
+		done  int
+		halt  bool
+	}{
+		{[]string{"notes", "notes", finish}, 2, false},
+		{[]string{"click"}, 0, true},
+		{[]string{"notes", "click", "notes"}, 1, true},
+		{[]string{"unknown"}, 0, true},
+		{[]string{finish}, 0, false},
+	} {
+		env := &moved{}
+		r := &runner{env: env, log: io.Discard}
+		for _, n := range x.names {
+			r.run(context.Background(), n, json.RawMessage(`{"text":"done"}`))
+		}
+		if env.done != x.done || (r.halt != nil) != x.halt {
+			t.Errorf("%v: %d done, %v", x.names, env.done, r.halt)
+		}
+	}
+}
+
+type moved struct {
+	tool.Env
+	done int
+}
+
+func (*moved) Tools() []tool.Tool {
+	none := func(context.Context, struct{}) (tool.Result, error) { return tool.OK, nil }
+	return []tool.Tool{tool.With(tool.New("notes", "", "", none), tool.Traits{Quiet: true}), tool.With(tool.New("click", "", "", none), tool.Traits{Hands: true})}
+}
+func (*moved) Interrupted() error                 { return errors.New("moved") }
+func (*moved) Settle(context.Context, string)     {}
+func (*moved) Did(string, json.RawMessage, error) {}
+func (m *moved) Do(context.Context, string, json.RawMessage) (tool.Result, error) {
+	m.done++
+	return tool.OK, nil
+}
+
 func (*faulty) Interrupted() error                           { return nil }
 func (*faulty) Settle(context.Context, string)               {}
 func (f *faulty) Did(_ string, _ json.RawMessage, err error) { f.did = err }

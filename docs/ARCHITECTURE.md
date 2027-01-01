@@ -420,7 +420,7 @@ Rather than hardcoding checks like `if name == "type"` across the desktop code, 
 | `Hands` / `Writes` | Needs the mouse pointer or keyboard focus (matters when co-working on two screens) |
 | `Quiet` | Reports its effect in text (such as `browser`, `code`, `run`), so no settle wait for pixels is needed |
 | `Harmless` | Read-only; still allowed under `-dry-run` |
-| `Exact` | Pass the input untouched, without expanding `{{kept}}` |
+| `Exact` | Pass the input untouched, without expanding `{{kept}}` and `{{job 1}}` |
 | `Ask` | Builds a [`tool.Request`](../internal/tool/request.go) that the user must approve through [`gate`](../internal/gate/gate.go) before running |
 | `Page` | Opens a tab in the browser window used last (so co-working makes sure that window is on swoop's screen) |
 | `Again` | Says whether this action can be safely replayed later as a habit (`Always`, `Needless`, or `Never`) |
@@ -491,7 +491,7 @@ These are lessons from building this. They hold for any agent:
 - **Return what the model needs next.** `make` returns a picture of the finished slides, so that the model can judge them.
 - **Make errors helpful.** Not "failed", but "the window is still open. Programs do that to ask something first, such as whether to save".
 - **Never let it lose the user's work.** `make` does not overwrite a file that you have changed. It picks a new name.
-- **Do not let the model copy long texts.** Copying is slow and goes wrong. `keep` stores a list, and the model just writes `{{kept}}` where the list belongs.
+- **Do not let the model copy long texts.** Copying is slow and goes wrong. `keep` stores a list, and the model just writes `{{kept}}` where the list belongs. What another agent has answered goes the same way: `{{job 1}}`, or `{{job 1 part 2}}` for one diagram of it.
 
 ## 8. Seeing: the screen and the apps
 

@@ -30,6 +30,7 @@ type runner struct {
 	log    io.Writer
 	start  time.Time // when the model was asked
 	n      int
+	hands  bool    // something has used the screen
 	first  float64 // ms from start to the first finished action
 	failed bool
 	last   string        // the action before
@@ -44,7 +45,8 @@ type runner struct {
 
 func (r *runner) run(ctx context.Context, name string, input json.RawMessage) (tool.Result, error) {
 	r.n++
-	if r.n == 1 {
+	if !r.hands && !r.failed && r.needsHands(name) {
+		r.hands = true // from here on swoop may have moved the mouse itself
 		if err := r.env.Interrupted(); err != nil {
 			r.failed, r.halt = true, err
 		}
@@ -87,6 +89,20 @@ func (r *runner) run(ctx context.Context, name string, input json.RawMessage) (t
 	r.last = name
 	r.acts++
 	return res, nil
+}
+
+// needsHands reports that an action uses the screen, which the user may have taken over. What
+// only asks another program for something, or replies, does not get into their way.
+func (r *runner) needsHands(name string) bool {
+	if name == finish {
+		return false
+	}
+	t := tool.Find(r.env.Tools(), name)
+	if t == nil {
+		return true
+	}
+	is := tool.TraitsOf(t)
+	return is.Hands || is.Writes || is.Changes || is.Page != nil
 }
 
 // askedOf is how long an Env has waited for the user's approval so far, if it ever does.

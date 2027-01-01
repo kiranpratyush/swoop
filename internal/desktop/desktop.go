@@ -4,6 +4,7 @@
 package desktop
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"fmt"
 	"image"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -66,6 +68,8 @@ type Desktop struct {
 
 	restX, restY int // the system's pointer when we last looked
 	resting      bool
+	turn         chan struct{} // held by an action that uses the screen, or by a question of others
+	aside        atomic.Bool   // the mouse was moved to answer such a question
 
 	start   start
 	came    map[string]string // the windows of what swoop launched, by the program's name
@@ -108,7 +112,7 @@ type view struct {
 }
 
 func Open(cfg Config, sys platform.Platform, with ...plugin.Plugin) (*Desktop, error) {
-	d := &Desktop{Diary: tool.NewDiary(), cfg: cfg, sys: sys, Gate: &gate.Gate{}, views: map[string]*view{}, came: map[string]string{}}
+	d := &Desktop{Diary: tool.NewDiary(), cfg: cfg, sys: sys, Gate: &gate.Gate{}, views: map[string]*view{}, came: map[string]string{}, turn: make(chan struct{}, 1)}
 	name := cfg.Output
 	if name == "" {
 		name = d.focusedMonitor()
@@ -474,6 +478,9 @@ func (d *Desktop) mayLoad(ctx context.Context, name string, raw json.RawMessage)
 
 // Interrupted reports whether the pointer moved since the last observation.
 func (d *Desktop) Interrupted() error {
+	if d.aside.Swap(false) {
+		d.resting = false
+	}
 	if !d.cfg.Takeover || !d.resting || d.co.on != "" || d.Gate.Open() { // on a screen of its own it waits instead
 		return nil
 	}
@@ -517,8 +524,23 @@ func (d *Desktop) do(ctx context.Context, name string, raw json.RawMessage) (too
 			return tool.Result{}, err
 		}
 	}
-	if is.Ask != nil && !own(ctx) {
-		if err := d.approve(ctx, is, raw); err != nil {
+	uses := !is.Quiet && !is.Harmless && name != "wait"
+	asks := is.Ask != nil && !own(ctx)
+	if uses || asks {
+		done, err := d.still(ctx)
+		if err != nil {
+			return tool.Result{}, err
+		}
+		if uses {
+			defer done()
+		}
+		if asks {
+			err = d.approve(ctx, is, raw)
+		}
+		if !uses {
+			done()
+		}
+		if err != nil {
 			return tool.Result{}, err
 		}
 	}
@@ -548,7 +570,10 @@ func (d *Desktop) do(ctx context.Context, name string, raw json.RawMessage) (too
 	if is.Exact {
 		res, err = t.Do(ctx, raw)
 	} else {
-		res, err = t.Do(ctx, d.expand(raw))
+		if raw, err = d.expand(raw); err != nil {
+			return tool.Result{}, err
+		}
+		res, err = t.Do(ctx, raw)
 	}
 	if err == nil && (is.Hands || is.Changes || is.Page != nil) {
 		d.noteTarget()
@@ -556,22 +581,119 @@ func (d *Desktop) do(ctx context.Context, name string, raw json.RawMessage) (too
 	return res, err
 }
 
-// kept stands for what an app has remembered for the model, which need not repeat it.
-const kept = "{{kept}}"
-
-func (d *Desktop) expand(raw json.RawMessage) json.RawMessage {
-	if !strings.Contains(string(raw), kept) {
-		return raw
+// still waits until nothing else uses the screen, and keeps it so until done is called. If it
+// had to wait and the user went to another window meanwhile, the screen is theirs.
+func (d *Desktop) still(ctx context.Context) (done func(), err error) {
+	done = func() { <-d.turn }
+	select {
+	case d.turn <- struct{}{}:
+		return done, nil
+	default:
 	}
-	for _, a := range d.plugins {
-		if h, ok := a.(plugin.Keeper); ok {
-			if s := h.Kept(); s != "" {
-				b, _ := json.Marshal(s)
-				return json.RawMessage(strings.ReplaceAll(string(raw), kept, string(b[1:len(b)-1])))
+	before, _ := d.focusedWindow()
+	select {
+	case d.turn <- struct{}{}:
+	case <-ctx.Done():
+		return nil, context.Cause(ctx)
+	}
+	if now, _ := d.focusedWindow(); now.ID != before.ID {
+		done()
+		return nil, ErrTakeover
+	}
+	return done, nil
+}
+
+// Aside has the user asked something that is not about the work here, such as what another
+// agent may do. It comes between two actions, and none follows until ask returns.
+func (d *Desktop) Aside(ctx context.Context, ask func() error) error {
+	select {
+	case d.turn <- struct{}{}:
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	}
+	defer func() { <-d.turn }()
+	before, _ := d.focusedWindow()
+	err := ask()
+	if now, _ := d.focusedWindow(); now.ID == before.ID { // they moved the mouse only to answer
+		d.aside.Store(true)
+	}
+	return err
+}
+
+// named is what a model can write instead of a long text: {{kept}} for what an app has
+// remembered for it, and {{job 1 part 2}} for what another agent has answered.
+var named = regexp.MustCompile(`\{\{(kept|job \d+(?: part \d+(?: inside)?)?)\}\}`)
+
+// expand puts the texts there. They are put into the strings of the input, never into its
+// JSON, so whatever they hold stays text.
+func (d *Desktop) expand(raw json.RawMessage) (json.RawMessage, error) {
+	if !named.Match(raw) {
+		return raw, nil
+	}
+	return d.fill(raw)
+}
+
+func (d *Desktop) fill(raw json.RawMessage) (json.RawMessage, error) {
+	var in any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&in); err != nil {
+		return nil, err
+	}
+	var failed error
+	var walk func(any) any
+	walk = func(v any) any {
+		switch v := v.(type) {
+		case map[string]any:
+			for k := range v {
+				v[k] = walk(v[k])
 			}
+		case []any:
+			for i := range v {
+				v[i] = walk(v[i])
+			}
+		case string:
+			if !named.MatchString(v) {
+				return v
+			}
+			if t := strings.TrimSpace(v); strings.HasPrefix(t, "{") && !strings.HasPrefix(t, "{{") && json.Valid([]byte(t)) {
+				b, err := d.fill(json.RawMessage(t)) // some models write JSON in a string
+				if err != nil {
+					failed = err
+				}
+				return string(b)
+			}
+			return named.ReplaceAllStringFunc(v, func(ref string) string {
+				s, err := d.quote(strings.Trim(ref, "{}"))
+				if err != nil {
+					failed = err
+				}
+				if s == "" {
+					return ref
+				}
+				return s
+			})
+		}
+		return v
+	}
+	in = walk(in)
+	if failed != nil {
+		return nil, failed
+	}
+	return json.Marshal(in)
+}
+
+func (d *Desktop) quote(ref string) (string, error) {
+	for _, a := range d.plugins {
+		if ref == "kept" {
+			if h, ok := a.(plugin.Keeper); ok && h.Kept() != "" {
+				return h.Kept(), nil
+			}
+		} else if q, ok := a.(plugin.Quoter); ok {
+			return q.Quote(ref)
 		}
 	}
-	return raw
+	return "", nil
 }
 
 // Heard records the user's own words, for commands that need them.

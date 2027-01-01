@@ -30,7 +30,29 @@ var (
 
 func (h host) Size() (int, int)                                { return h.d.Size() }
 func (h host) Grab(ctx context.Context) (*screen.Frame, error) { return h.d.eye.Grab(ctx) }
-func (h host) Bare()                                           { h.d.ignore(h.d.cx, h.d.cy) }
+
+func (h host) Windows() (titles []string) {
+	ws, err := h.d.wins()
+	if err != nil {
+		return nil
+	}
+	shown := map[string]string{} // workspace by monitor
+	for _, m := range h.d.sys.Monitors() {
+		shown[m.Name] = m.Workspace
+	}
+	for _, w := range ws {
+		switch {
+		case w.Title == "" || w.Minimized || w.Workspace != shown[w.Monitor]:
+		case w.Focused:
+			titles = append([]string{w.Title}, titles...)
+		default:
+			titles = append(titles, w.Title)
+		}
+	}
+	return titles
+}
+
+func (h host) Bare() { h.d.ignore(h.d.cx, h.d.cy) }
 
 func (h host) Pen() plugin.Pen {
 	p := pen{host: h}

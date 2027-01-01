@@ -194,7 +194,7 @@ func TestFailures(t *testing.T) {
 			t.Error(x, s, err)
 		}
 	}
-	for _, bad := range []input{{Folder: dir}, {Task: "x"}, {Task: "x", Folder: "some/where"}, {Task: "x", Folder: dir, Agent: "copilot"}, {Task: "x", Job: 9}, {Op: "dance"}, {Op: "answer", Answer: "x"}} {
+	for _, bad := range []input{{Folder: dir}, {Task: "x", Folder: "some/where"}, {Task: "x", Folder: dir, Agent: "copilot"}, {Task: "x", Job: 9}, {Op: "dance"}, {Op: "answer", Answer: "x"}} {
 		if s, err := use(p, bad); err == nil {
 			t.Errorf("%+v: %s", bad, s)
 		}

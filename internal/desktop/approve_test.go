@@ -135,3 +135,53 @@ func TestTrusted(t *testing.T) {
 		t.Error("not asked again:", err)
 	}
 }
+
+// What another agent wants to do is asked while swoop works. Its next action waits for the
+// answer, and the mouse that gave it did not take over.
+func TestAside(t *testing.T) {
+	p, d, _ := asked(t, func(*pair, *Desktop, tool.Request) bool { return true })
+	p.Focus("mail")
+	bg := context.Background()
+	if _, err := d.Observe(bg, false, true); err != nil {
+		t.Fatal(err)
+	}
+	open, answer, over := make(chan bool), make(chan bool), make(chan error, 1)
+	go func() {
+		over <- d.Aside(bg, func() error { close(open); <-answer; return nil })
+	}()
+	<-open
+	typed := make(chan error, 1)
+	go func() {
+		_, err := d.Do(bg, "type", json.RawMessage(`{"text":"hi"}`))
+		typed <- err
+	}()
+	select {
+	case err := <-typed:
+		t.Fatal("it did not wait for the answer:", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	p.MoveCursor(600, 20)
+	close(answer)
+	if err := <-over; err != nil {
+		t.Error(err)
+	}
+	if err := <-typed; err != nil || p.typed["mail"] != "hi" {
+		t.Error(err, p.typed)
+	}
+	if err := d.Interrupted(); err != nil {
+		t.Error("answering counted as taking over:", err)
+	}
+	// Into another window meanwhile: the screen is the user's.
+	err := d.Aside(bg, func() error {
+		go func() {
+			_, err := d.Do(bg, "type", json.RawMessage(`{"text":"no"}`))
+			typed <- err
+		}()
+		time.Sleep(100 * time.Millisecond)
+		p.Focus("term")
+		return nil
+	})
+	if got := <-typed; err != nil || !errors.Is(got, ErrTakeover) || p.typed["term"] != "" {
+		t.Error(err, got, p.typed)
+	}
+}
