@@ -40,7 +40,7 @@ func TestPack(t *testing.T) {
 		t.Fatal(err)
 	}
 	z, err := zip.NewReader(bytes.NewReader(b.Bytes()), int64(b.Len()))
-	if err != nil || len(z.File) != 5 {
+	if err != nil || len(z.File) != 6 {
 		t.Fatal(err, len(z.File))
 	}
 	f, _ := z.Open("extension.vsixmanifest")

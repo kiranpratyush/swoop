@@ -1,0 +1,39 @@
+#!/bin/bash
+# What the icon of swoop starts: swoop in the background, without a terminal. If it runs
+# already, the line to type in opens. If it was never set up, its setup opens in a terminal.
+here=$(dirname "$(readlink -f "$0")")
+swoop="$here/swoop"
+config="${XDG_CONFIG_HOME:-$HOME/.config}/swoop/config"
+models="${XDG_DATA_HOME:-$HOME/.local/share}/swoop/models"
+logs="${XDG_STATE_HOME:-$HOME/.local/state}/swoop"
+export PATH="$HOME/.local/bin:$PATH" # where agents are often installed
+
+say() { command -v notify-send >/dev/null && notify-send -a swoop -i swoop "$@"; }
+
+if [ ! -e "$config" ] || [ ! -d "$models" ]; then
+  # shellcheck disable=SC2016
+  ask=(bash -c '"$1" setup && { setsid "$2" >/dev/null 2>&1 & sleep 1; }; read -rp "Press Enter to close. "' _ "$swoop" "$here/swoop-launch")
+  for t in xdg-terminal-exec "${TERMINAL:-}" foot alacritty kitty; do
+    if [ -n "$t" ] && command -v "$t" >/dev/null; then
+      case $t in xdg-terminal-exec | foot | kitty) exec "$t" "${ask[@]}" ;; *) exec "$t" -e "${ask[@]}" ;; esac
+    fi
+  done
+  say "swoop is not set up yet" "Run this in a terminal: swoop setup"
+  exit 1
+fi
+
+# Two quick clicks must not start it twice. swoop does not inherit the lock, or a program
+# that it opens would keep it.
+exec 9>"${XDG_RUNTIME_DIR:-/tmp}/swoop-launch.lock"
+if "$swoop" type 2>/dev/null || ! flock -n 9; then exit 0; fi
+
+umask 077 # the log has what was said
+mkdir -p "$logs"
+exec 0<> <(:) # an input that stays open and silent; at the end of it swoop may end too
+"$swoop" 2>"$logs/app.log" >&2 9>&-
+code=$?
+if [ $code -ne 0 ]; then
+  why=$(grep -a '^swoop: ' "$logs/app.log" | tail -n 1)
+  say -u critical "swoop has stopped" "${why:-See $logs/app.log}"
+fi
+exit $code

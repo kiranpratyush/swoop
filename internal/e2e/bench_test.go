@@ -302,7 +302,7 @@ func (b bench) run(t *testing.T, model string) {
 	if b.blind {
 		w.env = append(w.env, "SWOOP_BROWSER="+filepath.Dir(w.log)+"/none")
 	}
-	out, in := w.session("-voice=false", "-model", model, "-planner", cmp.Or(os.Getenv("SWOOP_PLANNER"), "off"), "-triage=off", "-advisor=off", "-without", "commands")
+	out, in := w.session("-voice=false", "-executor", model, "-planner", cmp.Or(os.Getenv("SWOOP_PLANNER"), "off"), "-triage=off", "-advisor=off", "-without", "commands")
 	time.Sleep(4 * time.Second) // as in real use, its CLI has long started
 	ok := true
 	for i, say := range b.says {

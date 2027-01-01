@@ -1,0 +1,20 @@
+[Desktop Entry]
+Type=Application
+Name=swoop
+GenericName=Voice Assistant
+Comment=Talk to your computer, and it does the work
+Exec=@APP@/swoop-launch
+Icon=swoop
+Terminal=false
+StartupNotify=false
+Categories=Utility;Accessibility;
+Keywords=voice;agent;assistant;computer use;dictation;
+Actions=mute;stop;
+
+[Desktop Action mute]
+Name=Microphone off or on
+Exec=@APP@/swoop mute
+
+[Desktop Action stop]
+Name=Stop
+Exec=@APP@/swoop stop

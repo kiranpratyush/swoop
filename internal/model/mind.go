@@ -213,12 +213,7 @@ func (m *cliMind) renew() {
 	m.proc, m.spare, m.size, m.carry = m.spare, nil, 0, true
 }
 
-func (m *cliMind) limit() int64 {
-	if isGemini(m.model) {
-		return tooSeen
-	}
-	return tooLong
-}
+func (m *cliMind) limit() int64 { return programFor(m.model).room }
 
 type apiMind struct {
 	model, effort, prompt string

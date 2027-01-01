@@ -53,9 +53,8 @@ type Stater interface{ State() string }
 // {{kept}} in the input of any tool.
 type Keeper interface{ Kept() string }
 
-// Starter is told when a model gets something to work on, and Finisher when it is through.
+// Starter is told when a model gets something to work on.
 type Starter interface{ Start() }
-type Finisher interface{ Finish(context.Context) }
 
 // Host is the desktop, as far as plugins may use it. Places are those on the latest
 // screenshot. Everything that is held down is let go of when work ends, however it ends.
@@ -77,9 +76,6 @@ type Host interface {
 	// Watch notes where the pointer is. What it returns gives an error once the user has
 	// moved it since.
 	Watch() (taken func() error)
-
-	// Show opens a file in the program the user has for it.
-	Show(ctx context.Context, file string) error
 }
 
 // Pen moves the pointer along lines, more finely than the screenshot has pixels.

@@ -33,7 +33,7 @@ func TestSpokenDictation(t *testing.T) {
 	g := 900 * time.Millisecond
 	recording(t, wav, 1500*time.Millisecond, "go to line thirteen", g, "if error is not nil", g, "fmt dot print line", g, "quote hello world", g, "undo that", g, "undo that", g,
 		"okay, print hello world", g, "okay", g, "save the file", 4*time.Second)
-	out, _ := w.session("-mic", wav, "-via", "api", "-brain", "off")
+	out, _ := w.session("-mic", wav, "-via", "api", "-planner", "off")
 	w.until("the loop", func() bool {
 		return strings.Contains(out.String(), "print line") || strings.Contains(out.String(), "println")
 	})

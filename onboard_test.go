@@ -6,10 +6,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"swoop/internal/agents"
 )
 
 func TestChoose(t *testing.T) {
-	claude, copilot, agy := agents[0], agents[1], agents[2]
+	claude, copilot, agy := models[0], models[1], models[2]
 	for _, x := range []struct {
 		name, typed string
 		all         []found
@@ -32,6 +34,25 @@ func TestChoose(t *testing.T) {
 		if set := g.choose(x.all); set["executor"]+" "+set["planner"] != x.want {
 			t.Errorf("%s: %v\n%s", x.name, set, out.String())
 		}
+	}
+}
+
+// Setup offers what it finds, and takes only what is said to be right.
+func TestLocate(t *testing.T) {
+	defer agents.Use()()
+	self, _ := os.Executable()
+	t.Setenv("PATH", t.TempDir())
+	var out strings.Builder
+	g := guide{in: bufio.NewReader(strings.NewReader("\n/no/such/agy\n" + self + "\n\n\n")), out: &out}
+	all, set := g.locate() // Claude Code: none; Copilot: a mistake, then this program; agy, OpenCode: none
+	if len(all) != 1 || all[0].command != "copilot" || len(set) != 1 || set["agent.copilot"] != `"`+self+`"` {
+		t.Errorf("%+v %v\n%s", all, set, out.String())
+	}
+	path := filepath.Join(t.TempDir(), "swoop", "config")
+	configure(path, set)
+	configure(path, set)
+	if b, _ := os.ReadFile(path); strings.Count(string(b), "\nagent.copilot = ") != 1 {
+		t.Errorf("%s", b)
 	}
 }
 

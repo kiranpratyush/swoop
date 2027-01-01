@@ -7,16 +7,20 @@ unix() { if command -v cygpath >/dev/null; then cygpath "$1"; else echo "$1"; fi
 if [ "$(go env GOOS)" = windows ]; then
   go build -trimpath -ldflags "-s -w" -o "$out/swoop.exe" .
   cp "$(unix "$(module github.com/k2-fsa/sherpa-onnx-go-windows)")"/lib/x86_64-pc-windows-gnu/*.dll "$out/"
-  for d in libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll; do f=$(which $d 2>/dev/null) && cp "$f" "$out/" || true; done
+  for d in libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll; do
+    # On Linux they are with the cross compiler, and there with 24 MB for debuggers.
+    f=$(which $d 2>/dev/null || "${CC:-gcc}" -print-file-name=$d)
+    if [ -f "$f" ]; then cp "$f" "$out/"; "$("${CC:-gcc}" -print-prog-name=strip)" --strip-unneeded "$out/$d"; fi
+  done
 else
   go build -trimpath -ldflags "-s -w" -o "$out/swoop" .
   cp "$(module github.com/k2-fsa/sherpa-onnx-go-linux)"/lib/x86_64-unknown-linux-gnu/*.so "$out/"
   chmod u+w "$out"/*.so
   patchelf --set-rpath '$ORIGIN' "$out/swoop" "$out"/*.so
+  cp desktop/swoop* "$out/" # the icon, and what it starts
 fi
 cp LICENSE THIRD_PARTY.md "$out/licences/"
 cp .github/licences/GPL-3.0.txt "$out/licences/espeak-ng-GPL-3.0.txt"
-cp internal/studio/icons/LICENSE "$out/licences/lucide-icons-LICENSE"
 go list -deps -f '{{with .Module}}{{if .Dir}}{{.Path}} {{.Dir}}{{end}}{{end}}' . | sort -u | while read -r m d; do
   for f in "$(unix "$d")"/LICEN[CS]E* "$(unix "$d")"/NOTICE*; do
     if [ -f "$f" ]; then cp "$f" "$out/licences/$(echo "$m" | tr / _)-$(basename "$f")"; fi

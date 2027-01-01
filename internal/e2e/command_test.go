@@ -20,7 +20,7 @@ func TestCommandNeedsApproval(t *testing.T) {
 	}
 	w := setupApp(t, "", touch("one"), reply{text: "Left it."}, touch("two"), reply{text: "Made it."})
 	there := func(name string) bool { _, err := os.Stat(filepath.Join(filepath.Dir(w.log), name)); return err == nil }
-	out, in := w.session("-via", "api", "-brain=off", "-voice=false")
+	out, in := w.session("-via", "api", "-planner=off", "-voice=false")
 	asked := func(n int) func() bool {
 		return func() bool { return strings.Count(out.String(), "Allow this?") == n }
 	}
@@ -65,7 +65,7 @@ func TestTrust(t *testing.T) {
 	}
 	w := setupApp(t, "", touch("one"), reply{text: "Made one."}, touch("two"), reply{text: "Left it."})
 	there := func(name string) bool { _, err := os.Stat(filepath.Join(filepath.Dir(w.log), name)); return err == nil }
-	out, in := w.session("-via", "api", "-brain=off", "-voice=false")
+	out, in := w.session("-via", "api", "-planner=off", "-voice=false")
 	toggle := func(want string) {
 		t.Helper()
 		c := exec.Command(bin, "trust")
@@ -104,7 +104,7 @@ func TestNobodyToApprove(t *testing.T) {
 // The user may think about it for longer than the CLI waits for a tool by itself.
 func TestLiveSlowApproval(t *testing.T) {
 	w := liveApp(t, "")
-	out, in := w.session("-via", "claude", "-brain", "off", "-voice=false")
+	out, in := w.session("-via", "claude", "-planner", "off", "-voice=false")
 	io.WriteString(in, "use the run tool to do exactly this: echo pear-$((40+2)) and tell me what it printed\n")
 	w.until("the question", func() bool { return strings.Contains(out.String(), "Allow this?") })
 	time.Sleep(65 * time.Second)

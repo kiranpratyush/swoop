@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/image/draw"
@@ -225,18 +226,34 @@ func (s *Server) teach(l *link) string {
 	return s.guide(l)
 }
 
-// guide explains the tools: in the words of the settings, or as briefly as the server's own
-// words can be made.
+// guide explains the tools: in the words of the settings, or else in the server's own. Those
+// are its instructions, and as briefly as can be the tools that they do not name.
 func (s *Server) guide(l *link) string {
 	if s.set.Guide != "" {
 		return "How to use " + s.name + ":\n" + s.set.Guide
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "The tools of %s, in its own words:", s.name)
+	says := ""
+	if i := l.mcp.InitializeResult(); i != nil {
+		says = strings.TrimSpace(i.Instructions)
+	}
+	if says != "" {
+		b.WriteString("\n" + clip(says, most-1000))
+	}
 	for _, t := range l.tools {
+		if names(says, t.Name) {
+			continue
+		}
 		fmt.Fprintf(&b, "\n- %s %s: %s", t.Name, arguments(t.InputSchema), clip(strings.Join(strings.Fields(t.Description), " "), 300))
 	}
 	return clip(b.String(), most)
+}
+
+// names reports whether a text speaks of a tool, and not just of a longer word.
+func names(text, name string) bool {
+	part := func(r rune) bool { return r == '_' || r == '-' || unicode.IsLetter(r) || unicode.IsDigit(r) }
+	return slices.Contains(strings.FieldsFunc(text, func(r rune) bool { return !part(r) }), name)
 }
 
 // arguments lists what a tool takes, those that it needs first and without a ?.

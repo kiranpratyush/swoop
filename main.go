@@ -13,7 +13,6 @@ import (
 	"io"
 	"math"
 	"os"
-	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
@@ -22,12 +21,13 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 
+	"swoop/internal/agents"
 	"swoop/internal/apps"
 	"swoop/internal/apps/browser"
 	"swoop/internal/apps/code"
 	"swoop/internal/desktop"
-	"swoop/internal/dirs"
 	"swoop/internal/grammar"
+	"swoop/internal/handover"
 	"swoop/internal/keys"
 	"swoop/internal/loop"
 	"swoop/internal/model"
@@ -59,9 +59,6 @@ const usage = `swoop: a low-latency computer-use agent
   swoop usage              what your requests cost, and how much of your plan is used
   swoop voice              list the recordings made with -record, and where they are
   swoop config             show the settings file, creating it if needed
-  swoop make FILE          turn Markdown on standard input into slides, a diagram, a
-                           chart or a poster; without FILE, how to write it
-  swoop mcp                offer make to any other agent, over MCP
   swoop bench              measure capture, encode and input on this machine
   swoop shot FILE.jpg      save exactly what the model would see
 
@@ -80,9 +77,9 @@ func main() {
 
 func run() error {
 	via := flag.String("via", "auto", "model access: claude (your signed-in Claude Code CLI), api (API key), or auto")
-	executor := flag.String("model", "claude-haiku-5-5", "model that acts; speed matters most here")
-	brain := flag.String("brain", "claude-sonnet-5-6", "stronger model that plans and checks alongside; off for none")
-	expert := flag.String("expert", "claude-opus-5-6", "strongest model, asked only when the others are stuck; off for none")
+	executor := flag.String("executor", "claude-haiku-5-5", "model that acts; speed matters most here")
+	brain := flag.String("planner", "claude-sonnet-5-6", "stronger model that plans and checks alongside; off for none")
+	expert := flag.String("advisor", "claude-opus-5-6", "strongest model, asked only when the others are stuck; off for none")
 	triage := flag.String("triage", "claude-haiku-5-5", "cheap model that decides whether the planner is needed; off to always ask the planner")
 	keep := flag.Bool("history", true, "remember requests and replies on this machine, so the planner learns what you usually mean")
 	effort := flag.String("effort", "", "thinking effort of the acting model (low, medium, ...); empty is none or low, whichever is the least it is known to take")
@@ -97,7 +94,7 @@ func run() error {
 	room := flag.Int64("context", 0, "tokens after which the conversation starts afresh with a summary (0: the default)")
 	pause := flag.Duration("pause", 400*time.Millisecond, "silence that ends a command")
 	patience := flag.Duration("patience", 800*time.Millisecond, "silence that ends any other sentence; more if you are cut off while thinking, less for quicker answers")
-	without := flag.String("without", "", "plugins to leave out, such as draw,studio; have studio, draw, code, browser, commands and the servers in mcp.json")
+	without := flag.String("without", "", "plugins to leave out, such as draw,handover; have draw, code, browser, commands, handover and the servers in mcp.json")
 	shortcuts := map[string]*string{
 		proc.Type: flag.String("key-type", "ctrl+alt+enter", "shortcut that opens the line to type in, from anywhere; off for none"),
 		proc.Mute: flag.String("key-mute", "ctrl+alt+m", "shortcut that turns the microphone off and on; off for none"),
@@ -112,10 +109,8 @@ func run() error {
 	beside := flag.String("cowork", askFirst, "with two screens, let swoop work on one while you use the other: a screen's name, ask, or off")
 	dry := flag.Bool("dry-run", false, "print actions without performing them")
 	takeover := flag.Bool("takeover", true, "stop when you move the mouse")
+	flag.Func("agent", "NAME=PATH of an agent that swoop may use, such as copilot=/usr/bin/copilot; can be given more than once", agents.Set)
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage); flag.PrintDefaults() }
-	flag.StringVar(executor, "executor", *executor, "same as -model")
-	flag.StringVar(brain, "planner", *brain, "same as -brain")
-	flag.StringVar(expert, "advisor", *expert, "same as -expert")
 	if err := loadConfig(configPath(), flag.CommandLine); err != nil {
 		return err
 	}
@@ -141,19 +136,18 @@ func run() error {
 		return openClips().report(os.Stdout)
 	case "usage":
 		err := usageReport(os.Stdout, openHistory().recent(1<<30), time.Now())
-		if slices.ContainsFunc([]string{*executor, *brain, *triage, *expert}, func(m string) bool { c, _ := model.Program(m); return c == "agy" }) {
-			fmt.Println("\nLeft of the plan that agy uses:")
-			c := exec.Command("agy", "usage")
-			c.Stdout, c.Stderr = os.Stdout, os.Stderr
-			c.Run()
+		shown := map[string]bool{}
+		for _, m := range []string{*executor, *brain, *triage, *expert} {
+			if name, c := model.Usage(m); c != nil && !shown[name] {
+				shown[name] = true
+				fmt.Printf("\nLeft of the plan that %s uses:\n", name)
+				c.Stdout, c.Stderr = os.Stdout, os.Stderr
+				c.Run()
+			}
 		}
 		return err
 	case "config":
 		return showConfig(os.Stdout, configPath())
-	case "make":
-		return makeFile(flag.Args()[1:], os.Stdin, os.Stdout)
-	case "mcp":
-		return tool.Serve(context.Background(), os.Stdin, os.Stdout, "swoop", workshop(dirs.Documents()).Tools())
 	case "bench":
 		return bench(dcfg)
 	case "shot":
@@ -175,6 +169,13 @@ func run() error {
 	}
 	for _, s := range added {
 		defer s.Close()
+	}
+	var others *handover.Plugin // nil if it was left out
+	for _, p := range with {
+		if h, ok := p.(*handover.Plugin); ok {
+			others = h
+			defer h.Close()
+		}
 	}
 	uses := func(name string) bool {
 		return slices.ContainsFunc(with, func(p plugin.Plugin) bool { return p.Name() == name })
@@ -232,7 +233,15 @@ func run() error {
 	if p, ok := hands.(*loop.Pair); ok {
 		held = p.Held
 	}
-	s := &session{held: held, backend: backend, desk: desk, editor: editor, past: past, habits: openHabits(past), partial: make(chan string, 1), in: make(chan event, 16), stop: make(chan struct{}, 4), mute: make(chan struct{}, 1)}
+	s := &session{held: held, backend: backend, desk: desk, editor: editor, past: past, habits: openHabits(past), partial: make(chan string, 1), in: make(chan event, 16), stop: make(chan struct{}, 4), mute: make(chan struct{}, 1), results: make(chan handover.Job, 16), permits: make(chan *permission, 16), settled: make(chan error, 1), others: others}
+	if others != nil {
+		others.Permit = func(ctx context.Context, r tool.Request) error { return s.allow(ctx, desk.Gate.Ask, r) }
+		if task == "" { // for a single task swoop has to wait for the result
+			others.Done = func(j handover.Job) { s.results <- j }
+			others.Asked = others.Done
+			others.Permit = s.permit
+		}
+	}
 	if !uses(editor.Name()) {
 		s.editor = nil
 	}
@@ -326,7 +335,7 @@ func open(via string, cfg model.Config, desk *desktop.Desktop, brain, triage, ex
 	prompt := loop.PlannerPrompt + past.prompt()
 	if via == "auto" {
 		via = "claude"
-		if _, err := exec.LookPath("claude"); err != nil || os.Getenv("ANTHROPIC_API_KEY") != "" {
+		if _, err := agents.Get("claude"); os.Getenv("ANTHROPIC_API_KEY") != "" || err != nil && os.Getenv("ANTHROPIC_AUTH_TOKEN") != "" {
 			via = "api"
 		}
 	}
@@ -400,6 +409,7 @@ type event struct {
 	eof  bool
 	hand bool   // typed
 	wav  []byte // the sound of it, if the model is to listen
+	with string // what goes with it that nobody said, such as a result to work on
 }
 
 // session joins everything the user can say or type into one stream of instructions.
@@ -416,9 +426,15 @@ type session struct {
 	model   string // that acts
 	stop    chan struct{}
 	mute    chan struct{}
-	spk     *voice.Speaker // nil unless -speak
-	ui      *ui.UI         // nil with -panel=false
-	second  voice.Second   // nil if it is not installed
+	others  *handover.Plugin  // nil if it was left out
+	results chan handover.Job // of work that other agents did, and their questions
+	permits chan *permission  // that they want
+	settled chan error        // what became of the one the user is asked for
+	open    *permission       // that one; nil if there is none
+	later   []*permission     // put off while swoop does something else
+	spk     *voice.Speaker    // nil unless -speak
+	ui      *ui.UI            // nil with -panel=false
+	second  voice.Second      // nil if it is not installed
 	lis     *voice.Listener
 	deaf    bool // was to listen, but cannot
 
@@ -605,7 +621,13 @@ func errText(err error) string {
 }
 
 func (s *session) loop() error {
+	remind := time.NewTicker(3 * time.Minute)
+	defer remind.Stop()
 	for {
+		permits := s.permits
+		if s.reopen(); s.open != nil {
+			permits = nil // one at a time
+		}
 		if s.lis == nil {
 			fmt.Fprint(os.Stderr, "> ")
 		}
@@ -613,6 +635,17 @@ func (s *session) loop() error {
 		case <-s.stop:
 			fmt.Fprintln(os.Stderr)
 			return nil
+		case j := <-s.results: // between requests, so that it interrupts nothing
+			s.postpone()
+			s.handed(j)
+		case q := <-permits:
+			s.put(q)
+		case err := <-s.settled:
+			s.settle(err)
+		case <-remind.C: // the panel shows a question only for a while
+			if open := s.waiting(); len(open) > 0 && s.open == nil {
+				s.question(open[0])
+			}
 		case e := <-s.in:
 			if e.eof && s.lis == nil {
 				if s.deaf { // started without a terminal, but there is the panel
@@ -620,10 +653,17 @@ func (s *session) loop() error {
 				}
 				return nil
 			}
-			if e.text == "" {
+			if e.stop && s.open != nil {
+				s.desk.Gate.Answer(false)
+			}
+			if e.text == "" || s.answers(e) {
 				continue
 			}
-			if speech.Filler(e.text, time.Since(s.asked) < 90*time.Second) {
+			s.postpone()
+			if s.others != nil {
+				e.with = s.others.Open()
+			}
+			if speech.Filler(e.text, e.with != "" || time.Since(s.asked) < 90*time.Second) {
 				s.ui.Idle("", false)
 				continue
 			}
@@ -643,6 +683,32 @@ func (s *session) loop() error {
 			}
 		}
 	}
+}
+
+// handed takes back what another agent was given to do: it is shown to the user, and swoop
+// goes on with it if that was the plan.
+func (s *session) handed(j handover.Job) {
+	if j.Question != "" {
+		if slices.ContainsFunc(s.waiting(), func(o handover.Job) bool { return o.ID == j.ID && o.Question == j.Question }) {
+			s.question(j)
+		}
+		return
+	}
+	if j.Stopped() {
+		return
+	}
+	sum := j.Summary()
+	fmt.Fprintf(os.Stderr, "\r\033[K%s\n", j.Result())
+	s.past.add(entry{At: time.Now(), Said: "(job " + fmt.Sprint(j.ID) + " for " + j.Agent + ") " + j.Task, Reply: sum, Outcome: "done"})
+	if j.Err == nil && j.Then != "" {
+		err := s.work(event{text: j.Then, with: "(" + j.Agent + " has finished what you handed over for the user. This is what you were to do with the result then. Do not hand it over again.)\n" + j.Result()})
+		if err == nil {
+			return
+		}
+		fmt.Fprintln(os.Stderr, "swoop:", err)
+	}
+	s.backend.Aside(fmt.Sprintf("job %d of %s ended; handover op result has its answer", j.ID, j.Agent))
+	s.tell(sum, j.Err != nil)
 }
 
 // tell shows a reply where the user is looking, not only in the terminal.
@@ -697,10 +763,14 @@ func mics(choice string) error {
 
 // full is what a model is given: both hearings, if they differ.
 func (e event) full() string {
-	if e.alt == "" {
-		return e.text
+	s := e.text
+	if e.alt != "" {
+		s = fmt.Sprintf("%s\n(The other recogniser heard: %q)", e.text, e.alt)
 	}
-	return fmt.Sprintf("%s\n(The other recogniser heard: %q)", e.text, e.alt)
+	if e.with != "" {
+		s += "\n" + e.with
+	}
+	return s
 }
 
 // learn passes on the names now on show, so that they are recognised when spoken.
@@ -1073,7 +1143,7 @@ func (s *session) work(first event) error {
 		case out.err != nil:
 			note.Outcome = out.err.Error()
 		}
-		if note.Outcome == "done" && len(said) == 1 && s.backend.Stretches() == 1 && !s.dry && note.Reply != "-" && !strings.HasSuffix(note.Reply, "?") {
+		if note.Outcome == "done" && first.with == "" && len(said) == 1 && s.backend.Stretches() == 1 && !s.dry && note.Reply != "-" && !strings.HasSuffix(note.Reply, "?") {
 			s.habits.learn(said[0], focus, s.desk.Script())
 		}
 		if note.Reply != "-" { // not meant for us, so not ours to keep

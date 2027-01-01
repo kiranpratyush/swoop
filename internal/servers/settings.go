@@ -1,5 +1,5 @@
 // Package servers makes plugins of other programs that offer tools over the Model Context
-// Protocol: Brain Ink, a calendar, an issue tracker. A new one takes a few lines of settings
+// Protocol: a notebook, a calendar, an issue tracker. A new one takes a few lines of settings
 // and no code.
 //
 // They cost nothing until they are used. A model is told in one line that a program is there;
@@ -14,7 +14,6 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -37,7 +36,7 @@ type Settings struct {
 
 	// About is the one line a model always sees.
 	About string `json:"about"`
-	// Guide explains the tools, in place of the server's own descriptions.
+	// Guide explains the tools, in place of what the server says of them itself.
 	Guide string `json:"guide"`
 	// Tools are those to offer. Empty for all.
 	Tools []string `json:"tools"`
@@ -51,23 +50,6 @@ type Settings struct {
 	// Timeout is how long a tool may take, such as "30s".
 	Timeout string `json:"timeout"`
 	Off     bool   `json:"off"`
-
-	own bool // comes with swoop, and is trusted with its whole environment
-}
-
-// known are servers that need no settings. They are there if their program is.
-var known = map[string]Settings{
-	"brainink": {
-		Command: "brain-ink", Args: []string{"mcp"}, Allow: []string{"*"}, Timeout: "20m",
-		Window: []string{"brain-ink", "brain ink"}, Context: "brainink://context", own: true,
-		About: `Brain Ink, the user's handwriting notebooks on this computer and their tablet. Prefer it to the mouse and to screenshots for writing, drawing, reading, asking, imagining or turning pages there. Its tools: navigate {action: page, next_page, prev_page, open, new, undo, redo; value}, ask {kind: ask, check, explain, draw, imagine; text}, write_on_page {commands: NOTE | text}, look_at_page {page}.`,
-		Guide: `All of these also take target ("desktop" or "tablet"), and all but navigate take notebook (a title) and page. Leave them out for what is open.
-- navigate: action is next_page, prev_page, page, open, new, paper, template, undo, redo or export_pdf. value is the page number, the notebook's title, the paper (white, cream, sepia, green, grey, night) or the template (dots, grid, crosses).
-- write_on_page: writes and draws by hand on the page and never moves the pointer. commands has one per line, on a page of 1200x1700: NOTE | text (finds free space itself), TEXT x y | text, BOX x y w h | label, ELLIPSE cx cy rx ry | label, ARROW x1,y1 x2,y2, LINE x1,y1 x2,y2, COLOR name, ERASE ALL (only its own ink).
-- look_at_page: a picture of the page, with orange numbers on what is there. NOTE 7 | text, UNDERLINE 7, CIRCLE 7 and ARROW 3 7 go by these numbers.
-- ask: Brain Ink's own agent answers on the page. kind is ask, explain, check, draw or answer, text the question, agent one of claude, agy, opencode, deepseek if the user names one. With kind imagine, an image model on this computer makes a picture of text; no agent sees it. It can take minutes.
-- look_at_notebook: all pages at a glance, and what other notebooks there are. find_picture {query}: reference pictures, to draw with SKETCH id width | caption.`,
-	},
 }
 
 // Path is where the settings are.
@@ -75,11 +57,11 @@ func Path() string { return filepath.Join(dirs.Config(), "swoop", "mcp.json") }
 
 var plain = regexp.MustCompile(`^[a-z][a-z0-9_]{0,30}$`)
 
-// Load reads the settings, and adds what is known and installed. A missing file is fine; a
-// mistake in it is not.
+// Load reads the settings. What is not in them is not used. A missing file is fine; a mistake
+// in it is not.
 func Load(path string) ([]*Server, error) {
 	var file struct {
-		Servers map[string]json.RawMessage `json:"mcpServers"`
+		Servers map[string]Settings `json:"mcpServers"`
 	}
 	b, err := os.ReadFile(path)
 	if err == nil {
@@ -88,25 +70,9 @@ func Load(path string) ([]*Server, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	all := map[string]Settings{}
-	for name, s := range known {
-		if _, err := exec.LookPath(s.Command); err == nil {
-			all[name] = s
-		}
-	}
-	for name, raw := range file.Servers {
-		s := known[name] // what the file leaves out stays as it was
-		if err := json.Unmarshal(raw, &s); err != nil {
-			return nil, fmt.Errorf("%s: %s: %w", path, name, err)
-		}
-		if known[name].Command != s.Command {
-			s.own = false
-		}
-		all[name] = s
-	}
 	var out []*Server
-	for _, name := range slices.Sorted(maps.Keys(all)) { // always in the same order, or the prompt is not cached
-		s := all[name]
+	for _, name := range slices.Sorted(maps.Keys(file.Servers)) { // always in the same order, or the prompt is not cached
+		s := file.Servers[name]
 		if s.Off {
 			continue
 		}

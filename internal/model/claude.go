@@ -149,7 +149,7 @@ func (c *CLI) Warm(context.Context) error {
 func (c *CLI) start() (process, error) {
 	schema, _ := json.Marshal(actTool(toolsOf(c.env)))
 	hint := cliHint + pixelHint
-	if isGemini(c.cfg.Model) {
+	if programFor(c.cfg.Model).grid {
 		hint = cliHint + gridHint
 	}
 	return startCLI(c.dir, c.cfg.Model, c.cfg.Effort, c.cfg.prompt(c.env)+hint, &actor{c.url, c.token, schema})
@@ -400,10 +400,6 @@ func (c *CLI) earlier() string {
 // old screenshots included, which costs time and money and ends in a slow compaction.
 const tooLong = 60_000
 
-// tooSeen is the same for Gemini. Old pictures slow it down far more: 30 of them take it
-// from 3 seconds a turn to 5.
-const tooSeen = 25_000
-
 // remember notes how a request went. If the conversation has become overlong, a fresh one
 // gets ready beside it, and takes over with the next request that finds it ready.
 func (c *CLI) remember(task, reply string) {
@@ -438,10 +434,7 @@ func (c *CLI) limit() int64 {
 	if c.cfg.Context > 0 {
 		return c.cfg.Context
 	}
-	if isGemini(c.cfg.Model) {
-		return tooSeen
-	}
-	return tooLong
+	return programFor(c.cfg.Model).room
 }
 
 func (c *CLI) finishAll() {
@@ -459,7 +452,7 @@ func (c *CLI) batch(id string) *batch {
 	defer c.mu.Unlock()
 	b := c.batches[id]
 	if b == nil {
-		b = newBatch(c.ctx, &runner{env: c.env, log: c.cfg.Log, start: c.asked, grid: isGemini(c.cfg.Model)}, c.last)
+		b = newBatch(c.ctx, &runner{env: c.env, log: c.cfg.Log, start: c.asked, grid: programFor(c.cfg.Model).grid}, c.last)
 		c.batches[id], c.last = b, b
 	}
 	return b

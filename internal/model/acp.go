@@ -1,37 +1,32 @@
 package model
 
 import (
-	"bufio"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os/exec"
-	"strings"
 	"sync"
 	"time"
+
+	"swoop/internal/acp"
 )
 
-// acpProc is one warm CLI that is spoken to in the Agent Client Protocol: JSON-RPC, one
-// message per line, over its standard input and output.
+// acpProc is one warm CLI that is spoken to in the Agent Client Protocol. What it says is
+// turned into the events of Claude Code.
 type acpProc struct {
 	child
 	dialect
+	conn *acp.Conn
 
 	ready chan struct{} // closed once there is a session, or never will be
-	once  sync.Once     // closes it
 
-	mu      sync.Mutex // guards writing and the fields below
+	mu      sync.Mutex // guards the fields below
 	broken  error      // why there is no session
-	next    int
-	waiting map[int]func(json.RawMessage, error)
-	session string
-	listens bool   // takes sound
+	session acp.Session
 	asked   int    // the message being answered
 	halted  bool   // it was interrupted
 	taken   func() // called once another message has taken its place; may be nil
 	prompt  string // told with the first message: the protocol has no other place for it
-	text    strings.Builder
 }
 
 // dialect is where one CLI differs from another. All but the name may be left out.
@@ -39,30 +34,9 @@ type dialect struct {
 	name    string
 	unseen  bool                                // the model gets no pictures from a tool's result
 	notices bool                                // text without a message ID is a notice, not the model's
-	tune    func(acpSession) *acpCall           // a setting to change before the first message
+	tune    func(*acp.Conn, acp.Session) error  // what to change before the first message
 	allow   func(toolCall json.RawMessage) bool // whether it may use a tool it asks for; by default none
 	over    func(session string)                // cleans up when it has ended
-}
-
-type acpSession struct {
-	SessionID     string
-	Models        *struct{}
-	ConfigOptions []acpOption
-}
-
-type acpOption struct {
-	ID, Category string
-	Options      []struct{ Value string }
-}
-
-type acpCall struct {
-	method string
-	params map[string]any
-	must   bool // there is no going on without it
-}
-
-func (s acpSession) option(id, value string, must bool) *acpCall {
-	return &acpCall{"session/set_config_option", map[string]any{"sessionId": s.SessionID, "configId": id, "value": value}, must}
 }
 
 // startACP starts a CLI and, without waiting for it, a session.
@@ -71,144 +45,100 @@ func startACP(cmd *exec.Cmd, dir, model, prompt string, act *actor, d dialect) (
 	if err != nil {
 		return nil, err
 	}
-	p := &acpProc{child: c, dialect: d, ready: make(chan struct{}), waiting: map[int]func(json.RawMessage, error){}, prompt: prompt}
-	go p.read(out)
-	servers := []any{}
+	p := newACP(c, acp.NewLines(c.stdin, out), prompt, d)
+	var servers []any
 	if act != nil {
 		servers = append(servers, map[string]any{"type": "http", "name": "swoop", "url": act.url,
 			"headers": []any{map[string]string{"name": "Authorization", "value": "Bearer " + act.token}}})
 	}
-	// Each step starts the next one; the first that fails ends it.
-	step := func(method string, params map[string]any, then func(json.RawMessage)) {
-		err := p.call(method, params, func(r json.RawMessage, err error) {
-			if err != nil {
-				p.opened(err)
-				return
-			}
-			then(r)
-		})
-		if err != nil {
-			p.opened(fmt.Errorf("the %s CLI does not listen: %w %s", p.name, err, p.errs))
-		}
-	}
-	step("initialize", map[string]any{
-		"protocolVersion":    1,
-		"clientInfo":         map[string]any{"name": "swoop", "version": "1"},
-		"clientCapabilities": map[string]any{"fs": map[string]any{"readTextFile": false, "writeTextFile": false}, "terminal": false},
-	}, func(r json.RawMessage) {
-		var can struct {
-			AgentCapabilities struct{ PromptCapabilities struct{ Audio bool } }
-		}
-		json.Unmarshal(r, &can)
-		p.mu.Lock()
-		p.listens = can.AgentCapabilities.PromptCapabilities.Audio
-		p.mu.Unlock()
-		step("session/new", map[string]any{"cwd": dir, "mcpServers": servers}, func(r json.RawMessage) {
-			var s acpSession
-			if err := json.Unmarshal(r, &s); err != nil {
-				p.opened(err)
-				return
-			}
-			p.mu.Lock()
-			p.session = s.SessionID
-			p.mu.Unlock()
-			var set *acpCall
-			if p.tune != nil {
-				set = p.tune(s)
-			}
-			if set == nil {
-				p.opened(nil)
-				return
-			}
-			err := p.call(set.method, set.params, func(_ json.RawMessage, err error) {
-				if err != nil && set.must {
-					p.opened(fmt.Errorf("model %q: %w", model, err))
-					return
-				}
-				p.opened(nil)
-			})
-			if err != nil {
-				p.opened(err)
-			}
-		})
-	})
+	go func() {
+		p.opened(p.open(dir, servers))
+		p.follow()
+	}()
 	return p, nil
 }
 
-// opened ends the wait for a session, with the reason if there is none.
-func (p *acpProc) opened(err error) {
-	p.once.Do(func() {
-		p.mu.Lock()
-		p.broken = err
-		p.mu.Unlock()
-		close(p.ready)
-	})
+func newACP(c child, l *acp.Lines, prompt string, d dialect) *acpProc {
+	p := &acpProc{child: c, dialect: d, ready: make(chan struct{}), prompt: prompt}
+	p.conn = &acp.Conn{Lines: l, Notices: d.notices, Permit: d.allow, Began: p.began, Usage: p.used}
+	return p
 }
 
-func (p *acpProc) write(v map[string]any) error {
-	v["jsonrpc"] = "2.0"
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
+func (p *acpProc) open(dir string, servers []any) (acp.Session, error) {
+	s, err := p.conn.Open(dir, "", servers...)
+	if err == nil && p.tune != nil {
+		err = p.tune(p.conn, s)
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	_, err = p.stdin.Write(append(b, '\n'))
-	return err
+	if err != nil {
+		err = fmt.Errorf("the %s CLI gives no session: %w %s", p.name, err, p.errs)
+	}
+	return s, err
 }
 
-func (p *acpProc) call(method string, params any, then func(json.RawMessage, error)) error {
-	return p.write(p.request(method, params, then))
+// opened ends the wait for a session, with the reason if there is none.
+func (p *acpProc) opened(s acp.Session, err error) {
+	p.mu.Lock()
+	p.session, p.broken = s, err
+	p.mu.Unlock()
+	close(p.ready)
 }
 
-func (p *acpProc) request(method string, params any, then func(json.RawMessage, error)) map[string]any {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.next++
-	p.waiting[p.next] = then
-	return map[string]any{"id": p.next, "method": method, "params": params}
+// follow sees to all that the CLI says, until it ends.
+func (p *acpProc) follow() {
+	defer close(p.events)
+	for p.conn.Next() == nil {
+	}
+	p.events <- cliEvent{err: fmt.Errorf("the %s CLI exited: %s", p.name, p.errs)}
 }
 
 // soundHint goes with a recording. The transcript stays, for what the sound leaves open.
 const soundHint = "(The recording is the user saying this. The transcript above was made by weaker recognisers: where they differ, trust what you hear.)"
 
+func jpegOf(b []byte) any {
+	return map[string]any{"type": "image", "mimeType": "image/jpeg", "data": base64.StdEncoding.EncodeToString(b)}
+}
+
 func (p *acpProc) say(jpeg []byte, sounds [][]byte, texts ...string) error {
 	<-p.ready
 	p.mu.Lock()
-	session, err, listens := p.session, p.broken, p.listens
+	if p.broken != nil {
+		defer p.mu.Unlock()
+		return p.broken
+	}
 	if p.prompt != "" {
 		texts = append([]string{"<instructions>\n" + p.prompt + "\n</instructions>\n\n"}, texts...)
 		p.prompt = ""
 	}
-	p.text.Reset()
 	p.halted, p.taken = false, nil
+	listens := p.session.Listens
 	p.mu.Unlock()
-	if err != nil {
-		return err
-	}
+	p.conn.Forget()
 	var content []any
 	if jpeg != nil {
-		content = append(content, map[string]any{"type": "image", "mimeType": "image/jpeg", "data": base64.StdEncoding.EncodeToString(jpeg)})
+		content = append(content, jpegOf(jpeg))
 	}
 	for _, t := range texts {
-		content = append(content, map[string]any{"type": "text", "text": t})
+		content = append(content, acp.Text(t))
 	}
 	if len(sounds) > 0 && listens {
 		for _, wav := range sounds {
 			content = append(content, map[string]any{"type": "audio", "mimeType": "audio/wav", "data": base64.StdEncoding.EncodeToString(wav)})
 		}
-		content = append(content, map[string]any{"type": "text", "text": soundHint})
+		content = append(content, acp.Text(soundHint))
 	}
-	return p.write(p.prompting(session, content))
+	return p.send(content)
 }
 
-// prompting makes a message for the model. Only the latest one ends with a result: those
-// before it end as soon as it takes their place.
-func (p *acpProc) prompting(session string, content []any) map[string]any {
-	id := 0
-	m := p.request("session/prompt", map[string]any{"sessionId": session, "prompt": content}, func(r json.RawMessage, err error) {
+// send gives the model a message. Only the latest one ends with a result: those before it
+// end as soon as it takes their place.
+func (p *acpProc) send(content []any) error {
+	p.mu.Lock()
+	p.asked++
+	mine, session := p.asked, p.session.ID
+	p.mu.Unlock()
+	return p.conn.Call("session/prompt", acp.Prompt(session, content...), func(r json.RawMessage, err error) {
 		p.mu.Lock()
-		old, taken := p.asked != id, p.taken
+		old, taken := p.asked != mine, p.taken
 		p.mu.Unlock()
 		if old {
 			if taken != nil {
@@ -218,22 +148,14 @@ func (p *acpProc) prompting(session string, content []any) map[string]any {
 		}
 		var why struct{ StopReason string }
 		json.Unmarshal(r, &why)
-		e := cliEvent{Type: "result"}
-		p.mu.Lock()
-		e.Result = strings.TrimSpace(p.text.String())
-		p.mu.Unlock()
+		e := cliEvent{Type: "result", Result: p.conn.Text()}
 		if err != nil {
-			e.IsError, e.Result = true, err.Error()
+			e.IsError, e.Result = true, p.name+": "+err.Error()
 		} else if why.StopReason == "cancelled" { // half a reply is none
 			e.IsError, e.Result = true, "it was interrupted"
 		}
 		p.events <- e
 	})
-	id = m["id"].(int)
-	p.mu.Lock()
-	p.asked = id
-	p.mu.Unlock()
-	return m
 }
 
 // show gives the pictures in a message of their own, where a tool's result cannot carry
@@ -246,18 +168,17 @@ func (p *acpProc) show(pics []picture) bool {
 	}
 	var content []any
 	for _, x := range pics {
-		content = append(content, map[string]any{"type": "text", "text": x.about},
-			map[string]any{"type": "image", "mimeType": "image/jpeg", "data": base64.StdEncoding.EncodeToString(x.jpeg)})
+		content = append(content, acp.Text(x.about), jpegOf(x.jpeg))
 	}
 	p.mu.Lock()
 	if p.halted {
 		p.mu.Unlock()
 		return true // it would start the work again
 	}
-	session, in := p.session, make(chan struct{})
+	in := make(chan struct{})
 	p.taken = sync.OnceFunc(func() { close(in) })
 	p.mu.Unlock()
-	if p.write(p.prompting(session, content)) != nil {
+	if p.send(content) != nil {
 		return false
 	}
 	select {
@@ -278,145 +199,35 @@ func (p *acpProc) warm() bool {
 
 func (p *acpProc) interrupt() error {
 	p.mu.Lock()
-	session := p.session
+	session := p.session.ID
 	p.halted = true
 	p.mu.Unlock()
 	if session == "" {
 		return nil
 	}
-	return p.write(map[string]any{"method": "session/cancel", "params": map[string]any{"sessionId": session}})
+	return p.conn.Send(acp.Cancel(session))
 }
 
 func (p *acpProc) kill() {
 	p.child.kill()
 	if p.over != nil {
 		p.mu.Lock()
-		session := p.session
+		session := p.session.ID
 		p.mu.Unlock()
 		p.over(session)
 	}
 }
 
-type acpMessage struct {
-	ID     json.RawMessage
-	Method string
-	Params json.RawMessage
-	Result json.RawMessage
-	Error  *struct {
-		Message string
-		Data    json.RawMessage
+func (p *acpProc) used(u acp.Usage) {
+	t := u.Meta.Antigravity.TurnUsage
+	cached := min(t.CachedReadTokens, u.Used)
+	var e cliEvent
+	e.Type, e.Event.Type = "stream_event", "message_delta"
+	e.Event.Usage = cliUsage{In: u.Used - cached, Read: cached, Out: t.OutputTokens}
+	if u.Used == 0 {
+		e.Event.Usage.In, e.Event.Usage.Read = t.InputTokens, t.CachedReadTokens
 	}
-}
-
-// read turns what the CLI says into the events of Claude Code.
-func (p *acpProc) read(out io.Reader) {
-	defer close(p.events)
-	br := bufio.NewReaderSize(out, 1<<20)
-	for {
-		line, err := br.ReadBytes('\n')
-		if err != nil {
-			gone := fmt.Errorf("the %s CLI exited: %s", p.name, p.errs)
-			select {
-			case <-p.ready:
-				p.events <- cliEvent{err: gone}
-			default:
-				p.opened(gone) // it never got as far as a session
-			}
-			return
-		}
-		var m acpMessage
-		if json.Unmarshal(line, &m) != nil {
-			continue
-		}
-		switch {
-		case m.Method == "session/update":
-			p.update(m.Params)
-		case m.Method == "session/request_permission":
-			p.write(map[string]any{"id": m.ID, "result": map[string]any{"outcome": p.permit(m.Params)}})
-		case m.Method != "" && m.ID != nil:
-			p.write(map[string]any{"id": m.ID, "error": map[string]any{"code": -32601, "message": "method not found"}})
-		case m.Method == "" && m.ID != nil:
-			var id int
-			json.Unmarshal(m.ID, &id)
-			p.mu.Lock()
-			then := p.waiting[id]
-			delete(p.waiting, id)
-			p.mu.Unlock()
-			switch {
-			case then == nil:
-			case m.Error != nil:
-				then(nil, fmt.Errorf("%s: %s %s", p.name, m.Error.Message, clip(string(m.Error.Data), 200)))
-			default:
-				then(m.Result, nil)
-			}
-		}
-	}
-}
-
-// permit answers a request to use a tool.
-func (p *acpProc) permit(params json.RawMessage) map[string]any {
-	var q struct {
-		ToolCall json.RawMessage
-		Options  []struct{ OptionID, Kind string }
-	}
-	json.Unmarshal(params, &q)
-	kind := "reject_once"
-	if p.allow != nil && p.allow(q.ToolCall) {
-		kind = "allow_once"
-	}
-	for _, o := range q.Options {
-		if o.Kind == kind {
-			return map[string]any{"outcome": "selected", "optionId": o.OptionID}
-		}
-	}
-	return map[string]any{"outcome": "cancelled"}
-}
-
-func (p *acpProc) update(params json.RawMessage) {
-	var q struct {
-		Update struct {
-			SessionUpdate, MessageID string
-			Content                  json.RawMessage // a list in some updates, which do not matter here
-			Used                     int64
-			Meta                     struct {
-				Antigravity struct {
-					TurnUsage struct{ InputTokens, CachedReadTokens, OutputTokens int64 }
-				}
-			} `json:"_meta"`
-		}
-	}
-	if json.Unmarshal(params, &q) != nil {
-		return
-	}
-	switch u := q.Update; u.SessionUpdate {
-	case "agent_message_chunk":
-		var c struct{ Text string }
-		if json.Unmarshal(u.Content, &c); c.Text == "" || p.notices && u.MessageID == "" {
-			return
-		}
-		p.mu.Lock()
-		first := p.text.Len() == 0
-		p.text.WriteString(c.Text)
-		p.mu.Unlock()
-		if first {
-			p.began()
-		}
-	case "tool_call":
-		p.mu.Lock()
-		p.text.Reset() // what it said before acting is not the reply
-		p.mu.Unlock()
-		p.began()
-	case "usage_update":
-		t := u.Meta.Antigravity.TurnUsage // only agy says how much of it was cached
-		cached := min(t.CachedReadTokens, u.Used)
-		var e cliEvent
-		e.Type, e.Event.Type = "stream_event", "message_delta"
-		e.Event.Usage = cliUsage{In: u.Used - cached, Read: cached, Out: t.OutputTokens}
-		if u.Used == 0 {
-			e.Event.Usage.In, e.Event.Usage.Read = t.InputTokens, t.CachedReadTokens
-		}
-		p.events <- e
-	}
+	p.events <- e
 }
 
 func (p *acpProc) began() {

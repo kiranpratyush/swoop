@@ -3,5 +3,5 @@ package vscode
 
 import "embed"
 
-//go:embed package.json extension.js dictate.js
+//go:embed package.json extension.js dictate.js brainink.js
 var Files embed.FS

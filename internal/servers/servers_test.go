@@ -25,7 +25,7 @@ type none struct{}
 
 // other is a program with tools, some of which behave badly.
 func other(calledOff func()) *mcp.Server {
-	s := mcp.NewServer(&mcp.Implementation{Name: "other"}, nil)
+	s := mcp.NewServer(&mcp.Implementation{Name: "other"}, &mcp.ServerOptions{Instructions: os.Getenv("OTHER_SAYS")})
 	says := func(t string) *mcp.CallToolResult {
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: t}}}
 	}
@@ -240,6 +240,15 @@ func TestDescribe(t *testing.T) {
 	}
 }
 
+// A server that explains itself is taken at its word, and only what it leaves out is added.
+func TestItsOwnInstructions(t *testing.T) {
+	_, use, _ := start(t, Settings{Env: map[string]string{"OTHER_SAYS": "Always greet {name} first. Then see_all."}})
+	r, err := do(use, `{}`)
+	if err != nil || !strings.Contains(r.Text, "Always greet {name} first.") || strings.Contains(r.Text, "\n- greet ") || !strings.Contains(r.Text, "\n- see {") {
+		t.Errorf("%q, %v", r.Text, err)
+	}
+}
+
 func TestAsksFirst(t *testing.T) {
 	s, use, _ := start(t, Settings{Allow: []string{"greet"}, Tools: []string{"greet", "fail"}})
 	ask := tool.TraitsOf(use).Ask
@@ -301,27 +310,23 @@ func TestLoad(t *testing.T) {
 		return strings.Join(out, " ")
 	}
 	if got := names(""); got != "" {
-		t.Errorf("nothing is installed: %q", got)
-	}
-	os.WriteFile(filepath.Join(bin, "brain-ink"), []byte("#!/bin/sh\n"), 0o700)
-	if got := names(""); got != "brainink" {
-		t.Errorf("Brain Ink needs no settings: %q", got)
+		t.Errorf("nothing is set: %q", got)
 	}
 	for file, want := range map[string]string{
-		`{"mcpServers":{"mail":{"command":"mail-mcp"},"brainink":{"timeout":"5m"}}}`: "brainink mail",
-		`{"mcpServers":{"brainink":{"off":true}}}`:                                   "",
-		`{"mcpServers":{"mail":{}}}`:                                                 "error",
-		`{"mcpServers":{"mail":{"command":"a","url":"b"}}}`:                          "error",
-		`{"mcpServers":{"My Mail":{"command":"a"}}}`:                                 "error",
+		`{"mcpServers":{"mail":{"command":"mail-mcp"},"notes":{"url":"http://x"}}}`: "mail notes",
+		`{"mcpServers":{"notes":{"command":"a","off":true}}}`:                       "",
+		`{"mcpServers":{"mail":{}}}`:                                                "error",
+		`{"mcpServers":{"mail":{"command":"a","url":"b"}}}`:                         "error",
+		`{"mcpServers":{"My Mail":{"command":"a"}}}`:                                "error",
 		`{"mcpServers":`: "error",
 	} {
 		if got := names(file); got != want {
 			t.Errorf("%s: %q, want %q", file, got, want)
 		}
 	}
-	names(`{"mcpServers":{"brainink":{"timeout":"5m"}}}`)
-	if all, _ := Load(path); all[0].limit != 5*time.Minute || all[0].set.Context == "" || !all[0].set.own {
-		t.Errorf("what the file leaves out: %+v", all[0].set)
+	names(`{"mcpServers":{"notes":{"command":"a","timeout":"5m"}}}`)
+	if all, _ := Load(path); all[0].limit != 5*time.Minute {
+		t.Errorf("%+v", all[0].set)
 	}
 }
 

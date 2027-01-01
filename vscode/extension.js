@@ -1,4 +1,5 @@
-// Serves one JSON request per line on a private unix socket. swoop is the only client.
+// Serves one JSON request per line on a private unix socket. Its clients are swoop and, for the ops
+// in `aside`, Brain Ink.
 // Everything here works on the editor's own model of the code, so it is exact, does not
 // depend on Vim mode or on what is visible, and every change can be undone with ctrl+z.
 const vscode = require("vscode");
@@ -7,6 +8,7 @@ const net = require("net");
 const path = require("path");
 const crypto = require("crypto");
 const { execFile } = require("child_process");
+const brainink = require("./brainink.js");
 const { dictate, continues, ended } = require("./dictate.js");
 
 const seen = new Map(); // document -> version swoop last saw, so it never edits stale lines
@@ -441,10 +443,50 @@ const ops = {
   },
 };
 
+// What Brain Ink asks. swoop is not told of it, and what swoop has seen stays as it was, so that it
+// never edits lines on the strength of a look that it didn't have.
+const aside = {
+  windows: async () => ({ folders: folders().map((f) => f.uri.fsPath), at: vscode.window.state.focused ? Date.now() : lastFocus }),
+
+  // reveal shows lines of a file in the open folder. text is what is on them, if that has moved.
+  async reveal({ path: p, line, last, text }) {
+    if (!p) throw new Error("reveal needs a path");
+    const full = inside(p);
+    if (!fs.existsSync(full) || !fs.statSync(full).isFile()) throw new Error(`${p} is not a file`);
+    const e = await vscode.window.showTextDocument(vscode.Uri.file(full), { preview: true });
+    if (line) {
+      const doc = e.document, first = brainink.nearest(doc.lineCount, (i) => doc.lineAt(i).text, text, line - 1);
+      jump(e, first + 1);
+      if (last > line) {
+        const end = Math.min(first + last - line, doc.lineCount - 1);
+        e.selection = new vscode.Selection(e.selection.start.line, 0, end, doc.lineAt(end).text.length);
+        e.revealRange(e.selection, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+      }
+    }
+    return { file: rel(e.document.uri) };
+  },
+};
+
+// openInBrainInk shows the cursor's line, or the selected ones, in the notebook.
+async function openInBrainInk() {
+  try {
+    const e = editor(), doc = e.document, s = e.selection;
+    if (doc.uri.scheme !== "file") throw new Error("only files on this computer can be shown in Brain Ink");
+    const first = s.start.line, last = s.end.line > first && s.end.character === 0 ? s.end.line - 1 : s.end.line;
+    const q = { path: doc.uri.fsPath, line: first + 1, last: last + 1 };
+    if (doc.isDirty && !secretFile(doc.uri.path)) { // it reads the saved file, where they may be on other lines
+      q.text = [];
+      for (let i = first; i <= last && i < first + 60; i++) q.text.push(doc.lineAt(i).text);
+    }
+    await brainink.open(q);
+  } catch (e) { vscode.window.showWarningMessage(String((e && e.message) || e)); }
+}
+
 async function answer(line) {
   let error, text = "";
   try {
     const q = JSON.parse(line);
+    if (Object.hasOwn(aside, q.op)) return await aside[q.op](q).catch((e) => ({ error: String((e && e.message) || e) }));
     if (q.op === "preview") { ops.preview(q).catch(() => {}); return { text }; } // cheap, and never waited for
     clearGhost();
     if (!Object.hasOwn(ops, q.op)) throw new Error(`unknown op "${q.op}"`);
@@ -469,8 +511,9 @@ function serve(sock) {
 }
 
 exports.activate = (ctx) => {
+  ctx.subscriptions.push(vscode.commands.registerCommand("swoop.openInBrainInk", openInBrainInk));
   const windows = process.platform === "win32";
-  const base = windows ? process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "swoop", "run") : process.env.XDG_RUNTIME_DIR;
+  const base = windows ? process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "swoop", "run") : brainink.runtimes()[0];
   if (!base) return;
   const dir = path.join(base, "swoop-code"); // the runtime directory is private to this user
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });

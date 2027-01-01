@@ -8,14 +8,17 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"swoop/internal/agents"
 	"swoop/internal/setup"
 	"swoop/internal/voice"
 	"swoop/vscode"
@@ -27,21 +30,21 @@ type agent struct {
 	settings      map[string]string // what the settings file says to use it
 	planner       string            // the model it offers to plan beside another that acts, if any
 	signIn        string            // what the user does to sign in
-	signedIn      func(context.Context) bool
+	signedIn      func(ctx context.Context, path string) bool
 	get           string // where it comes from
 }
 
-var agents = []agent{
+var models = []agent{
 	{name: "Claude Code", command: "claude", signIn: "run: claude", get: "https://claude.com/claude-code",
 		settings: map[string]string{"executor": "claude-haiku-5-5", "planner": "claude-sonnet-5-6", "triage": "claude-haiku-5-5", "advisor": "claude-opus-5-6"},
-		signedIn: func(ctx context.Context) bool {
-			b, _ := exec.CommandContext(ctx, "claude", "auth", "status").Output()
+		signedIn: func(ctx context.Context, path string) bool {
+			b, _ := exec.CommandContext(ctx, path, "auth", "status").Output()
 			var s struct{ LoggedIn bool }
 			return json.Unmarshal(b, &s) == nil && s.LoggedIn
 		}},
 	{name: "GitHub Copilot", command: "copilot", signIn: "run: copilot, then /login", get: "https://github.com/github/copilot-cli",
 		settings: map[string]string{"executor": "copilot", "planner": "copilot", "triage": "copilot", "advisor": "off"},
-		signedIn: func(ctx context.Context) bool {
+		signedIn: func(ctx context.Context, _ string) bool {
 			if os.Getenv("COPILOT_GITHUB_TOKEN") != "" || exec.CommandContext(ctx, "gh", "auth", "token").Run() == nil {
 				return true
 			}
@@ -58,16 +61,51 @@ type found struct {
 	ready bool
 }
 
-// search finds the agents that are installed.
-func search() (out []found) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+// locate has the user say where each agent is. What the settings say, or else what is in the
+// PATH, is only offered. It returns those that can run swoop's models, and the settings.
+func (g guide) locate() (out []found, set map[string]string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	for _, a := range agents {
-		if _, err := exec.LookPath(a.command); err == nil {
-			out = append(out, found{a, a.signedIn == nil || a.signedIn(ctx)})
+	set = map[string]string{}
+	g.say("  swoop uses only the agents you name here. Enter takes what is in brackets; none leaves one out.")
+	for _, a := range append(slices.Clone(models), agent{name: "OpenCode, for work you hand over", command: "opencode"}) {
+		path, args := "none", ""
+		if now, err := agents.Get(a.command); err == nil {
+			path = now.Path
+			for _, x := range now.Args {
+				args += ` "` + x + `"`
+			}
+		} else if at, err := exec.LookPath(a.command); err == nil {
+			if at, err = filepath.Abs(at); err == nil {
+				path = at
+			}
+		}
+		for {
+			said := strings.Trim(g.ask(a.name+":", path), `"`)
+			if said == "none" {
+				break
+			}
+			line := `"` + said + `"` + args
+			err := agents.Set(a.command + "=" + line)
+			var is agents.Agent
+			if err == nil {
+				is, err = agents.Get(a.command)
+			}
+			if err != nil {
+				g.say("  %v", err)
+				if path = "none"; g.in == nil {
+					break
+				}
+				continue
+			}
+			set["agent."+a.command] = line
+			if a.settings != nil {
+				out = append(out, found{a, a.signedIn == nil || a.signedIn(ctx, is.Path)})
+			}
+			break
 		}
 	}
-	return out
+	return out, set
 }
 
 // guide talks to the person in front of the terminal. Without one, every question gets
@@ -105,11 +143,11 @@ func (g guide) choose(all []found) map[string]string {
 		if !a.ready {
 			state = "not signed in yet; " + a.signIn
 		}
-		g.say("  found %s (%s)", a.name, state)
+		g.say("  %s: %s", a.name, state)
 	}
 	if len(all) == 0 {
 		g.say("  swoop needs one of these to act. Install one, sign in, and run swoop setup again:")
-		for _, a := range agents {
+		for _, a := range models {
 			g.say("    %-28s %s", a.name, a.get)
 		}
 		return nil
@@ -155,12 +193,18 @@ func configure(path string, set map[string]string) error {
 		return err
 	}
 	s := string(b)
-	for _, k := range []string{"executor", "planner", "triage", "advisor"} {
+	keys := []string{"executor", "planner", "triage", "advisor"}
+	for _, k := range slices.Sorted(maps.Keys(set)) {
+		if !slices.Contains(keys, k) {
+			keys = append(keys, k)
+		}
+	}
+	for _, k := range keys {
 		v, ok := set[k]
 		if !ok {
 			continue
 		}
-		line := regexp.MustCompile(`(?m)^[ \t]*` + k + `[ \t]*=.*$`)
+		line := regexp.MustCompile(`(?m)^[ \t]*` + regexp.QuoteMeta(k) + `[ \t]*=.*$`)
 		if line.MatchString(s) {
 			s = line.ReplaceAllLiteralString(s, k+" = "+v)
 		} else {
@@ -195,11 +239,17 @@ func onboard() error {
 	}
 	g.say("\n  swoop: talk to your computer, and it does the work.\n  It uses your real mouse and keyboard, and it makes mistakes: watch it work.\n")
 
-	g.say("1/4  Looking for agents on this computer")
-	set := g.choose(search())
+	g.say("1/4  The agents on this computer")
 	path := configPath()
+	_, err := os.Stat(path)
+	all, where := g.locate()
+	if len(where) > 0 {
+		if err := configure(path, where); err != nil {
+			return err
+		}
+	}
+	set := g.choose(all)
 	if set != nil {
-		_, err := os.Stat(path)
 		if err == nil && !g.yes("You have settings already. Change the models in them?", true) {
 			g.say("  left as they are")
 		} else if err := configure(path, set); err != nil {

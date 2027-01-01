@@ -13,7 +13,7 @@ import (
 
 	"swoop/internal/plugin"
 	"swoop/internal/screen"
-	"swoop/internal/studio"
+	"swoop/internal/sketch"
 	"swoop/internal/tool"
 )
 
@@ -76,7 +76,7 @@ func (d *Draw) mix(ctx context.Context, by palette, code string) error {
 // paint puts on the colours of a picture, one coat after the other. It picks them itself, and
 // looks at the first stroke of each: only what is on the screen says how wide the brush is
 // and whether the colour was taken.
-func (d *Draw) paint(ctx context.Context, p *studio.Picture, region []int, by palette, from int, background bool) (tool.Result, error) {
+func (d *Draw) paint(ctx context.Context, p *sketch.Picture, region []int, by palette, from int, background bool) (tool.Result, error) {
 	swatches := by.swatches
 	w, h := float64(region[2]-region[0]-1), float64(region[3]-region[1]-1)
 	shades, flat := p.Shades(w, h, colours)
@@ -98,10 +98,10 @@ func (d *Draw) paint(ctx context.Context, p *studio.Picture, region []int, by pa
 		for i, k := range coats {
 			say += fmt.Sprintf(" %d: %s", i+1, shades[k].Hex)
 		}
-		if !slices.ContainsFunc(shades, func(s studio.Shade) bool { return s.Behind }) {
+		if !slices.ContainsFunc(shades, func(s sketch.Shade) bool { return s.Behind }) {
 			say += ". The subject does not stand out from its background in this picture, so the painting will be patchy: another one, before a plain background, comes out far better"
 		}
-		return tool.Result{Text: say + fmt.Sprintf(". Now choose a brush about %.0f pixels wide on the screenshot, find out where the program takes the code of a colour, and call draw again with hex, or with swatches if it takes none.", guess), Image: studio.Small(flat)}, nil
+		return tool.Result{Text: say + fmt.Sprintf(". Now choose a brush about %.0f pixels wide on the screenshot, find out where the program takes the code of a colour, and call draw again with hex, or with swatches if it takes none.", guess), Image: sketch.Small(flat)}, nil
 	}
 	if len(by.dialog) != 0 && len(by.dialog) != 2 || len(by.ok) != 0 && len(by.ok) != 2 || len(by.hex) != 0 && len(by.hex) != 2 && len(by.hex) != 6 {
 		return tool.Result{}, errors.New("dialog, hex and ok are places on the screenshot: [x, y]; hex may also be three, for red, green and blue")
@@ -123,7 +123,7 @@ func (d *Draw) paint(ctx context.Context, p *studio.Picture, region []int, by pa
 	}
 	best := func(c color.RGBA) (at int) {
 		for i := range has {
-			if studio.Strays(has[i], c) < studio.Strays(has[at], c) {
+			if sketch.Strays(has[i], c) < sketch.Strays(has[at], c) {
 				at = i
 			}
 		}
@@ -134,7 +134,7 @@ func (d *Draw) paint(ctx context.Context, p *studio.Picture, region []int, by pa
 		if typed {
 			break // it can have any colour
 		}
-		if b := has[best(shades[k].Colour())]; studio.Unlike(b, shades[k].Colour()) > other {
+		if b := has[best(shades[k].Colour())]; sketch.Unlike(b, shades[k].Colour()) > other {
 			lack = append(lack, fmt.Sprintf("%s (the nearest is %s)", shades[k].Hex, hex(b)))
 		}
 	}
@@ -212,7 +212,7 @@ func (d *Draw) paint(ctx context.Context, p *studio.Picture, region []int, by pa
 				want = m.got
 				has[g.swatch] = m.got
 			}
-			if !typed || m.ok && studio.Unlike(m.got, want) <= other || !m.ok && studio.Unlike(m.was, want) <= other {
+			if !typed || m.ok && sketch.Unlike(m.got, want) <= other || !m.ok && sketch.Unlike(m.was, want) <= other {
 				if typed && len(by.hex) == 2 && m.ok && len(codes) == 2 {
 					d.bare = n == 1
 				}
@@ -226,9 +226,9 @@ func (d *Draw) paint(ctx context.Context, p *studio.Picture, region []int, by pa
 			}
 		}
 		switch {
-		case !m.ok && studio.Unlike(m.was, want) > other:
+		case !m.ok && sketch.Unlike(m.was, want) > other:
 			return tool.Result{}, errors.New("a stroke was made, but nothing new showed. Look at the screen: is a dialog still open, is a brush chosen, is region on the canvas, and does the program take the colour?")
-		case m.ok && studio.Unlike(m.got, want) > other:
+		case m.ok && sketch.Unlike(m.got, want) > other:
 			how := "the button that was clicked shows"
 			if typed {
 				how = "what was typed is"
@@ -241,7 +241,7 @@ func (d *Draw) paint(ctx context.Context, p *studio.Picture, region []int, by pa
 			wide, measured = m.wide, true
 			ls, _ = p.PaintGroup(w, h, colours, g.ks, wide, painting)
 		}
-		if n, err := d.stroke(ctx, ls, region[0], region[1], studio.Loose(wide)); err != nil {
+		if n, err := d.stroke(ctx, ls, region[0], region[1], sketch.Loose(wide)); err != nil {
 			return tool.Result{Text: fmt.Sprintf("Painted %d of %d strokes of coat %d.", n, len(ls), i+1)}, err
 		}
 	}
@@ -268,7 +268,7 @@ func (d *Draw) paint(ctx context.Context, p *studio.Picture, region []int, by pa
 }
 
 // thinPen draws the first line of a picture, and says so if the pen is too wide for the rest.
-func (d *Draw) thinPen(ctx context.Context, l []studio.Pt, x0, y0 int) error {
+func (d *Draw) thinPen(ctx context.Context, l []sketch.Pt, x0, y0 int) error {
 	m, err := d.try(ctx, l, x0, y0)
 	if err != nil || !m.ok || m.wide <= hair || d.toldWide {
 		return err
@@ -281,7 +281,7 @@ func (d *Draw) thinPen(ctx context.Context, l []studio.Pt, x0, y0 int) error {
 func tint(got, ink, was color.RGBA) bool {
 	for t := 0.3; t < 1.01; t += 0.1 {
 		at := func(a, b uint8) uint8 { return uint8(float64(a)*(1-t) + float64(b)*t) }
-		if studio.Unlike(got, color.RGBA{at(was.R, ink.R), at(was.G, ink.G), at(was.B, ink.B), 255}) <= other {
+		if sketch.Unlike(got, color.RGBA{at(was.R, ink.R), at(was.G, ink.G), at(was.B, ink.B), 255}) <= other {
 			return true
 		}
 	}
@@ -290,7 +290,7 @@ func tint(got, ink, was color.RGBA) bool {
 
 // probe is a straight piece out of the middle of what will be drawn anyway, long enough to see
 // how wide the pen is. Without one it is the longest there is.
-func probe(ls [][]studio.Pt, enough float64) (best []studio.Pt) {
+func probe(ls [][]sketch.Pt, enough float64) (best []sketch.Pt) {
 	most := -1.0
 	for _, l := range ls {
 		for i := range l[1:] {
@@ -314,7 +314,7 @@ type mark struct {
 }
 
 // try draws one line and looks what it left on the screen.
-func (d *Draw) try(ctx context.Context, l []studio.Pt, x0, y0 int) (m mark, err error) {
+func (d *Draw) try(ctx context.Context, l []sketch.Pt, x0, y0 int) (m mark, err error) {
 	if len(l) == 0 {
 		return m, nil
 	}
@@ -323,7 +323,7 @@ func (d *Draw) try(ctx context.Context, l []studio.Pt, x0, y0 int) (m mark, err 
 		return m, err
 	}
 	before = before.Clone()
-	if _, err := d.stroke(ctx, [][]studio.Pt{l}, x0, y0, studio.Near); err != nil {
+	if _, err := d.stroke(ctx, [][]sketch.Pt{l}, x0, y0, sketch.Near); err != nil {
 		return m, err
 	}
 	Pause(200 * time.Millisecond) // it may be shown late
@@ -331,7 +331,7 @@ func (d *Draw) try(ctx context.Context, l []studio.Pt, x0, y0 int) (m mark, err 
 	if err != nil || after.W != before.W || after.H != before.H {
 		return m, err
 	}
-	at := func(p studio.Pt) studio.Pt { return studio.Pt{X: p.X + float64(x0), Y: p.Y + float64(y0)} }
+	at := func(p sketch.Pt) sketch.Pt { return sketch.Pt{X: p.X + float64(x0), Y: p.Y + float64(y0)} }
 	a, b := at(l[0]), at(l[len(l)-1])
 	long := 0.0
 	for i := range l[1:] {
@@ -343,7 +343,7 @@ func (d *Draw) try(ctx context.Context, l []studio.Pt, x0, y0 int) (m mark, err 
 }
 
 // measure compares the screen before and after a stroke from a to b, across it in some places.
-func (d *Draw) measure(before, after *screen.Frame, a, b studio.Pt) (m mark) {
+func (d *Draw) measure(before, after *screen.Frame, a, b sketch.Pt) (m mark) {
 	long := math.Hypot(b.X-a.X, b.Y-a.Y)
 	if long < 1 {
 		return m
@@ -355,7 +355,7 @@ func (d *Draw) measure(before, after *screen.Frame, a, b studio.Pt) (m mark) {
 	for _, t := range []float64{0.3, 0.4, 0.5, 0.6, 0.7} {
 		x, y := a.X+(b.X-a.X)*t, a.Y+(b.Y-a.Y)*t
 		new := func(o float64) bool {
-			return studio.Unlike(d.colourAt(before, x-v*o, y+u*o), d.colourAt(after, x-v*o, y+u*o)) > 0.03
+			return sketch.Unlike(d.colourAt(before, x-v*o, y+u*o), d.colourAt(after, x-v*o, y+u*o)) > 0.03
 		}
 		if !new(0) {
 			continue
@@ -385,7 +385,7 @@ func typical(cs []color.RGBA) (best color.RGBA) {
 	for _, a := range cs {
 		sum := 0.0
 		for _, b := range cs {
-			sum += studio.Unlike(a, b)
+			sum += sketch.Unlike(a, b)
 		}
 		if sum < least {
 			best, least = a, sum

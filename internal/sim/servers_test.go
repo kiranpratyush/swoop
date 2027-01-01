@@ -18,6 +18,12 @@ import (
 	"swoop/internal/servers"
 )
 
+// What Brain Ink's own docs/swoop has as its line, and the gist of what it says of its tools.
+const (
+	notebookAbout = "Brain Ink, the user's notebooks on this computer, with handwriting, texts, tables and diagrams. Never use the mouse or keyboard to write, change, select, move or delete anything there. Its tools: edit_page {changes: [{do: add, replace, move, resize, delete; id, text, old, place}]} for texts, tables, code and Mermaid diagrams, navigate {action: page, next_page, prev_page, open, new, undo, redo; value}, ask {kind: ask, check, explain, draw, imagine; text}, write_on_page {commands: \"ELLIPSE cx cy rx ry\\nLINE x1,y1 x2,y2\\nNOTE | text\"} only for handwriting, underlining, circling and sketching, look_at_page {} for the open page."
+	notebookGuide = "navigate {action: next_page, prev_page, page, open, new, undo or redo; value: the page number or the notebook's title}. ask {kind: ask, explain, check, draw or answer; text}: its own agent answers on the page. write_on_page {commands}: one per line, such as NOTE | text, or ELLIPSE cx cy rx ry. look_at_page and look_at_notebook show what is there, find_picture {query} finds reference pictures. Leave notebook and page out for what is open."
+)
+
 // notebooks stands in for Brain Ink, and writes down how it is used.
 type notebooks struct {
 	mu   sync.Mutex
@@ -25,7 +31,7 @@ type notebooks struct {
 }
 
 func (n *notebooks) offer(t *testing.T) *servers.Server {
-	s := mcp.NewServer(&mcp.Implementation{Name: "notebooks"}, nil)
+	s := mcp.NewServer(&mcp.Implementation{Name: "notebooks"}, &mcp.ServerOptions{Instructions: notebookGuide})
 	needs := map[string]string{"navigate": "action", "ask": "kind", "write_on_page": "commands", "look_at_page": "", "look_at_notebook": "", "find_picture": "query"}
 	for name, need := range needs {
 		s.AddTool(&mcp.Tool{Name: name, InputSchema: json.RawMessage(`{"type":"object"}`)}, func(_ context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -46,7 +52,8 @@ func (n *notebooks) offer(t *testing.T) *servers.Server {
 	}
 	web := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, nil))
 	path := filepath.Join(t.TempDir(), "mcp.json")
-	os.WriteFile(path, fmt.Appendf(nil, `{"mcpServers":{"brainink":{"command":"","url":%q}}}`, web.URL), 0o600)
+	b, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{"brainink": servers.Settings{URL: web.URL, About: notebookAbout, Allow: []string{"*"}}}})
+	os.WriteFile(path, b, 0o600)
 	all, err := servers.Load(path)
 	if err != nil || len(all) != 1 {
 		t.Fatal(all, err)

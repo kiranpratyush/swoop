@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"swoop/internal/agents"
 	"swoop/internal/proc"
 )
 
@@ -41,18 +42,28 @@ type actor struct {
 	schema     []byte // of the tool, for a CLI that does not show it to the model
 }
 
-// program is a CLI that swoop can run models through, on the user's own subscription.
+// program is a CLI that swoop can run models through, on the user's own subscription. All
+// that the rest of swoop has to know of it is here, so that one can be taken out by deleting
+// its file and its place in programs.
 type program struct {
-	command, get string // what it is called, and how to come by it
+	command, get string // what the settings call it, and how to come by it
 	runs         func(model string) bool
-	start        func(dir, model, effort, prompt string, act *actor) (process, error)
+	start        func(cli command, dir, model, effort, prompt string, act *actor) (process, error)
+	room         int64    // tokens after which a conversation is worth restarting
+	grid         bool     // its models see places on a grid, not in pixels
+	listens      bool     // its models may take sound
+	usage        []string // arguments with which it shows what is left of the plan
 }
 
+// command makes what starts the CLI, from where the settings say it is.
+type command func(dir string, args ...string) *exec.Cmd
+
 // programs are asked in this order; Claude Code takes what is left.
-var programs = []program{
-	{"copilot", "npm install -g @github/copilot, then copilot login", isCopilot, startCopilot},
-	{"agy", "https://antigravity.google", isGemini, startAgy},
-	{"claude", "https://claude.com/claude-code", func(string) bool { return true }, startClaude},
+var programs = []program{copilot, agy, claudeCode}
+
+var claudeCode = program{
+	command: "claude", get: "https://claude.com/claude-code",
+	runs: func(string) bool { return true }, start: startClaude, room: tooLong,
 }
 
 func programFor(model string) program {
@@ -67,15 +78,33 @@ func Program(model string) (command string, only bool) {
 }
 
 // Listens reports whether a model may take sound. Its CLI has the last word.
-func Listens(model string) bool { return isGemini(model) }
+func Listens(model string) bool { return programFor(model).listens }
+
+// Usage is the command that shows what is left of the plan a model runs on, if there is one.
+func Usage(model string) (name string, c *exec.Cmd) {
+	p := programFor(model)
+	a, err := agents.Get(p.command)
+	if p.usage == nil || err != nil || a.WSL {
+		return "", nil
+	}
+	c, _ = a.Command("", p.usage...)
+	return p.command, c
+}
 
 // startCLI starts the CLI that a model needs.
 func startCLI(dir, model, effort, prompt string, act *actor) (process, error) {
 	p := programFor(model)
-	if _, err := exec.LookPath(p.command); err != nil {
-		return nil, fmt.Errorf("model %q needs the %s CLI, which is not installed: %s", model, p.command, p.get)
+	a, err := agents.Get(p.command)
+	if err != nil {
+		return nil, fmt.Errorf("model %q needs the %s CLI (%s): %w", model, p.command, p.get, err)
 	}
-	return p.start(dir, model, effort, prompt, act)
+	if a.WSL { // it would not reach swoop's tool, nor find the files made for it
+		return nil, fmt.Errorf("model %q: agent.%s is in WSL, which works only for handing work over. Name it agent.%s-wsl, and give agent.%s one on Windows", model, a.Name, a.Name, a.Name)
+	}
+	return p.start(func(dir string, args ...string) *exec.Cmd {
+		c, _ := a.Command(dir, args...)
+		return c
+	}, dir, model, effort, prompt, act)
 }
 
 // child is what all of them have in common: a process that is kept running, spoken to in
@@ -129,7 +158,7 @@ func (c *child) kill() {
 // cliProc is one warm Claude Code process.
 type cliProc struct{ child }
 
-func startClaude(dir, model, effort, prompt string, act *actor) (process, error) {
+func startClaude(cli command, dir, model, effort, prompt string, act *actor) (process, error) {
 	var extra []string
 	if act != nil {
 		// The token goes in a private file: command lines are visible to every process.
@@ -153,7 +182,7 @@ func startClaude(dir, model, effort, prompt string, act *actor) (process, error)
 	} else {
 		args = append(args, "--effort", "low")
 	}
-	cmd := exec.Command("claude", args...)
+	cmd := cli(dir, args...)
 	cmd.Env = env
 	c, out, err := launch(cmd, dir, model)
 	if err != nil {

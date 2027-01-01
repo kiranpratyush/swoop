@@ -132,13 +132,6 @@ func (d *Desktop) Close() { d.Leave() }
 // Leave lets go of every button and key, on every monitor.
 func (d *Desktop) Leave() {
 	defer d.giveBack()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	for _, p := range d.plugins {
-		if f, ok := p.(plugin.Finisher); ok {
-			f.Finish(ctx)
-		}
-	}
 	d.opening = ""
 	d.mu.Lock()
 	defer d.mu.Unlock()

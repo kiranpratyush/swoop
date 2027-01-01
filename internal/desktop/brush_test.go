@@ -18,7 +18,7 @@ import (
 	"swoop/internal/keys"
 	"swoop/internal/platform"
 	"swoop/internal/screen"
-	"swoop/internal/studio"
+	"swoop/internal/sketch"
 	"swoop/internal/tool"
 )
 
@@ -223,7 +223,7 @@ func (g easelGlass) Type(_ context.Context, s string) error {
 // use gives a way to call draw.
 func (e *easel) use(t *testing.T) func(in map[string]any) (tool.Result, error) {
 	t.Helper()
-	d, err := Open(Config{MaxLong: e.w, Quality: 50}, e, draw.New(studio.NewFinder(filepath.Join(dirs.State(), "swoop", "pictures"))))
+	d, err := Open(Config{MaxLong: e.w, Quality: 50}, e, draw.New(sketch.NewAlbum(filepath.Join(dirs.State(), "swoop", "pictures"))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func TestPaintsWhatIsOnTheScreen(t *testing.T) {
 	wrong := 0
 	for y := range 240 {
 		for x := range 240 {
-			if studio.Unlike(e.at(40+x, 40+y), m.RGBAAt(x*420/240, y*420/240)) > other {
+			if sketch.Unlike(e.at(40+x, 40+y), m.RGBAAt(x*420/240, y*420/240)) > other {
 				wrong++
 			}
 		}
@@ -306,7 +306,7 @@ func TestPaintsWhatIsOnTheScreen(t *testing.T) {
 		in["dialog"], in["hex"], in["ok"] = []int{270, 15}, []int{290, 15}, []int{310, 15}
 		says("All 3 coats are on")
 		for _, q := range [][2]int{{50, 50}, {90, 240}, {160, 200}} {
-			if c := m.RGBAAt((q[0]-40)*420/240, (q[1]-40)*420/240); studio.Unlike(e.at(q[0], q[1]), c) > other {
+			if c := m.RGBAAt((q[0]-40)*420/240, (q[1]-40)*420/240); sketch.Unlike(e.at(q[0], q[1]), c) > other {
 				t.Errorf("%v is %v, not %v", q, e.at(q[0], q[1]), c)
 			}
 		}
@@ -323,7 +323,7 @@ func TestPaintsWhatIsOnTheScreen(t *testing.T) {
 	says("hex may also be three")
 	in["hex"] = []int{50, 250, 150, 250, 250, 250}
 	says("All 3 coats are on")
-	if c := e.at(160, 200); studio.Unlike(c, spot) > other {
+	if c := e.at(160, 200); sketch.Unlike(c, spot) > other {
 		t.Errorf("three numbers make %v, not %v", c, spot)
 	}
 

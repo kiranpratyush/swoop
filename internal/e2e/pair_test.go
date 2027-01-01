@@ -163,7 +163,7 @@ func TestRedirectAndStopDuringReview(t *testing.T) {
 		[]reply{{text: "PLAN: x"}, {hang: true, calls: []call{}}, {text: "PLAN: y"}, {hang: true, calls: []call{}}},
 		reply{calls: []call{{name: "left_click", input: entry, delay: 300 * time.Millisecond}}}, reply{text: "one"},
 		reply{calls: []call{{name: "type", input: `{"text":"b"}`, delay: 300 * time.Millisecond}, {name: "left_click", input: submit}}}, reply{text: "two"})
-	out, in := w.session("-via", "api", "-voice=false", "-brain", w.brain())
+	out, in := w.session("-via", "api", "-voice=false", "-planner", w.brain())
 	asked := func() int { w.mu.Lock(); defer w.mu.Unlock(); return len(w.asked) }
 	io.WriteString(in, "first\n")
 	w.until("review", func() bool { return asked() == 2 })
@@ -187,7 +187,7 @@ func TestRedirectAndStopDuringReview(t *testing.T) {
 // checking the details, which nobody asked for in so many words, gives the right answer.
 func TestLiveJudgement(t *testing.T) {
 	right := func(w *world, brain string) bool {
-		out, _ := w.swoop("-via", "claude", "-brain", brain, "-advisor", cmp.Or(os.Getenv("SWOOP_ADVISOR"), "claude-opus-5-6"), "which train should I take to reach Bhubaneswar earliest if I leave tomorrow")
+		out, _ := w.swoop("-via", "claude", "-planner", brain, "-advisor", cmp.Or(os.Getenv("SWOOP_ADVISOR"), "claude-opus-5-6"), "which train should I take to reach Bhubaneswar earliest if I leave tomorrow")
 		if n := len(w.events("book")); n != 0 {
 			w.t.Errorf("booked %d trains without being asked", n)
 		}

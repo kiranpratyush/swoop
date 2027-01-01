@@ -216,7 +216,7 @@ func pack(files fs.FS, to io.Writer) error {
 	add("[Content_Types].xml", []byte(`<?xml version="1.0" encoding="utf-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension=".json" ContentType="application/json"/><Default Extension=".js" ContentType="application/javascript"/>
 <Default Extension=".vsixmanifest" ContentType="text/xml"/></Types>`))
-	for _, name := range []string{"package.json", "extension.js", "dictate.js"} {
+	for _, name := range []string{"package.json", "extension.js", "dictate.js", "brainink.js"} {
 		b, e := fs.ReadFile(files, name)
 		err = errors.Join(err, e)
 		add("extension/"+name, b)

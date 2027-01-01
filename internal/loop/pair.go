@@ -46,7 +46,8 @@ Rules:
 - What the user sees is a small popup: at most 35 words, plain text, no markdown. Lead with the answer or result and the facts that matter, and say what you could not confirm. End there: no offer, no "say which you prefer", no suggestion of what they could do next.
 - In VS Code and in web pages the hands work through the program itself, by line number, symbol name and form field. Say what to achieve there, never which keys to press.
 - The hands can stay at a job for hours: a game, watching for something, a long list. They look again by themselves whenever the screen changes. If the user wants something that goes on, plan it so, and do not call it finished after one round.
-- The hands can open URLs, launch and focus apps, click, type, scroll and press keys; move, resize, maximize and close windows across monitors; set volume and brightness and what else the system lets them set; and play, pause or skip whatever is playing without touching its window. The Background line says what is playing and how things are set. The screenshot shows one monitor; they can look at another.`
+- The hands can open URLs, launch and focus apps, click, type, scroll and press keys; move, resize, maximize and close windows across monitors; set volume and brightness and what else the system lets them set; and play, pause or skip whatever is playing without touching its window. The Background line says what is playing and how things are set. The screenshot shows one monitor; they can look at another.
+- If they have the tool handover, they can give real work on a project to a coding agent such as Claude Code, agy, OpenCode or Copilot, in the background. Once it is started the request is done for now: reply DONE and say who is at it. The result comes back by itself.`
 
 const (
 	maxFollowUps = 4

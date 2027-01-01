@@ -33,7 +33,7 @@ func withPlugins(t *testing.T, off string) *Desktop {
 // What a tool says of itself decides whether swoop takes the mouse from the user for it, so
 // a trait that goes missing would be noticed only at work.
 func TestTraits(t *testing.T) {
-	d := withPlugins(t, "")
+	d := withPlugins(t, "handover") // which is only there with an agent installed
 	having := func(is func(tool.Traits) bool) string {
 		var out []string
 		for _, x := range d.Tools() {
@@ -46,7 +46,7 @@ func TestTraits(t *testing.T) {
 	}
 	clicks := "double_click draw focus_window hold_key key launch_app left_click left_click_drag"
 	for what, x := range map[string]struct{ got, want string }{
-		"changes":  {having(func(t tool.Traits) bool { return t.Changes }), "adjust " + clicks + " left_mouse_up make media middle_click monitor open_url right_click run triple_click window workspace"},
+		"changes":  {having(func(t tool.Traits) bool { return t.Changes }), "adjust " + clicks + " left_mouse_up media middle_click monitor open_url right_click run triple_click window workspace"},
 		"hands":    {having(func(t tool.Traits) bool { return t.Hands }), clicks + " left_mouse_down left_mouse_up middle_click mouse_move open_url right_click scroll triple_click type window workspace"},
 		"writes":   {having(func(t tool.Traits) bool { return t.Writes }), "hold_key key type"},
 		"quiet":    {having(func(t tool.Traits) bool { return t.Quiet }), "ask_planner browser code run"},
@@ -77,7 +77,6 @@ func TestAgain(t *testing.T) {
 		{"code", `{"op":"command","name":"save"}`, `{"op":"command","name":"save"}`},
 		{"browser", `{"op":"click"}`, ""},
 		{"left_click", `{"coordinate":[1,1]}`, ""},
-		{"make", `{}`, ""},
 	} {
 		d.Begin()
 		d.Did("zoom", json.RawMessage(`{}`), nil) // leaves nothing behind
@@ -93,17 +92,16 @@ func TestAgain(t *testing.T) {
 }
 
 type extra struct {
-	tools             []tool.Tool
-	started, finished int
+	tools   []tool.Tool
+	started int
 }
 
 func (*extra) Name() string                    { return "extra" }
 func (e *extra) Tools(plugin.Host) []tool.Tool { return e.tools }
 func (e *extra) Start()                        { e.started++ }
-func (e *extra) Finish(context.Context)        { e.finished++ }
 
 func TestPlugins(t *testing.T) {
-	if d := withPlugins(t, "draw, browser"); tool.Find(d.Tools(), "draw") != nil || tool.Find(d.Tools(), "browser") != nil || tool.Find(d.Tools(), "make") == nil || tool.Find(d.Tools(), "code") == nil {
+	if d := withPlugins(t, "draw, browser"); tool.Find(d.Tools(), "draw") != nil || tool.Find(d.Tools(), "browser") != nil || tool.Find(d.Tools(), "code") == nil {
 		t.Error("the wrong ones are left out")
 	}
 	if _, err := plugins.All(code.New(), browser.New(), nil, "drow"); err == nil || !strings.Contains(err.Error(), "draw") {
@@ -125,8 +123,8 @@ func TestPlugins(t *testing.T) {
 		t.Error(r, err)
 	}
 	d.Leave()
-	if e.started != 1 || e.finished != 1 {
-		t.Errorf("started %d times, finished %d times", e.started, e.finished)
+	if e.started != 1 {
+		t.Errorf("started %d times", e.started)
 	}
 }
 

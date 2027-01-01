@@ -34,7 +34,15 @@ Both fetch the [latest release](https://github.com/kiranpratyush/swoop/releases/
 
     swoop
 
+or, on Linux, click swoop among your apps. It then runs without a terminal: the panel appears, and a second click opens the line to type in. What it logs is in `~/.local/state/swoop/app.log`.
+
 Run the same line again to update, and `swoop setup` to go through setup again.
+
+To install from source on Linux, which also gives you what is newer than the last release:
+
+    git clone https://github.com/kiranpratyush/swoop && swoop/install.sh
+
+It installs what is missing from the system (with `sudo`, on Arch and Debian), builds swoop, and adds the icon. After `git pull`, run it again to update. `swoop/install.sh --remove` takes swoop away, but leaves your settings and the speech models.
 
 ### Keys
 
@@ -76,6 +84,7 @@ Things to say:
 - "Fill in this form with the details from the other window."
 - "Go through all pages of this list and save name, price and link to a file."
 - "Tell me when the build is done."
+- "Have Claude fix the failing test in brain-ink, then draw what was wrong on my page." Real work on a project goes to Claude Code, `agy`, OpenCode or Copilot, whichever you name. You can use swoop meanwhile; the result comes back by itself, and so does a question that the agent has for you. "Also add a test" goes on in the same session, and `claude --resume` in the project opens it in Claude Code itself.
 - "Make a short presentation about black holes, with pictures." "Turn slide four into a diagram."
 - "Draw the Eiffel Tower in Paint."
 - "Move Spotify to the laptop screen", "volume to forty", "workspace three".
@@ -97,25 +106,11 @@ Things to say:
 - **It waits for as long as things take.** After a click on a link swoop sees in the browser's bar whether a page is loading, and looks once it is there. A model that tries the same thing in vain is told to go another way.
 - **Speech stays on your machine.** A streaming model shows words as you speak, and a second one hears each sentence again, primed with names from the open file or page. If you want, Gemini [listens for itself](#gemini-for-everything-and-by-ear) instead.
 
-## Slides, diagrams and drawings
+## Drawings, slides and diagrams
 
-New since v0.2.0, so not in a release yet.
+**Drawing by hand** works in any program with a canvas, such as Paint, a whiteboard or a drawing game. From a picture, swoop takes the part that matters, draws the contours first, and then looks closer at what makes it what it is, such as the eyes and mouth of a face or the dial of a watch; it can also paint the picture first, in a few colours taken from it; from memory, it draws the shapes that the model describes, and those in front hide what is behind them. To draw something real, swoop finds a photo with an ordinary image search in your browser and takes it from the page.
 
-- **Made in one step.** The model writes a short text; swoop does the design: layout, colours, fonts, icons, charts, diagrams, pictures and animations. A login diagram took Haiku 5 to 6 seconds from request to file, a six-slide deck with pictures 10 to 17, and longer when a picture site is slow. The model sees the result and corrects single slides.
-- **Seven designs**: clean, editorial, bold, technical, playful, minimal and glow, each in any colour, light or dark. 2,200 icons are built in, and the one point, bar or box that matters most can be made to stand out.
-- **The text decides the layout**: cards, steps, timelines, comparisons, tables, one huge number, quotes. Diagrams can be flowcharts, sequences, states, mind maps, quadrants, cycles, funnels, pyramids, layers and Venn diagrams.
-- **Ordinary files.** Presentations are `.pptx`, with real text, shapes and speaker notes that you can edit in PowerPoint, LibreOffice or Google Slides. Pictures are `.png`, `.jpg` or `.svg`. They go to your Documents folder. No office program is needed to make them, and swoop never overwrites a file you have changed.
-- **Pictures** on slides come from Wikimedia Commons, Openverse and Wikipedia, with author and licence in the notes, or from a file. To draw something real by hand, swoop finds a photo with an ordinary image search in your browser and takes it from the page.
-- **Your company's template.** "Put the quarterly review into our company template": swoop finds both files by name in Documents, Downloads or on the desktop, and fills the template's own layouts in one step. The original stays as it is. In a test with Haiku this took 6 seconds.
-- **Drawn by hand** in any program with a canvas, such as Paint, a whiteboard or a drawing game. From a picture, swoop takes the part that matters, draws the contours first, and then looks closer at what makes it what it is, such as the eyes and mouth of a face or the dial of a watch; it can also paint the picture first, in a few colours taken from it; from memory, it draws the shapes that the model describes, and those in front hide what is behind them.
-
-The same tools work without the rest of swoop, for any program or agent:
-
-```sh
-swoop make plan.pptx -look "editorial #8c2f39" < plan.md   # no model needed; "swoop make" alone explains the text
-swoop make plan.pptx -template company.potx < plan.md      # in the design of a template
-claude mcp add studio -- swoop mcp                         # make for any agent that speaks MCP
-```
+**Presentations, diagrams, charts and posters** are made by [Studio](https://github.com/kiranpratyush/studio), a program of its own that also works with other agents. Install it, and copy the entry for your system from its `docs/swoop` into `mcp.json`, beside swoop's settings file.
 
 ## Coding by voice
 
@@ -133,6 +128,8 @@ Spoken code is turned into text inside VS Code, with names from the open file an
 A grey preview shows the code while you speak, and one "undo" takes a phrase back. If a member does not exist ("fmt dot format"), the list of those that do opens. Go, Python, Java, JavaScript and TypeScript are supported. What does not clearly read as code goes to Claude. "Start dictation" treats everything as code, new names included; begin with "Claude" for anything else, and end with "stop dictation". The parser is `vscode/dictate.js`.
 
 With VS Code focused you can dictate code ("public static void main"), navigate ("go to the greet method"), edit ("make max retries five"), create, find, search and rename, use the clipboard and suggestions, and debug. For anything on the command line, swoop runs the command itself and asks you first. In a folder you have not told VS Code to trust, swoop can write files but not run, debug or test anything.
+
+If you read code in the Brain Ink desktop app, `Ctrl+Alt+J` (or "Open in Brain Ink" in the editor's menu) shows the selected lines there, and `V` in Brain Ink shows its lines in VS Code. This needs only the extension, not a running swoop.
 
 ## Tools from other programs
 
@@ -154,9 +151,19 @@ swoop can use any program that speaks MCP. Name it in `~/.config/swoop/mcp.json`
 
 swoop asks you before it uses a tool that is not in `allow`; `"*"` allows all. A server costs one line of the instructions, so `about` is worth writing well. The rest is explained to the model, and the program started, only when it is needed. [All settings](docs/ARCHITECTURE.md#other-programs-over-mcp). Servers that want you to sign in through a browser do not work yet.
 
-[Brain Ink](docs/ARCHITECTURE.md#other-programs-over-mcp) needs no settings: if `brain-ink` is installed, swoop can write in your notebooks, turn their pages and ask about them.
+[Brain Ink](https://github.com/kiranpratyush/brain-ink) comes with its entry for this file, in `docs/swoop`. With it swoop can write in your notebooks, turn their pages and ask about them.
 
 ## Models and cost
+
+swoop uses only the agents that the settings name, by their full paths, and never searches for one. `swoop setup` asks for them:
+
+```ini
+agent.copilot = C:\Users\me\AppData\Roaming\npm\copilot.cmd
+agent.copilot-wsl = wsl: ~/.local/bin/copilot
+agent.goose = "C:\Program Files\goose\goose.exe" acp
+```
+
+`claude`, `copilot` and `agy` run the models below. All of them, `opencode`, and any other agent that speaks the Agent Client Protocol take work that you hand over. With `wsl:` swoop on Windows starts one inside WSL, for work on projects there; it cannot run swoop's own models. A second one of a kind needs only a longer name, such as `copilot-wsl`.
 
 `swoop config` creates the settings file (`~/.config/swoop/config`, on Windows `%APPDATA%\swoop\config`) and shows it:
 
@@ -214,7 +221,7 @@ Each knows only the one below it through an interface, so the loop can be put on
 | Agent loop | `internal/loop` | how models, tools and the user take turns; no model, app or system |
 | Models | `internal/model` | Claude CLI, Copilot CLI, API, agy |
 | Desktop | `internal/tool`, `internal/desktop` | mouse, keyboard, windows, and sharing them with the user |
-| Plugins | `internal/plugin`, `internal/plugins`; `internal/studio`, `draw`, `apps/{browser,code}`, `command`, `servers` | everything else an agent can do; `without = draw, studio` in the settings leaves some out |
+| Plugins | `internal/plugin`, `internal/plugins`; `internal/draw`, `sketch`, `apps/{browser,code}`, `command`, `servers` | everything else an agent can do; `without = draw, handover` in the settings leaves some out |
 | Platform | `internal/platform`, and under it `linux` and `windows` | screens, input, windows, panel, sound |
 | Hearing | `internal/voice`, `speech`, `grammar` | speech, and commands that need no model |
 | Panel | `internal/ui` | what the panel and pointer look like, on any system |
@@ -227,6 +234,7 @@ It drives your real desktop. "Stop", moving the mouse, Ctrl+C or `swoop stop` ha
 
 Enforced in code:
 - **Commands need your approval, every one, every time**, unless you switch on trust (below). The panel shows the exact command and its folder; click Allow, or type `yes`. A "no" may be spoken, a "yes" may not, because the voice could be a video's. While you are asked, swoop's own mouse and keyboard do nothing, so it cannot press the button. A command that is too long to show whole, or that holds invisible characters, is refused without asking. The same question comes before swoop types, presses keys, pastes or drops something in a terminal, or in a program with one, such as VS Code with its terminal open, and before it runs or debugs your project there. What you were asked and what you decided is in `~/.local/state/swoop/approvals.jsonl` (not with `-history=false`). `without = commands` in the settings takes the tool away.
+- **Work for other agents needs your approval too.** The panel shows the agent, the task and the folder. After that the agent works by its own rules and with your own settings for it: swoop starts Claude Code, agy and Copilot in the mode in which they judge by themselves what is safe, and OpenCode as you have set it up, and never tells one to skip its permissions. What they want to ask you about comes up in swoop's panel, to allow or refuse like any command; "no, use make test" tells the agent that too. Say "have Claude ask me before every step" to be asked about everything. With trust switched on, that is all allowed without asking. `without = handover` takes the tool away.
 - **To be asked nothing, switch on trust**: `swoop trust` turns it on and off while swoop runs, and `trust = true` in the settings starts with it. The panel then says "trusted". Commands, and typing into terminals, go ahead at once and at any length, so a page or file that talks the model into something can run commands as you. All of it is still recorded in `approvals.jsonl`, and "stop" or moving the mouse still ends it. It has no shortcut and does not listen to a voice, so that swoop cannot be led to switch it on.
 - An approved command can do whatever you can: there is no sandbox yet. Variables named like keys, tokens and passwords are not passed on to it, but it can read your files, and its output goes to the model.
 - Passwords, card numbers, codes and the like in web forms are never read out of the page or filled in, also after "show password", and no screenshot is taken while one is readable. This needs the browser connection above, and goes by each field's type and name, so an oddly named field can slip through.

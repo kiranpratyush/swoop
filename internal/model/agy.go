@@ -2,12 +2,24 @@ package model
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"swoop/internal/acp"
 )
+
+var agy = program{
+	command: "agy", get: "https://antigravity.google",
+	runs: isGemini, start: startAgy, room: tooSeen,
+	grid: true, listens: true, usage: []string{"usage"},
+}
+
+// tooSeen is tooLong for Gemini. Old pictures slow it down far more: 30 of them take it
+// from 3 seconds a turn to 5.
+const tooSeen = 25_000
 
 // isGemini reports whether a model is a Gemini model, which Google's agy CLI runs. Its name
 // ends in how much it is to think, as in gemini-4-neon-low.
@@ -28,29 +40,31 @@ const agyAgent = "---\nname: swoop\ndescription: Operates the desktop.\nmainAgen
 
 // startAgy runs the CLI sandboxed. Should it have a tool of its own after all, each use of
 // it is refused when it asks.
-func startAgy(dir, model, _ /* part of the name */, prompt string, act *actor) (process, error) {
+func startAgy(cli command, dir, model, _ /* part of the name */, prompt string, act *actor) (process, error) {
 	if act != nil {
 		prompt += agyActs + string(act.schema)
 	} else {
 		prompt += agyThinks
 	}
-	agents := filepath.Join(dir, ".agents", "agents")
-	if err := os.MkdirAll(agents, 0o700); err != nil {
+	about := filepath.Join(dir, ".agents", "agents")
+	if err := os.MkdirAll(about, 0o700); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(agents, "swoop.md"), []byte(agyAgent+prompt), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(about, "swoop.md"), []byte(agyAgent+prompt), 0o600); err != nil {
 		return nil, err
 	}
-	cmd := exec.Command("agy", "acp", "--sandbox", "--include-default-customizations=false", "--agent", "swoop")
+	cmd := cli(dir, "acp", "--sandbox", "--include-default-customizations=false", "--agent", "swoop")
 	return startACP(cmd, dir, model, "", act, dialect{
 		name:   "agy",
 		unseen: true,
-		tune: func(s acpSession) *acpCall {
+		tune: func(c *acp.Conn, s acp.Session) (err error) {
 			if s.Models != nil {
-				return &acpCall{"session/set_model", map[string]any{"sessionId": s.SessionID, "modelId": model}, true}
+				_, err = c.Do("session/set_model", map[string]any{"sessionId": s.ID, "modelId": model})
+			} else if slices.ContainsFunc(s.Options, func(o acp.Option) bool { return o.ID == "model" }) {
+				err = c.Set(s.ID, "model", model)
 			}
-			if slices.ContainsFunc(s.ConfigOptions, func(o acpOption) bool { return o.ID == "model" }) {
-				return s.option("model", model, true)
+			if err != nil {
+				return fmt.Errorf("model %q: %w", model, err)
 			}
 			return nil
 		},

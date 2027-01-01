@@ -3,7 +3,6 @@ package model
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"swoop/internal/acp"
+	"swoop/internal/agents"
 	"swoop/internal/sim"
 )
 
@@ -33,7 +34,7 @@ func TestMain(m *testing.M) {
 // fake makes the test program the only CLI there is, called name.
 func fake(t *testing.T, name string) {
 	t.Helper()
-	dir := t.TempDir()
+	dir, called := t.TempDir(), name
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
@@ -44,6 +45,7 @@ func fake(t *testing.T, name string) {
 	if err := os.WriteFile(filepath.Join(dir, name), self, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(agents.Use(agents.Agent{Name: called, Path: filepath.Join(dir, name)}))
 	t.Setenv("PATH", dir)
 	t.Setenv("SWOOP_FAKE_CLI", "1")
 }
@@ -68,7 +70,7 @@ func TestNoSession(t *testing.T) {
 				if fake(t, command); there {
 					t.Setenv("SWOOP_FAKE_DIES", "1")
 				} else {
-					t.Setenv("PATH", t.TempDir())
+					t.Cleanup(agents.Use())
 				}
 				c, err := NewCLI(Config{Model: model, MaxTurns: 5, Log: io.Discard}, sim.New())
 				if err != nil {
@@ -95,10 +97,10 @@ func TestNoSession(t *testing.T) {
 func TestShow(t *testing.T) {
 	said, stdin := io.Pipe()
 	stdout, answers := io.Pipe()
-	p := &acpProc{child: child{stdin: stdin, errs: &tail{}, events: make(chan cliEvent, 8)}, dialect: dialect{name: "agy", unseen: true},
-		ready: make(chan struct{}), waiting: map[int]func(json.RawMessage, error){}, session: "s"}
-	p.opened(nil)
-	go p.read(stdout)
+	c := child{stdin: stdin, errs: &tail{}, events: make(chan cliEvent, 8)}
+	p := newACP(c, acp.NewLines(stdin, stdout), "", dialect{name: "agy", unseen: true})
+	p.opened(acp.Session{ID: "s"}, nil)
+	go p.follow()
 	defer answers.Close()
 	lines := make(chan string, 8)
 	go func() {
